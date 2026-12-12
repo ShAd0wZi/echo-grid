@@ -28,3 +28,10 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Echo Grid architecture
+- Keep deterministic gameplay and swipe interpretation in `src/engine/echoGrid.ts`, independent of React, so rules can be tested and reused.
+- Keep browser audio and offline registration in `src/engine` functions invoked only in effects or event handlers to preserve SSR safety.
+- Use CSS Grid and transformed overlay entities, not a canvas engine, for the lightweight game board.
+- Store only explicitly requested device bests and mute preferences locally; this game has no backend.
+- Register the generated offline worker through the single preview-guarded wrapper; never register it in previews or development.
