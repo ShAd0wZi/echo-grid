@@ -1,0 +1,10 @@
+{
+  "appId": "app.echogrid.game",
+  "appName": "Echo Grid",
+  "webDir": "dist-mobile",
+  "backgroundColor": "#0b0f17",
+  "android": {
+    "backgroundColor": "#0b0f17",
+    "allowMixedContent": false
+  }
+}

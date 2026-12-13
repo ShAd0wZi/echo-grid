@@ -1,0 +1,326 @@
+import {
+  createGame,
+  dailyNumber,
+  DEFAULT_MUTATORS,
+  isValidActionChar,
+  normalizeMutators,
+  sameTile,
+  step,
+  type Action,
+  type GameState,
+  type GridSize,
+  type Mode,
+  type Mutators,
+} from "./echoGrid";
+
+export type ReplayPayload = {
+  mode: Mode;
+  seed: string;
+  moves: string;
+  mutators: Mutators;
+  handle?: string;
+};
+
+export type VerifiedRun = {
+  valid: boolean;
+  reason?: string;
+  state: GameState;
+  score: number;
+  signals: number;
+  turns: number;
+  peakFlow: number;
+  grazes: number;
+  echoesCleared: number;
+  finished: boolean;
+};
+
+const ACTION_TO_DIGIT: Record<Action, number> = { U: 0, D: 1, L: 2, R: 3, P: 4 };
+const DIGIT_TO_ACTION: readonly Action[] = ["U", "D", "L", "R", "P"];
+const MODE_TO_CODE: Record<Mode, string> = { flow: "f", daily: "d", zen: "z", lab: "l" };
+const CODE_TO_MODE: Record<string, Mode> = { f: "flow", d: "daily", z: "zen", l: "lab" };
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i] ?? 0);
+  }
+  const b64 = typeof btoa === "function" ? btoa(binary) : Buffer.from(bytes).toString("base64");
+  return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64UrlToBytes(input: string): Uint8Array | null {
+  try {
+    const padded =
+      input.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (input.length % 4)) % 4);
+    if (typeof atob === "function") {
+      const binary = atob(padded);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return bytes;
+    }
+    return new Uint8Array(Buffer.from(padded, "base64"));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Packs a U/D/L/R/P move string into compact bytes (3 actions per byte in base-5).
+ * First 2 bytes store the exact move length (uint16 big-endian) so trailing zeros never corrupt decoding.
+ */
+export function packMoves(moves: string): string {
+  const len = Math.min(moves.length, 4000);
+  const packedBytes = Math.ceil(len / 3);
+  const bytes = new Uint8Array(2 + packedBytes);
+  bytes[0] = (len >> 8) & 0xff;
+  bytes[1] = len & 0xff;
+
+  for (let i = 0; i < len; i += 3) {
+    const a = ACTION_TO_DIGIT[(moves[i] as Action) ?? "P"] ?? 4;
+    const b = i + 1 < len ? (ACTION_TO_DIGIT[(moves[i + 1] as Action) ?? "P"] ?? 4) : 0;
+    const c = i + 2 < len ? (ACTION_TO_DIGIT[(moves[i + 2] as Action) ?? "P"] ?? 4) : 0;
+    bytes[2 + Math.floor(i / 3)] = a * 25 + b * 5 + c;
+  }
+  return bytesToBase64Url(bytes);
+}
+
+export function unpackMoves(encoded: string): string | null {
+  const bytes = base64UrlToBytes(encoded);
+  if (!bytes || bytes.length < 2) return null;
+  const len = ((bytes[0] ?? 0) << 8) | (bytes[1] ?? 0);
+  if (len > 4000) return null;
+  const expectedBytes = 2 + Math.ceil(len / 3);
+  if (bytes.length < expectedBytes) return null;
+
+  let moves = "";
+  for (let i = 0; i < len; i += 3) {
+    const val = bytes[2 + Math.floor(i / 3)] ?? 0;
+    if (val >= 125) return null;
+    const a = Math.floor(val / 25);
+    const b = Math.floor((val % 25) / 5);
+    const c = val % 5;
+    moves += DIGIT_TO_ACTION[a] ?? "";
+    if (i + 1 < len) moves += DIGIT_TO_ACTION[b] ?? "";
+    if (i + 2 < len) moves += DIGIT_TO_ACTION[c] ?? "";
+  }
+  return moves;
+}
+
+function packMutators(mutators: Mutators): string {
+  const sizeBits = mutators.gridSize === 5 ? 0 : mutators.gridSize === 7 ? 2 : 1;
+  const flags =
+    sizeBits |
+    (mutators.wrapGrid ? 4 : 0) |
+    (mutators.mirrorEcho ? 8 : 0) |
+    (mutators.twinSignals ? 16 : 0) |
+    (mutators.purist ? 32 : 0);
+  return flags.toString(36);
+}
+
+function unpackMutators(code: string, mode: Mode): Mutators {
+  const flags = parseInt(code, 36);
+  if (!Number.isFinite(flags)) return normalizeMutators(mode);
+  const sizeBits = flags & 3;
+  const gridSize: GridSize = sizeBits === 0 ? 5 : sizeBits === 2 ? 7 : 6;
+  return normalizeMutators(mode, {
+    gridSize,
+    wrapGrid: Boolean(flags & 4),
+    mirrorEcho: Boolean(flags & 8),
+    twinSignals: Boolean(flags & 16),
+    purist: Boolean(flags & 32),
+  });
+}
+
+export function encodeReplayCode(payload: ReplayPayload): string {
+  const modeCode = MODE_TO_CODE[payload.mode];
+  const mutCode = packMutators(payload.mutators);
+  const packed = packMoves(payload.moves);
+  const cleanHandle = payload.handle
+    ? payload.handle.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 12)
+    : "";
+  const parts = ["v2", modeCode, payload.seed, mutCode, packed];
+  if (cleanHandle) parts.push(cleanHandle);
+  return parts.join(".");
+}
+
+export function decodeReplayCode(code: string): ReplayPayload | null {
+  const parts = code.trim().split(".");
+  if (parts.length < 5 || parts[0] !== "v2") return null;
+  const mode = CODE_TO_MODE[parts[1] ?? ""];
+  const seed = parts[2] ?? "";
+  const mutCode = parts[3] ?? "";
+  const packed = parts[4] ?? "";
+  const handle = parts[5];
+  if (!mode || !seed || seed.length > 48) return null;
+  const moves = unpackMoves(packed);
+  if (moves === null) return null;
+  const mutators = unpackMutators(mutCode, mode);
+  const result: ReplayPayload = { mode, seed, moves, mutators };
+  if (handle) result.handle = handle.slice(0, 12);
+  return result;
+}
+
+/**
+ * Deterministically replays a run from seed + moves.
+ * Used client-side for Replay Theater / Ghost Race and server-side for cheat-proof Daily verification.
+ */
+export function verifyRun(
+  seed: string,
+  moves: string,
+  mode: Mode = "daily",
+  mutators: Mutators = DEFAULT_MUTATORS,
+): VerifiedRun {
+  let state = createGame(seed, mode, mutators);
+  if (moves.length > 4000) {
+    return {
+      valid: false,
+      reason: "Run exceeds maximum move limit.",
+      state,
+      score: 0,
+      signals: 0,
+      turns: 0,
+      peakFlow: 1,
+      grazes: 0,
+      echoesCleared: 0,
+      finished: false,
+    };
+  }
+
+  for (let i = 0; i < moves.length; i++) {
+    const ch = moves[i] ?? "";
+    if (!isValidActionChar(ch)) {
+      return {
+        valid: false,
+        reason: `Invalid action at step ${i}.`,
+        state,
+        score: state.score,
+        signals: state.signalsCollected,
+        turns: state.turn,
+        peakFlow: state.peakFlow,
+        grazes: state.grazes,
+        echoesCleared: state.echoesCleared,
+        finished: state.status === "dead",
+      };
+    }
+    if (state.status !== "playing") {
+      return {
+        valid: false,
+        reason: "Extra moves submitted after run ended.",
+        state,
+        score: state.score,
+        signals: state.signalsCollected,
+        turns: state.turn,
+        peakFlow: state.peakFlow,
+        grazes: state.grazes,
+        echoesCleared: state.echoesCleared,
+        finished: true,
+      };
+    }
+    const next = step(state, ch);
+    if (next === state) {
+      return {
+        valid: false,
+        reason: `Illegal wall move at step ${i}.`,
+        state,
+        score: state.score,
+        signals: state.signalsCollected,
+        turns: state.turn,
+        peakFlow: state.peakFlow,
+        grazes: state.grazes,
+        echoesCleared: state.echoesCleared,
+        finished: false,
+      };
+    }
+    state = next;
+  }
+
+  return {
+    valid: true,
+    state,
+    score: state.score,
+    signals: state.signalsCollected,
+    turns: state.turn,
+    peakFlow: state.peakFlow,
+    grazes: state.grazes,
+    echoesCleared: state.echoesCleared,
+    finished: state.status === "dead",
+  };
+}
+
+export function buildReplayTimeline(
+  seed: string,
+  moves: string,
+  mode: Mode,
+  mutators: Mutators,
+): GameState[] {
+  const frames: GameState[] = [];
+  let current = createGame(seed, mode, mutators);
+  frames.push(current);
+  for (let i = 0; i < moves.length; i++) {
+    const ch = moves[i] ?? "";
+    if (!isValidActionChar(ch) || current.status !== "playing") break;
+    const next = step(current, ch);
+    if (next === current) break;
+    current = next;
+    frames.push(current);
+  }
+  return frames;
+}
+
+export function buildShareCard(
+  state: GameState,
+  options?: { streak?: number; percentile?: number; shareUrl?: string },
+): string {
+  const size = state.mutators.gridSize;
+  const header =
+    state.mode === "daily"
+      ? `ECHO GRID · Daily #${dailyNumber(state.seed)}`
+      : state.mode === "lab"
+        ? `ECHO GRID · Lab ${size}×${size}`
+        : state.mode === "zen"
+          ? `ECHO GRID · Zen`
+          : `ECHO GRID · Flow`;
+
+  const statsParts = [
+    `${state.score} pts`,
+    `${state.signalsCollected} signals`,
+    `×${state.peakFlow} peak`,
+  ];
+  if (options?.percentile !== undefined) {
+    statsParts.push(`Top ${Math.max(1, 100 - options.percentile)}%`);
+  }
+  if (options?.streak && options.streak > 1) {
+    statsParts.push(`${options.streak}d streak`);
+  }
+
+  const recentTrail = state.history.slice(Math.max(0, state.history.length - 5), -1);
+  const rows: string[] = [];
+  for (let y = 0; y < size; y++) {
+    let row = "";
+    for (let x = 0; x < size; x++) {
+      const pt = { x, y };
+      if (sameTile(state.player, pt)) {
+        row += state.status === "dead" ? "💥" : "🩵";
+      } else if (state.echoes.some((e) => sameTile(e.position, pt))) {
+        row += "🩷";
+      } else if (state.signals.some((s) => sameTile(s.position, pt))) {
+        row += state.signals.some((s) => sameTile(s.position, pt) && s.kind === "prism")
+          ? "✨"
+          : "💚";
+      } else if (recentTrail.some((t) => sameTile(t, pt))) {
+        row += "🔹";
+      } else {
+        row += "▫️";
+      }
+    }
+    rows.push(row);
+  }
+
+  const lines = [header, statsParts.join(" · "), "", ...rows];
+  if (options?.shareUrl) {
+    lines.push("", options.shareUrl);
+  }
+  return lines.join("\n");
+}

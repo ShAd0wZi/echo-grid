@@ -1,130 +1,1381 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, AudioLines, CalendarDays, ChevronRight, CircleHelp, Crosshair, Ghost as GhostIcon, House, Maximize2, RotateCcw, Trophy, Volume2, VolumeX, X, Zap } from 'lucide-react';
-import { bestScore, createGame, dailySeed, ECHO_INTERVAL, getGhosts, sameTile, step, swipeDirection, type Direction, type GameState, type Point } from '../engine/echoGrid';
-import { playSound, unlockAudio, vibrate } from '../engine/sound';
-import { registerOfflineApp } from '../engine/pwa';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  CircleHelp,
+  Download,
+  Film,
+  Flame,
+  Ghost,
+  Palette,
+  Pause,
+  Play,
+  RotateCcw,
+  Sparkles,
+  Trophy,
+  Undo2,
+  Volume2,
+  VolumeX,
+  X,
+} from "lucide-react";
+import {
+  createGame,
+  dailyNumber,
+  dailySeed,
+  DEFAULT_MUTATORS,
+  ECHO_INTERVAL,
+  MAX_ECHOES_BY_SIZE,
+  RESONANCE_GOAL,
+  step,
+  swipeDirection,
+  upcomingEchoSpawn,
+  type Action,
+  type Direction,
+  type GameState,
+  type Mode,
+  type Mutators,
+  type Point,
+  type StepEvent,
+} from "../engine/echoGrid";
+import {
+  buildReplayTimeline,
+  buildShareCard,
+  decodeReplayCode,
+  encodeReplayCode,
+  type ReplayPayload,
+} from "../engine/replay";
+import { isStandalonePwa, registerOfflineApp, type InstallPromptEvent } from "../engine/pwa";
+import {
+  playRewindAudio,
+  playStepAudio,
+  playWallBump,
+  setAmbientPad,
+  unlockAudio,
+} from "../engine/sound";
+import {
+  clearActiveRun,
+  loadActiveRun,
+  loadPreferences,
+  loadProgress,
+  recordRunProgress,
+  saveActiveRun,
+  savePreferences,
+  saveProgress,
+  THEMES,
+  type PlayerProgress,
+  type Preferences,
+  type ThemeId,
+} from "../engine/storage";
+import {
+  getDailyLeaderboard,
+  submitDailyRun,
+  type DailyEntry,
+  type SubmitDailyResult,
+} from "../functions/daily";
+import { BoardStage, type VisualBurst } from "./BoardStage";
+import { DailyBoardModal } from "./DailyBoardModal";
+import { GuideModal } from "./GuideModal";
+import { RunSummarySheet } from "./RunSummarySheet";
+import { StudioDrawer } from "./StudioDrawer";
 
-type Mode = 'endless' | 'daily';
-const KEY_MAP: Record<string, Direction> = { ArrowUp: 'U', ArrowDown: 'D', ArrowLeft: 'L', ArrowRight: 'R', w: 'U', a: 'L', s: 'D', d: 'R', W: 'U', A: 'L', S: 'D', D: 'R' };
-const DEMO_PLAYER = { x: 2, y: 3 };
-const DEMO_GHOSTS = [{ x: 1, y: 1 }, { x: 4, y: 4 }, { x: 3, y: 0 }];
-const place = (point: Point): CSSProperties => ({ transform: `translate(${point.x * 100}%, ${point.y * 100}%)` });
-function readBest(key: string): number {
-  try { const score = Number(localStorage.getItem(key)); return Number.isFinite(score) && score > 0 ? score : 0; } catch { return 0; }
+const KEY_ACTION: Record<string, Action> = {
+  ArrowUp: "U",
+  ArrowDown: "D",
+  ArrowLeft: "L",
+  ArrowRight: "R",
+  w: "U",
+  a: "L",
+  s: "D",
+  d: "R",
+  W: "U",
+  A: "L",
+  S: "D",
+  D: "R",
+  " ": "P",
+};
+
+const MODES: readonly { id: Mode; label: string }[] = [
+  { id: "flow", label: "Flow" },
+  { id: "daily", label: "Daily" },
+  { id: "zen", label: "Zen" },
+  { id: "lab", label: "Lab" },
+];
+
+type GhostRace = {
+  handle: string;
+  targetScore: number;
+  positions: Point[];
+  seed: string;
+  mode: Mode;
+  mutators: Mutators;
+};
+
+type ReplaySession = {
+  label: string;
+  frames: GameState[];
+  index: number;
+  playing: boolean;
+  sourcePayload: ReplayPayload;
+};
+
+function BrandSvg() {
+  return (
+    <svg viewBox="0 0 100 100" aria-hidden="true">
+      <rect width="100" height="100" rx="24" fill="var(--surface-elevated)" />
+      <rect
+        x="18"
+        y="20"
+        width="27"
+        height="27"
+        rx="7"
+        fill="var(--echo-fill)"
+        stroke="var(--echo)"
+        strokeOpacity="0.5"
+        strokeWidth="3"
+      />
+      <rect
+        x="32"
+        y="34"
+        width="29"
+        height="29"
+        rx="8"
+        fill="var(--echo-fill)"
+        stroke="var(--echo)"
+        strokeWidth="3.5"
+      />
+      <rect x="46" y="48" width="32" height="32" rx="9" fill="var(--player)" />
+      <rect
+        x="67"
+        y="18"
+        width="14"
+        height="14"
+        rx="3"
+        transform="rotate(45 74 25)"
+        fill="var(--signal)"
+      />
+    </svg>
+  );
 }
-function Ring({ turn }: { turn: number }) {
-  const remaining = ECHO_INTERVAL - turn % ECHO_INTERVAL;
-  return <div className="echo-ring" aria-label={`${remaining} turns until next echo`}><svg viewBox="0 0 40 40" aria-hidden="true"><circle className="ring-track" cx="20" cy="20" r="16" /><circle className="ring-progress" cx="20" cy="20" r="16" strokeDasharray="100.53" strokeDashoffset={100.53 * (1 - remaining / 10)} /></svg><span>{remaining}</span></div>;
-}
-function Board({ game, bump, flash }: { game: GameState | null; bump: number; flash: number }) {
-  const player = game?.player ?? DEMO_PLAYER;
-  const ghosts = game ? getGhosts(game) : [];
-  const target = game?.target ?? { x: 4, y: 1 };
-  const trail = game ? game.history.slice(Math.max(0, game.history.length - 4), -1) : [{ x: 0, y: 3 }, { x: 1, y: 3 }, { x: 2, y: 2 }];
-  return <div className={`board-frame ${game?.status === 'dead' ? 'death-shake' : ''}`}>
-    <div className="board-topline"><span><i className="status-dot" />{game ? 'SIMULATION LIVE' : 'GRID SYSTEM / READY'}</span><span>6 × 6</span></div>
-    <div className={`game-board ${flash ? 'echo-flash' : ''}`} key={`flash-${flash}`} role="img" aria-label={game ? `Game board. Player column ${player.x + 1}, row ${player.y + 1}. Target column ${target.x + 1}, row ${target.y + 1}. ${ghosts.length} active echoes.` : 'Board preview: a cyan player, green signal, and magenta echoes on a six by six grid.'}>
-      <div className="tiles">{Array.from({ length: 36 }, (_, index) => <div className={`tile ${game?.status === 'dead' && sameTile({ x: index % 6, y: Math.floor(index / 6) }, player) ? 'killed-tile' : ''}`} key={index}><span /></div>)}</div>
-      {trail.map((point, i) => <div className="entity trail-entity" style={{ ...place(point), opacity: (i + 1) * 0.15 }} key={`trail-${i}`}><span /></div>)}
-      {ghosts.map(ghost => ghost.next && <div className="entity ghost-next" style={place(ghost.next)} key={`next-${ghost.delay}`}><span /></div>)}
-      {!game && <><div className="entity ghost-next" style={place({ x: 2, y: 1 })}><span /></div><div className="entity ghost-next" style={place({ x: 4, y: 3 })}><span /></div></>}
-      {(!game || !sameTile(target, player)) && <div className="entity target-entity" style={place(target)}><span className="target-halo" /><span className="target-core" /></div>}
-      {(game ? ghosts.map(g => ({ point: g.position, delay: g.delay })) : DEMO_GHOSTS.map((point, i) => ({ point, delay: (i + 1) * 10 }))).map(g => <div className="entity ghost-entity" style={{ ...place(g.point), opacity: Math.max(0.25, 1 - (g.delay / 10 - 1) * 0.2) }} key={g.delay}><span><i /><i /></span></div>)}
-      <div className={`entity player-entity ${game?.status === 'dead' ? 'player-dead' : ''}`} style={place(player)}><span className={bump ? 'player-bump' : ''} key={bump}><i /></span></div>
-      <span className="board-corner corner-tl" /><span className="board-corner corner-tr" /><span className="board-corner corner-bl" /><span className="board-corner corner-br" />
+
+function EchoCadenceRing({ turnsUntil }: { turnsUntil: number }) {
+  const circumference = 100.53;
+  const fraction = Math.max(0, Math.min(1, turnsUntil / ECHO_INTERVAL));
+  return (
+    <div
+      className={`echo-ring ${turnsUntil <= 2 ? "imminent" : ""}`}
+      aria-label={`${turnsUntil} turns until next echo`}
+    >
+      <svg viewBox="0 0 40 40" aria-hidden="true">
+        <circle className="ring-track" cx="20" cy="20" r="16" />
+        <circle
+          className="ring-progress"
+          cx="20"
+          cy="20"
+          r="16"
+          strokeDasharray={circumference}
+          strokeDashoffset={circumference * (1 - fraction)}
+        />
+      </svg>
+      <span>{turnsUntil}</span>
     </div>
-    <div className="board-bottomline"><span>{game ? `SEQUENCE ${String(game.turn).padStart(3, '0')}` : 'AWAITING FIRST INPUT'}</span><span>{game ? `${ghosts.length} ECHO${ghosts.length === 1 ? '' : 'ES'} ACTIVE` : 'YOUR NEXT MOVE IS YOURS.'}</span></div>
-  </div>;
+  );
 }
-export function EchoGrid() {
-  const [game, setGame] = useState<GameState | null>(null);
-  const [mode, setMode] = useState<Mode>('endless');
-  const [day, setDay] = useState('');
-  const [bests, setBests] = useState({ endless: 0, daily: 0 });
-  const [muted, setMuted] = useState(false);
-  const [ready, setReady] = useState(false);
-  const [help, setHelp] = useState(false);
-  const [bump, setBump] = useState(0);
-  const [flash, setFlash] = useState(0);
-  const gameRef = useRef<GameState | null>(null);
-  const touch = useRef<Point | null>(null);
-  const runNumber = useRef(0);
-  const gameOver = game?.status === 'dead';
-  const active = game?.status === 'playing';
+
+export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) {
+  const queryClient = useQueryClient();
+
+  // Deterministic SSR-safe initial game (hydrated with saved run in mount effect)
+  const [today, setToday] = useState("2026-12-13");
+  const [mode, setMode] = useState<Mode>("flow");
+  const [game, setGame] = useState<GameState>(() => createGame("initial-flow", "flow"));
+  const [undoStack, setUndoStack] = useState<GameState[]>([]);
+  const [prefs, setPrefs] = useState<Preferences>({
+    theme: "obsidian",
+    soundscape: "kalimba",
+    sfxEnabled: true,
+    ambientEnabled: false,
+    hapticsEnabled: true,
+    showDpad: false,
+    handle: "",
+  });
+  const [progress, setProgress] = useState<PlayerProgress | null>(null);
+
+  // Tactile feedback & transient UI state
+  const [bumpDir, setBumpDir] = useState<Direction | null>(null);
+  const [bumpSeq, setBumpSeq] = useState(0);
+  const [shaking, setShaking] = useState(false);
+  const [scorePop, setScorePop] = useState(false);
+  const [bursts, setBursts] = useState<VisualBurst[]>([]);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Overlays & special modes
+  const [studioTab, setStudioTab] = useState<"themes" | "sound" | "lab" | null>(null);
+  const [showGuide, setShowGuide] = useState(false);
+  const [showDailyBoard, setShowDailyBoard] = useState(false);
+  const [showSummary, setShowSummary] = useState(false);
+  const [summaryMeta, setSummaryMeta] = useState<{
+    isNewBest: boolean;
+    newlyUnlocked: ThemeId[];
+    dailyResult?: SubmitDailyResult;
+  }>({ isNewBest: false, newlyUnlocked: [] });
+
+  const [replay, setReplay] = useState<ReplaySession | null>(null);
+  const [ghostRace, setGhostRace] = useState<GhostRace | null>(null);
+  const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
+
+  // Refs for low-latency pointer swipes & hit-stop timing
+  const gameRef = useRef<GameState>(game);
+  const progressRef = useRef<PlayerProgress | null>(progress);
+  const prefsRef = useRef<Preferences>(prefs);
+  const dragOrigin = useRef<{ x: number; y: number; pointerId: number } | null>(null);
+  const runCounter = useRef(0);
+  const burstIdRef = useRef(1);
+  const summaryTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
   useEffect(() => {
-    const date = dailySeed(); setDay(date);
-    setBests({ endless: readBest('echo-grid:best:endless'), daily: readBest(`echo-grid:best:daily:${date}`) });
-    try { setMuted(localStorage.getItem('echo-grid:muted') === 'true'); } catch { /* Optional device storage. */ }
-    setReady(true); void registerOfflineApp();
+    gameRef.current = game;
+  }, [game]);
+  useEffect(() => {
+    progressRef.current = progress;
+  }, [progress]);
+  useEffect(() => {
+    prefsRef.current = prefs;
+  }, [prefs]);
+
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
   }, []);
-  const sync = useCallback((state: GameState | null) => { gameRef.current = state; setGame(state); }, []);
-  const start = useCallback(() => {
-    unlockAudio(); runNumber.current += 1;
-    const seed = mode === 'daily' ? dailySeed() : `${Date.now()}:${runNumber.current}`;
-    if (mode === 'daily' && seed !== day) { setDay(seed); setBests(previous => ({ ...previous, daily: readBest(`echo-grid:best:daily:${seed}`) })); }
-    const state = createGame(seed); sync(state); setFlash(0); setBump(0); return state;
-  }, [mode, day, sync]);
-  const move = useCallback((direction: Direction) => {
-    if (help) return;
-    unlockAudio();
-    const current = gameRef.current;
-    if (current?.status === 'dead') { start(); return; }
-    const state = current ?? start();
-    const next = step(state, direction);
-    if (next === state) { setBump(count => count + 1); playSound('bump', muted); return; }
-    sync(next);
-    if (next.status === 'dead') {
-      playSound('death', muted); vibrate([45, 20, 70]);
-      const key = mode === 'daily' ? `echo-grid:best:daily:${next.seed}` : 'echo-grid:best:endless';
-      const best = bestScore(readBest(key), next.score);
-      setBests(previous => ({ ...previous, [mode]: Math.max(previous[mode], best) }));
-      try { localStorage.setItem(key, String(best)); } catch { /* Keep session best when storage is unavailable. */ }
-    } else if (next.turn % 10 === 0) {
-      setFlash(count => count + 1); playSound('echo', muted); vibrate([15, 15, 15]);
-      if (next.score > state.score) playSound('target', muted);
-    } else if (next.score > state.score) { playSound('target', muted); vibrate(20); }
-    else playSound('move', muted);
-  }, [help, start, sync, muted, mode]);
+
+  const pushBurstsFromEvents = useCallback((events: StepEvent[]) => {
+    const created: VisualBurst[] = [];
+    for (const evt of events) {
+      if (evt.type === "signal") {
+        created.push({
+          id: burstIdRef.current++,
+          at: evt.at,
+          kind: evt.kind === "prism" ? "prism" : "signal",
+          label: evt.kind === "prism" ? `PRISM +${evt.points}` : `+${evt.points}`,
+        });
+      } else if (evt.type === "graze") {
+        created.push({
+          id: burstIdRef.current++,
+          at: evt.at,
+          kind: "graze",
+          label: `GRAZE +${evt.points}`,
+        });
+      } else if (evt.type === "echo_clear" && evt.reason === "prism") {
+        created.push({
+          id: burstIdRef.current++,
+          at: evt.at,
+          kind: "prism",
+          label: `CLEAR +${evt.bonus}`,
+        });
+      } else if (evt.type === "shield_break") {
+        created.push({
+          id: burstIdRef.current++,
+          at: evt.at,
+          kind: "shield",
+          label: "PHASE",
+        });
+      } else if (evt.type === "pulse") {
+        created.push({
+          id: burstIdRef.current++,
+          at: evt.at,
+          kind: "pulse",
+        });
+      }
+    }
+    if (created.length === 0) return;
+    setBursts((prev) => [...prev.slice(-8), ...created]);
+    const ids = new Set(created.map((c) => c.id));
+    window.setTimeout(() => {
+      setBursts((prev) => prev.filter((item) => !ids.has(item.id)));
+    }, 700);
+  }, []);
+
+  const triggerShake = useCallback(() => {
+    setShaking(false);
+    requestAnimationFrame(() => {
+      setShaking(true);
+      window.setTimeout(() => setShaking(false), 240);
+    });
+  }, []);
+
+  // Verified Daily Leaderboard query (React Query — works cleanly with offline fallback)
+  const dailyQuery = useQuery({
+    queryKey: ["daily-leaderboard", today, progress?.clientId ?? "guest"],
+    queryFn: () =>
+      getDailyLeaderboard({
+        data: { seed: today, ...(progress?.clientId ? { clientId: progress.clientId } : {}) },
+      }),
+    enabled: Boolean(progress),
+    staleTime: 60_000,
+    retry: 1,
+  });
+
+  // Sync queued offline Daily submissions automatically on mount / reconnect
+  const flushOfflineDailyQueue = useCallback(
+    async (currentProgress: PlayerProgress) => {
+      if (currentProgress.pendingDailySubmissions.length === 0) return;
+      if (typeof navigator !== "undefined" && !navigator.onLine) return;
+
+      const remaining: PlayerProgress["pendingDailySubmissions"] = [];
+      for (const item of currentProgress.pendingDailySubmissions) {
+        try {
+          await submitDailyRun({
+            data: {
+              seed: item.seed,
+              moves: item.moves,
+              handle: item.handle,
+              clientId: currentProgress.clientId,
+            },
+          });
+        } catch {
+          remaining.push(item);
+        }
+      }
+      if (remaining.length !== currentProgress.pendingDailySubmissions.length) {
+        const updated: PlayerProgress = {
+          ...currentProgress,
+          pendingDailySubmissions: remaining,
+        };
+        setProgress(updated);
+        saveProgress(updated);
+        void queryClient.invalidateQueries({ queryKey: ["daily-leaderboard"] });
+      }
+    },
+    [queryClient],
+  );
+
+  // Client hydration: load preferences, progress, active run, URL replay/challenge, PWA
   useEffect(() => {
-    const listener = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { setHelp(false); return; }
-      if (event.repeat || help || (event.target instanceof HTMLElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName))) return;
-      const direction = KEY_MAP[event.key];
-      if (direction) { event.preventDefault(); move(direction); }
-      else if ((event.key === ' ' || event.key === 'Enter') && !(event.target instanceof HTMLButtonElement)) { event.preventDefault(); if (!gameRef.current || gameRef.current.status === 'dead') start(); }
+    const utcDay = dailySeed();
+    setToday(utcDay);
+
+    const loadedPrefs = loadPreferences();
+    const loadedProgress = loadProgress();
+    setPrefs(loadedPrefs);
+    setProgress(loadedProgress);
+
+    // Check URL for shared Ghost Duel or Replay (?r=... or initialReplayCode)
+    const params = new URLSearchParams(window.location.search);
+    const code = initialReplayCode ?? params.get("r");
+    const decoded = code ? decodeReplayCode(code) : null;
+
+    if (decoded) {
+      const timeline = buildReplayTimeline(
+        decoded.seed,
+        decoded.moves,
+        decoded.mode,
+        decoded.mutators,
+      );
+      const finalFrame = timeline.at(-1);
+      if (finalFrame) {
+        setMode(decoded.mode);
+        setGame(createGame(decoded.seed, decoded.mode, decoded.mutators));
+        setGhostRace({
+          handle: decoded.handle ?? "Friend",
+          targetScore: finalFrame.score,
+          positions: timeline.map((f) => f.player),
+          seed: decoded.seed,
+          mode: decoded.mode,
+          mutators: decoded.mutators,
+        });
+        setReplay({
+          label: `${decoded.handle ?? "Shared"} · ${finalFrame.score} pts`,
+          frames: timeline,
+          index: 0,
+          playing: true,
+          sourcePayload: decoded,
+        });
+      }
+    } else {
+      const resumed = loadActiveRun("flow");
+      if (resumed) {
+        setGame(resumed);
+      } else {
+        const fresh = createGame(`flow-${Date.now()}`, "flow");
+        setGame(fresh);
+      }
+    }
+
+    void registerOfflineApp();
+    void flushOfflineDailyQueue(loadedProgress);
+
+    const onBeforeInstall = (event: Event) => {
+      event.preventDefault();
+      if (!isStandalonePwa()) {
+        setInstallPrompt(event as InstallPromptEvent);
+      }
     };
-    window.addEventListener('keydown', listener); return () => window.removeEventListener('keydown', listener);
-  }, [move, help, start]);
-  const toggleMute = () => { unlockAudio(); setMuted(value => { try { localStorage.setItem('echo-grid:muted', String(!value)); } catch { /* Optional. */ } return !value; }); };
-  const ghosts = game ? getGhosts(game) : [];
-  return <div className="echo-app" onTouchStart={event => { unlockAudio(); const first = event.touches[0]; if (first) touch.current = { x: first.clientX, y: first.clientY }; }} onTouchCancel={() => { touch.current = null; }} onTouchEnd={event => {
-    const end = event.changedTouches[0]; const origin = touch.current; touch.current = null;
-    if (!origin || !end || help) return;
-    const direction = swipeDirection(end.clientX - origin.x, end.clientY - origin.y);
-    if (direction) { event.preventDefault(); move(direction); }
-  }} onClick={() => { if (gameRef.current?.status === 'dead' && !help) start(); }}>
-    <header className="site-header"><a className="brand" href="#" aria-label="Echo Grid home" onClick={event => { event.preventDefault(); event.stopPropagation(); sync(null); }}><span className="brand-symbol"><i /><i /><i /></span><span>ECHO GRID<span className="brand-version">ARCADE / 001</span></span></a><div className="header-actions"><span className="system-status"><i className="status-dot" /> ALL SYSTEMS GO</span><button className="icon-button" aria-label={muted ? 'Unmute sound' : 'Mute sound'} title={muted ? 'Unmute sound' : 'Mute sound'} onClick={event => { event.stopPropagation(); toggleMute(); }}>{muted ? <VolumeX size={19} /> : <Volume2 size={19} />}</button><button className="icon-button" aria-label="How to play" title="How to play" onClick={event => { event.stopPropagation(); setHelp(true); }}><CircleHelp size={19} /></button></div></header>
-    <main className="arcade-main">
-      <div className={`intro ${game ? 'intro-compact' : ''}`}><div className="eyebrow"><span /> A GAME OF YOU VS. YOU <span /></div><h1><span>ECHO</span> <span className="outline-word">GRID<span className="logo-spark">+</span></span></h1><p>Your past is coming for you.<span> Stay one move ahead.</span></p></div>
-      <div className="arcade-layout">
-        <aside className="left-panel">
-          <div className="panel-label"><span>01 /</span> THE RULES</div><h2>Outrun<br />yourself.</h2><p className="panel-description">Every move leaves an echo.<br />Eventually, it moves back.</p>
-          <div className="rule-list"><div><span className="rule-icon cyan"><Crosshair size={18} /></span><p><strong>Collect signals</strong><span>Find the green diamond.<br />Every signal adds a point.</span></p></div><div><span className="rule-icon magenta"><GhostIcon size={18} /></span><p><strong>Avoid your echoes</strong><span>A new ghost every 10 turns.<br />Each retraces your moves.</span></p></div><div><span className="rule-icon dim"><Zap size={18} /></span><p><strong>Think. Then move.</strong><span>No timer. No rush.<br />Just don't cross yourself.</span></p></div></div>
-          <div className="controls-note"><span className="panel-label">YOUR CONTROLS</span><div className="key-row"><kbd>W</kbd><span>or</span><kbd><ArrowUp size={13} /></kbd></div><div className="key-row"><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span> / </span><kbd><ArrowLeft size={13} /></kbd><kbd><ArrowDown size={13} /></kbd><kbd><ArrowRight size={13} /></kbd></div><p>On mobile? Swipe anywhere.</p></div>
-          <div className="small-note"><span className="note-line" />THE ONLY ENEMY IS YOUR PAST.</div>
-        </aside>
-        <section className="game-column" aria-label="Echo Grid arcade">
-          {!game ? <div className="mode-switch" role="group" aria-label="Game mode"><button className={mode === 'endless' ? 'selected' : ''} aria-pressed={mode === 'endless'} onClick={() => setMode('endless')}><Zap size={15} />Endless<span>∞</span></button><button className={mode === 'daily' ? 'selected' : ''} aria-pressed={mode === 'daily'} onClick={() => setMode('daily')}><CalendarDays size={15} />Daily challenge<span className="daily-dot" /></button></div> : <div className="game-stats"><div><span>SCORE</span><strong data-testid="game-score">{String(game.score).padStart(2, '0')}</strong></div><div><span>TURN</span><strong data-testid="game-turn">{String(game.turn).padStart(3, '0')}</strong></div><div className="next-echo"><div><span>NEXT ECHO</span><small>{ghosts.length} active</small></div><Ring turn={game.turn} /></div></div>}
-          <div className="board-container"><Board game={game} bump={bump} flash={flash} />
-            {gameOver && game && <div className="death-overlay" role="dialog" aria-modal="true" aria-label="Run ended"><div className="death-content"><span className="death-eyebrow">SIGNAL LOST / ECHO COLLISION</span><h2>You've been<br /><span>echoed.</span></h2><div className="death-score">{String(game.score).padStart(2, '0')}<span>SIGNALS COLLECTED</span></div><div className="death-summary"><div><strong>{game.turn}</strong><span>TURNS SURVIVED</span></div><div><strong>{ghosts.length}</strong><span>ACTIVE ECHOES</span></div><div><strong>{bests[mode]}</strong><span>BEST SCORE</span></div></div><button className="primary-button restart-button" onClick={event => { event.stopPropagation(); start(); }}><RotateCcw size={17} /> Run it back<ArrowUpRight size={19} /></button><p>Tap anywhere to restart</p><button className="text-button" onClick={event => { event.stopPropagation(); sync(null); }}>Back to title</button></div></div>}
+    const onOnline = () => {
+      if (progressRef.current) {
+        void flushOfflineDailyQueue(progressRef.current);
+      }
+    };
+
+    window.addEventListener("beforeinstallprompt", onBeforeInstall);
+    window.addEventListener("online", onOnline);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onBeforeInstall);
+      window.removeEventListener("online", onOnline);
+    };
+  }, [initialReplayCode, flushOfflineDailyQueue]);
+
+  // Apply theme & dynamic Alto Dusk horizon tint
+  useEffect(() => {
+    document.documentElement.dataset["theme"] = prefs.theme;
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) {
+      const colors: Record<ThemeId, string> = {
+        obsidian: "#0b0f17",
+        paper: "#f5f1e8",
+        matcha: "#edf1e7",
+        dusk: "#1c172b",
+        porcelain: "#eff2f6",
+      };
+      themeMeta.setAttribute("content", colors[prefs.theme]);
+    }
+  }, [prefs.theme]);
+
+  // Keep ambient audio synced with preference
+  useEffect(() => {
+    setAmbientPad(prefs.ambientEnabled && prefs.sfxEnabled);
+  }, [prefs.ambientEnabled, prefs.sfxEnabled]);
+
+  // Replay Theater playback ticker (5x smooth speed — ~190ms/turn)
+  useEffect(() => {
+    if (!replay || !replay.playing) return;
+    if (replay.index >= replay.frames.length - 1) {
+      setReplay((prev) => (prev ? { ...prev, playing: false } : null));
+      return;
+    }
+    const id = window.setTimeout(() => {
+      setReplay((prev) => {
+        if (!prev || !prev.playing) return prev;
+        const nextIdx = Math.min(prev.frames.length - 1, prev.index + 1);
+        const frame = prev.frames[nextIdx];
+        if (frame && frame.lastEvents.length > 0) {
+          playStepAudio(frame.lastEvents, {
+            enabled: prefsRef.current.sfxEnabled,
+            hapticsEnabled: false,
+            soundscape: prefsRef.current.soundscape,
+            gridSize: frame.mutators.gridSize,
+          });
+        }
+        return { ...prev, index: nextIdx };
+      });
+    }, 185);
+    return () => window.clearTimeout(id);
+  }, [replay]);
+
+  const updatePrefs = useCallback((patch: Partial<Preferences>) => {
+    setPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      savePreferences(next);
+      return next;
+    });
+  }, []);
+
+  const startFreshRun = useCallback(
+    (targetMode: Mode, options?: { seed?: string; mutators?: Mutators; keepGhost?: boolean }) => {
+      if (summaryTimerRef.current) window.clearTimeout(summaryTimerRef.current);
+      setShowSummary(false);
+      setReplay(null);
+      if (!options?.keepGhost) setGhostRace(null);
+
+      runCounter.current += 1;
+      const utcDay = dailySeed();
+      setToday(utcDay);
+
+      const seed =
+        options?.seed ??
+        (targetMode === "daily" ? utcDay : `${targetMode}-${Date.now()}-${runCounter.current}`);
+      const mutators =
+        targetMode === "lab"
+          ? (options?.mutators ?? progressRef.current?.labMutators ?? DEFAULT_MUTATORS)
+          : DEFAULT_MUTATORS;
+
+      const fresh = createGame(seed, targetMode, mutators);
+      setMode(targetMode);
+      setGame(fresh);
+      setUndoStack([]);
+      setBursts([]);
+      saveActiveRun(fresh);
+    },
+    [],
+  );
+
+  const switchMode = useCallback(
+    (nextMode: Mode) => {
+      if (nextMode === mode && !replay) {
+        if (nextMode === "lab") setStudioTab("lab");
+        return;
+      }
+      if (summaryTimerRef.current) window.clearTimeout(summaryTimerRef.current);
+      setShowSummary(false);
+      setReplay(null);
+      setGhostRace(null);
+      setMode(nextMode);
+
+      const resumed = loadActiveRun(nextMode);
+      if (resumed) {
+        setGame(resumed);
+        setUndoStack([]);
+      } else {
+        startFreshRun(nextMode);
+      }
+    },
+    [mode, replay, startFreshRun],
+  );
+
+  const submitVerifiedDaily = useCallback(
+    async (finishedGame: GameState, currentProgress: PlayerProgress) => {
+      const payload = {
+        seed: finishedGame.seed,
+        moves: finishedGame.moves,
+        handle: prefsRef.current.handle || "Wanderer",
+        clientId: currentProgress.clientId,
+      };
+      try {
+        const res = await submitDailyRun({ data: payload });
+        if (res.accepted) {
+          setSummaryMeta((prev) => ({ ...prev, dailyResult: res }));
+          void queryClient.invalidateQueries({ queryKey: ["daily-leaderboard"] });
+        }
+      } catch {
+        // Offline! Queue locally for seamless reconnect sync.
+        const queued: PlayerProgress = {
+          ...currentProgress,
+          pendingDailySubmissions: [
+            ...currentProgress.pendingDailySubmissions.filter((p) => p.seed !== finishedGame.seed),
+            {
+              seed: finishedGame.seed,
+              moves: finishedGame.moves,
+              handle: payload.handle,
+              score: finishedGame.score,
+            },
+          ],
+        };
+        setProgress(queued);
+        saveProgress(queued);
+      }
+    },
+    [queryClient],
+  );
+
+  const performAction = useCallback(
+    (action: Action) => {
+      if (studioTab || showGuide || showDailyBoard || showSummary || replay) return;
+      unlockAudio();
+
+      const current = gameRef.current;
+      if (current.status !== "playing") return;
+
+      const next = step(current, action);
+      if (next === current) {
+        if (action !== "P") {
+          setBumpDir(action);
+          setBumpSeq((n) => n + 1);
+          playWallBump(
+            {
+              enabled: prefsRef.current.sfxEnabled,
+              hapticsEnabled: prefsRef.current.hapticsEnabled,
+              soundscape: prefsRef.current.soundscape,
+              gridSize: current.mutators.gridSize,
+            },
+            current.player,
+          );
+        }
+        return;
+      }
+
+      setUndoStack((prev) => [...prev.slice(-15), current]);
+      setGame(next);
+      saveActiveRun(next);
+
+      playStepAudio(next.lastEvents, {
+        enabled: prefsRef.current.sfxEnabled,
+        hapticsEnabled: prefsRef.current.hapticsEnabled,
+        soundscape: prefsRef.current.soundscape,
+        gridSize: next.mutators.gridSize,
+      });
+      pushBurstsFromEvents(next.lastEvents);
+
+      if (next.score > current.score) {
+        setScorePop(false);
+        requestAnimationFrame(() => {
+          setScorePop(true);
+          window.setTimeout(() => setScorePop(false), 230);
+        });
+      }
+
+      const shieldBroken = next.lastEvents.some((e) => e.type === "shield_break");
+      if (shieldBroken || next.status === "dead") {
+        triggerShake();
+      }
+
+      // Live PB & organic theme unlock tracking on EVERY turn (never lost on refresh/exit!)
+      if (progressRef.current) {
+        const finished = next.status === "dead";
+        const {
+          progress: updated,
+          newlyUnlocked,
+          isNewBest,
+        } = recordRunProgress(progressRef.current, next, finished);
+        setProgress(updated);
+
+        if (newlyUnlocked.length > 0 && !finished) {
+          const themeName = THEMES.find((t) => t.id === newlyUnlocked[0])?.name ?? "New Theme";
+          showToast(`Unlocked ${themeName} theme in Studio!`);
+        }
+
+        if (finished) {
+          clearActiveRun(next.mode);
+          setSummaryMeta({ isNewBest, newlyUnlocked });
+          if (next.mode === "daily" && next.turn > 0) {
+            void submitVerifiedDaily(next, updated);
+          }
+          // 450ms Collision Hit-Stop so the player clearly sees HOW they died before summary slides in!
+          summaryTimerRef.current = window.setTimeout(() => {
+            setShowSummary(true);
+          }, 450);
+        }
+      }
+    },
+    [
+      studioTab,
+      showGuide,
+      showDailyBoard,
+      showSummary,
+      replay,
+      pushBurstsFromEvents,
+      triggerShake,
+      showToast,
+      submitVerifiedDaily,
+    ],
+  );
+
+  const handleRewind = useCallback(() => {
+    if (replay || showSummary) return;
+    const current = gameRef.current;
+    if (current.rewindsLeft <= 0 || undoStack.length === 0) return;
+
+    unlockAudio();
+    const prevSnapshot = undoStack[undoStack.length - 1];
+    if (!prevSnapshot) return;
+
+    const restored: GameState = {
+      ...prevSnapshot,
+      rewindsUsed: current.rewindsUsed + 1,
+      rewindsLeft: Math.max(0, current.rewindsLeft - 1),
+      lastEvents: [],
+    };
+    setUndoStack((stack) => stack.slice(0, -1));
+    setGame(restored);
+    saveActiveRun(restored);
+    playRewindAudio({
+      enabled: prefsRef.current.sfxEnabled,
+      hapticsEnabled: prefsRef.current.hapticsEnabled,
+      soundscape: prefsRef.current.soundscape,
+      gridSize: restored.mutators.gridSize,
+    });
+  }, [replay, showSummary, undoStack]);
+
+  // Keyboard controls (Arrows / WASD / Space=Pulse / Z=Rewind / R=Restart / Escape)
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setStudioTab(null);
+        setShowGuide(false);
+        setShowDailyBoard(false);
+        setShowSummary(false);
+        setReplay(null);
+        return;
+      }
+      if (
+        event.target instanceof HTMLElement &&
+        ["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName)
+      ) {
+        return;
+      }
+      if (event.repeat) return;
+
+      if (showSummary && (event.key === " " || event.key === "Enter")) {
+        event.preventDefault();
+        startFreshRun(mode);
+        return;
+      }
+      if (studioTab || showGuide || showDailyBoard || replay) return;
+
+      if (event.key === "z" || event.key === "Z" || event.key === "Backspace") {
+        event.preventDefault();
+        handleRewind();
+        return;
+      }
+      if (event.key === "r" || event.key === "R") {
+        event.preventDefault();
+        startFreshRun(mode);
+        return;
+      }
+
+      const action = KEY_ACTION[event.key];
+      if (action) {
+        event.preventDefault();
+        performAction(action);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    mode,
+    showSummary,
+    studioTab,
+    showGuide,
+    showDailyBoard,
+    replay,
+    performAction,
+    handleRewind,
+    startFreshRun,
+  ]);
+
+  // Live Drag-Threshold Pointer Swipes (fires IMMEDIATELY at 24px during drag — zero lift lag!)
+  const handlePointerDown = (event: ReactPointerEvent<HTMLElement>) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    unlockAudio();
+    dragOrigin.current = { x: event.clientX, y: event.clientY, pointerId: event.pointerId };
+  };
+
+  const handlePointerMove = (event: ReactPointerEvent<HTMLElement>) => {
+    const origin = dragOrigin.current;
+    if (!origin || origin.pointerId !== event.pointerId) return;
+    const dx = event.clientX - origin.x;
+    const dy = event.clientY - origin.y;
+    const dir = swipeDirection(dx, dy, 24);
+    if (dir) {
+      // Commit immediately & reset origin so continuous single-finger gliding works!
+      dragOrigin.current = null;
+      performAction(dir);
+    }
+  };
+
+  const handlePointerEnd = () => {
+    dragOrigin.current = null;
+  };
+
+  const startWatchReplay = useCallback((stateToWatch: GameState, label = "Your Run") => {
+    const payload: ReplayPayload = {
+      mode: stateToWatch.mode,
+      seed: stateToWatch.seed,
+      moves: stateToWatch.moves,
+      mutators: stateToWatch.mutators,
+      ...(prefsRef.current.handle ? { handle: prefsRef.current.handle } : {}),
+    };
+    const frames = buildReplayTimeline(payload.seed, payload.moves, payload.mode, payload.mutators);
+    setShowSummary(false);
+    setReplay({
+      label,
+      frames,
+      index: 0,
+      playing: true,
+      sourcePayload: payload,
+    });
+  }, []);
+
+  const watchDailyEntry = useCallback((entry: DailyEntry) => {
+    const payload: ReplayPayload = {
+      mode: "daily",
+      seed: entry.seed,
+      moves: entry.moves,
+      mutators: DEFAULT_MUTATORS,
+      handle: entry.handle,
+    };
+    const frames = buildReplayTimeline(entry.seed, entry.moves, "daily", DEFAULT_MUTATORS);
+    setMode("daily");
+    setReplay({
+      label: `${entry.handle} · ${entry.score} pts`,
+      frames,
+      index: 0,
+      playing: true,
+      sourcePayload: payload,
+    });
+  }, []);
+
+  const raceDailyEntry = useCallback(
+    (entry: DailyEntry) => {
+      const frames = buildReplayTimeline(entry.seed, entry.moves, "daily", DEFAULT_MUTATORS);
+      setGhostRace({
+        handle: entry.handle,
+        targetScore: entry.score,
+        positions: frames.map((f) => f.player),
+        seed: entry.seed,
+        mode: "daily",
+        mutators: DEFAULT_MUTATORS,
+      });
+      startFreshRun("daily", { seed: entry.seed, keepGhost: true });
+      showToast(`Racing ${entry.handle}'s ghost (${entry.score} pts)`);
+    },
+    [startFreshRun, showToast],
+  );
+
+  const buildChallengeUrl = useCallback((stateToShare: GameState): string => {
+    const code = encodeReplayCode({
+      mode: stateToShare.mode,
+      seed: stateToShare.seed,
+      moves: stateToShare.moves,
+      mutators: stateToShare.mutators,
+      ...(prefsRef.current.handle ? { handle: prefsRef.current.handle } : {}),
+    });
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    return `${origin}/?r=${encodeURIComponent(code)}`;
+  }, []);
+
+  const copyText = async (text: string): Promise<boolean> => {
+    try {
+      if (navigator.share && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent)) {
+        await navigator.share({ text });
+        return true;
+      }
+    } catch {
+      // Fall through to clipboard copy
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  // Active board displayed (either live game or active Replay Theater frame)
+  const displayedGame = replay ? (replay.frames[replay.index] ?? game) : game;
+  const upcoming = upcomingEchoSpawn(displayedGame);
+  const maxEchoes = MAX_ECHOES_BY_SIZE[displayedGame.mutators.gridSize];
+
+  // Phantom ghost position synced to current turn during Ghost Race
+  const phantomPos = useMemo(() => {
+    if (replay || !ghostRace) return null;
+    return ghostRace.positions[displayedGame.turn] ?? ghostRace.positions.at(-1) ?? null;
+  }, [replay, ghostRace, displayedGame.turn]);
+
+  // Subtle Alto Dusk living sky shift as score climbs
+  const duskShift = Math.min(48, Math.floor(displayedGame.score / 25) * 4);
+  const shellStyle = { "--dusk-shift": duskShift } as CSSProperties;
+
+  const bestForMode = useMemo(() => {
+    if (!progress) return 0;
+    if (mode === "daily") return progress.bests.dailyByDate[today] ?? 0;
+    if (mode === "lab") return progress.bests.lab;
+    return progress.bests.flow;
+  }, [progress, mode, today]);
+
+  // Whisper-quiet contextual Run-1 micro-hint (vanishes once onboarding completes!)
+  const whisper = useMemo(() => {
+    if (replay) return null;
+    if (displayedGame.status === "dead") {
+      return "Inspect the final board — tap Summary or Restart anytime.";
+    }
+    if (progress?.stats.onboardingCompleted) return null;
+    if (displayedGame.turn === 0) {
+      return "Swipe anywhere or tap an adjacent tile to collect the green signal.";
+    }
+    if (displayedGame.turn < 6) {
+      return "Faint diamond = next signal. Tap your piece (or Space) to Pulse in place.";
+    }
+    if (displayedGame.turn < ECHO_INTERVAL) {
+      return `Your first echo wakes in ${upcoming.turnsUntil} turn${upcoming.turnsUntil === 1 ? "" : "s"} at the dashed ring.`;
+    }
+    if (displayedGame.turn < 16) {
+      return "Graze close past echoes to recharge Phase Shields. Prisms dissolve echoes.";
+    }
+    return null;
+  }, [replay, displayedGame, progress, upcoming.turnsUntil]);
+
+  return (
+    <div className="echo-shell" style={shellStyle}>
+      {toast && (
+        <div className="toast-banner" role="status" aria-live="polite">
+          <Sparkles size={15} color="var(--prism)" />
+          {toast}
+        </div>
+      )}
+
+      {/* Slim Gallery Top Bar */}
+      <header className="topbar">
+        <button
+          type="button"
+          className="brand-mark"
+          aria-label="Echo Grid — open guide"
+          onClick={() => setShowGuide(true)}
+        >
+          <BrandSvg />
+          <span className="brand-word">ECHO</span>
+        </button>
+
+        <nav className="mode-pills" aria-label="Game mode">
+          {MODES.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              className={`mode-pill ${mode === m.id ? "active" : ""}`}
+              aria-pressed={mode === m.id}
+              onClick={() => switchMode(m.id)}
+            >
+              {m.label}
+              {m.id === "daily" && <span className="mode-dot" aria-hidden="true" />}
+            </button>
+          ))}
+        </nav>
+
+        <div className="top-actions">
+          {installPrompt && (
+            <button
+              type="button"
+              className="icon-btn accent"
+              aria-label="Install Echo Grid app"
+              title="Install for offline play"
+              onClick={async () => {
+                await installPrompt.prompt();
+                setInstallPrompt(null);
+              }}
+            >
+              <Download size={18} />
+            </button>
+          )}
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Daily board and streaks"
+            title="Daily board & streaks"
+            onClick={() => setShowDailyBoard(true)}
+          >
+            <Trophy size={18} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Studio: themes, sound, and lab"
+            title="Themes, Sound & Custom Lab"
+            onClick={() => setStudioTab(mode === "lab" ? "lab" : "themes")}
+          >
+            <Palette size={18} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={prefs.sfxEnabled ? "Mute sound" : "Unmute sound"}
+            title={prefs.sfxEnabled ? "Mute sound" : "Unmute sound"}
+            onClick={() => {
+              unlockAudio();
+              updatePrefs({ sfxEnabled: !prefs.sfxEnabled });
+            }}
+          >
+            {prefs.sfxEnabled ? <Volume2 size={18} /> : <VolumeX size={18} />}
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="How to play"
+            title="How to play"
+            onClick={() => setShowGuide(true)}
+          >
+            <CircleHelp size={18} />
+          </button>
+        </div>
+      </header>
+
+      {/* Main Single-Viewport Play Arena */}
+      <main
+        className="arena"
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerEnd}
+        onPointerCancel={handlePointerEnd}
+      >
+        {replay && (
+          <div className="replay-banner" role="region" aria-label="Replay theater">
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <Film size={15} color="var(--player)" />
+              {replay.label} · Turn {replay.index}/{replay.frames.length - 1}
+            </span>
+            <div className="replay-controls">
+              <button
+                type="button"
+                className="mini-pill-btn"
+                onClick={() =>
+                  setReplay((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          index: prev.index >= prev.frames.length - 1 ? 0 : prev.index,
+                          playing: !prev.playing,
+                        }
+                      : null,
+                  )
+                }
+              >
+                {replay.playing ? <Pause size={13} /> : <Play size={13} />}
+                {replay.playing ? "Pause" : "Play"}
+              </button>
+              <button
+                type="button"
+                className="mini-pill-btn"
+                onClick={() => {
+                  const src = replay.sourcePayload;
+                  const frames = replay.frames;
+                  const finalFrame = frames.at(-1);
+                  setGhostRace({
+                    handle: src.handle ?? "Ghost",
+                    targetScore: finalFrame?.score ?? 0,
+                    positions: frames.map((f) => f.player),
+                    seed: src.seed,
+                    mode: src.mode,
+                    mutators: src.mutators,
+                  });
+                  startFreshRun(src.mode, {
+                    seed: src.seed,
+                    mutators: src.mutators,
+                    keepGhost: true,
+                  });
+                  showToast(`Racing ${src.handle ?? "Ghost"}!`);
+                }}
+              >
+                <Ghost size={13} />
+                Race
+              </button>
+              <button
+                type="button"
+                className="mini-pill-btn"
+                aria-label="Exit replay"
+                onClick={() => setReplay(null)}
+              >
+                <X size={13} />
+              </button>
+            </div>
           </div>
-          <div className="legend"><span><i className="legend-player" /> YOU</span><span><i className="legend-target" /> SIGNAL</span><span><i className="legend-ghost" /> ECHO</span><span><i className="legend-next" /> NEXT MOVE</span></div>
-          {!game ? <><button className="primary-button start-button" disabled={!ready} onClick={() => start()}><span><Zap size={19} /> Swipe to start</span><ArrowUpRight size={21} /></button><p className="start-caption">{mode === 'endless' ? 'A new grid. An endless possibility.' : 'One seed. The same challenge for everyone.'}<span>or press any arrow key</span></p></> : <div className="play-controls"><button className="icon-button home-button" aria-label="Back to title" onClick={event => { event.stopPropagation(); sync(null); }}><House size={17} /></button><div className="direction-controls">{([{ direction: 'L', Icon: ArrowLeft, label: 'Move left' }, { direction: 'U', Icon: ArrowUp, label: 'Move up' }, { direction: 'D', Icon: ArrowDown, label: 'Move down' }, { direction: 'R', Icon: ArrowRight, label: 'Move right' }] as const).map(({ direction, Icon, label }) => <button key={direction} aria-label={label} onClick={event => { event.stopPropagation(); move(direction); }}><Icon size={19} /></button>)}</div><span className="play-hint">SWIPE ANYWHERE</span></div>}
-        </section>
-        <aside className="right-panel"><div className="panel-label"><span>02 /</span> YOUR PERSONAL BEST</div><div className="record-card"><div><Zap size={15} /><span>ENDLESS</span><Trophy size={15} /></div><strong data-testid="endless-best">{String(bests.endless).padStart(2, '0')}<small>signals</small></strong><span className="record-bottom">{bests.endless ? 'Your next run could beat it.' : 'Your story starts at zero.'}</span></div><div className="daily-card"><div className="daily-card-heading"><CalendarDays size={16} /><span>THE DAILY GRID</span><i className="daily-dot" /></div><span className="date-label">{day ? new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric', timeZone: 'UTC' }).toUpperCase() : 'TODAY’S CHALLENGE'}</span><p>Same grid. Same echoes.<br />A fresh challenge every day.</p><div className="daily-best"><span>TODAY'S BEST</span><strong data-testid="daily-best">{String(bests.daily).padStart(2, '0')}</strong></div><button disabled={active || gameOver} onClick={() => setMode('daily')}>{mode === 'daily' ? 'Daily challenge selected' : 'Take the daily challenge'}<ChevronRight size={15} /></button><span className="daily-reset">RESETS AT 00:00 UTC</span></div><div className="mini-feature"><AudioLines size={19} /><p><strong>Better with sound.</strong><span>Every move has a frequency.</span></p></div><div className="mini-feature"><Maximize2 size={18} /><p><strong>Small grid. Big consequences.</strong><span>36 tiles. One way forward.</span></p></div></aside>
-      </div>
-    </main>
-    <footer className="site-footer"><span><i className="status-dot" /> BUILT TO PLAY. NOT TO DISTRACT.</span><span>NO ADS<span className="footer-slash">/</span>NO ACCOUNTS<span className="footer-slash">/</span>JUST ONE MORE RUN<ArrowUpRight size={13} /></span></footer>
-    {help && <div className="help-backdrop" onClick={event => event.stopPropagation()}><section className="help-dialog" role="dialog" aria-modal="true" aria-labelledby="help-title"><button autoFocus className="icon-button close-help" aria-label="Close instructions" onClick={() => setHelp(false)}><X size={20} /></button><span className="eyebrow">THE FIELD MANUAL</span><h2 id="help-title">Meet your echoes.</h2><p>Swipe anywhere, use the arrow keys or WASD, or tap the arrows below the board. Each valid move advances one turn. Walls don't cost a turn.</p><p>Collect green signals for points. Every 10 turns, another magenta echo appears and replays your exact path, delayed by 10, 20, 30… turns.</p><p>Landing on an echo <strong>or swapping places with it</strong> ends your run. The faint magenta marker shows where each echo goes next.</p><p>Daily uses today's UTC date as its seed. Your bests stay on this device, with today's best tracked separately. Install the published game for offline play.</p><button className="primary-button" onClick={() => setHelp(false)}>Got it. Stay one move ahead.<ArrowRight size={19} /></button></section></div>}
-  </div>;
+        )}
+
+        {/* Compact HUD Strip */}
+        <div className="hud-strip">
+          <div className="hud-score-block">
+            <span className="hud-label">
+              {mode === "daily"
+                ? `Daily #${dailyNumber(today)}`
+                : mode === "zen"
+                  ? "Zen Flow"
+                  : mode === "lab"
+                    ? `Lab ${displayedGame.mutators.gridSize}×${displayedGame.mutators.gridSize}`
+                    : "Score"}
+            </span>
+            <div className="hud-score-row">
+              <strong data-testid="game-score" className={`hud-score ${scorePop ? "pop" : ""}`}>
+                {displayedGame.score}
+              </strong>
+              <span
+                className={[
+                  "flow-pill",
+                  displayedGame.flow >= 4 ? "blazing" : displayedGame.flow >= 2 ? "hot" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+              >
+                ×{displayedGame.flow}
+              </span>
+            </div>
+          </div>
+
+          <div className="hud-center" aria-label="Phase shields and resonance">
+            <div className="shield-row">
+              {displayedGame.mode === "zen" ? (
+                <span className="status-chip" style={{ padding: "3px 8px" }}>
+                  ∞ Calm
+                </span>
+              ) : displayedGame.maxShields === 0 ? (
+                <span className="status-chip" style={{ padding: "3px 8px" }}>
+                  Purist
+                </span>
+              ) : (
+                Array.from({ length: displayedGame.maxShields }, (_, idx) => (
+                  <span
+                    key={idx}
+                    className={`shield-pip ${idx < displayedGame.shields ? "filled" : ""}`}
+                  />
+                ))
+              )}
+            </div>
+            <div className="resonance-row" title="Graze echoes to fill Resonance">
+              {Array.from({ length: RESONANCE_GOAL }, (_, idx) => (
+                <span
+                  key={idx}
+                  className={`res-dot ${idx < displayedGame.resonance ? "lit" : ""}`}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="hud-right">
+            {displayedGame.mode !== "zen" && !displayedGame.mutators.purist && (
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={`Rewind one turn (${displayedGame.rewindsLeft} left)`}
+                title="Rewind 1 turn (Z)"
+                disabled={
+                  Boolean(replay) ||
+                  displayedGame.rewindsLeft <= 0 ||
+                  undoStack.length === 0 ||
+                  displayedGame.status === "dead"
+                }
+                onClick={handleRewind}
+              >
+                <Undo2 size={17} />
+                <span className="btn-badge">{displayedGame.rewindsLeft}</span>
+              </button>
+            )}
+            {displayedGame.mode === "zen" && (
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Rewind one turn"
+                title="Rewind 1 turn (Z)"
+                disabled={Boolean(replay) || undoStack.length === 0}
+                onClick={handleRewind}
+              >
+                <Undo2 size={17} />
+              </button>
+            )}
+            <div className="cadence-wrap">
+              <div className="cadence-meta">
+                <span className="hud-label">Echo</span>
+                <span className="cadence-count">
+                  {displayedGame.echoes.length}/{maxEchoes}
+                </span>
+              </div>
+              <EchoCadenceRing turnsUntil={upcoming.turnsUntil} />
+            </div>
+          </div>
+        </div>
+
+        {/* The Museum-Grade Board Stage */}
+        <BoardStage
+          game={displayedGame}
+          bumpDir={bumpDir}
+          bumpSeq={bumpSeq}
+          shaking={shaking}
+          bursts={bursts}
+          phantomPos={phantomPos}
+          interactive={!replay && displayedGame.status === "playing"}
+          onTileAction={performAction}
+        />
+
+        {/* Quiet Bottom Strip: Whisper OR Clean Run Status + Quick Actions */}
+        <div className="bottom-strip">
+          {whisper ? (
+            <span className="whisper-text">{whisper}</span>
+          ) : (
+            <div className="status-pills">
+              <span className="status-chip">
+                Best <strong>{bestForMode}</strong>
+              </span>
+              <span className="status-chip" data-testid="game-turn">
+                Turn <strong>{displayedGame.turn}</strong>
+              </span>
+              {mode === "daily" && (progress?.dailyStreak.current ?? 0) > 0 && (
+                <span className="status-chip">
+                  <Flame size={12} color="var(--prism)" />
+                  <strong>{progress?.dailyStreak.current}d</strong>
+                </span>
+              )}
+              {ghostRace && !replay && (
+                <span className="status-chip">
+                  <Ghost size={12} color="var(--phantom)" />
+                  {ghostRace.handle} ({ghostRace.targetScore})
+                </span>
+              )}
+            </div>
+          )}
+
+          <div style={{ display: "inline-flex", gap: 6, flexShrink: 0 }}>
+            {displayedGame.status === "dead" && !replay ? (
+              <>
+                <button
+                  type="button"
+                  className="quick-action-btn"
+                  onClick={() => setShowSummary(true)}
+                >
+                  Summary
+                </button>
+                <button
+                  type="button"
+                  className="quick-action-btn"
+                  onClick={() => startFreshRun(mode)}
+                >
+                  <RotateCcw size={14} />
+                  Again
+                </button>
+              </>
+            ) : (
+              !replay && (
+                <button
+                  type="button"
+                  className="quick-action-btn"
+                  title="Restart run (R)"
+                  onClick={() => startFreshRun(mode)}
+                >
+                  <RotateCcw size={14} />
+                  Reset
+                </button>
+              )
+            )}
+          </div>
+        </div>
+
+        {/* Optional Ergonomic Diamond D-Pad (Toggleable in Studio) */}
+        {prefs.showDpad && !replay && displayedGame.status === "playing" && (
+          <div className="dpad-grid" role="group" aria-label="Directional controls">
+            <span />
+            <button
+              type="button"
+              className="dpad-btn"
+              aria-label="Move up"
+              onClick={() => performAction("U")}
+            >
+              <ArrowUp size={18} />
+            </button>
+            <span />
+            <button
+              type="button"
+              className="dpad-btn"
+              aria-label="Move left"
+              onClick={() => performAction("L")}
+            >
+              <ArrowLeft size={18} />
+            </button>
+            <button
+              type="button"
+              className="dpad-btn center"
+              aria-label="Pulse in place"
+              onClick={() => performAction("P")}
+            >
+              PULSE
+            </button>
+            <button
+              type="button"
+              className="dpad-btn"
+              aria-label="Move right"
+              onClick={() => performAction("R")}
+            >
+              <ArrowRight size={18} />
+            </button>
+            <span />
+            <button
+              type="button"
+              className="dpad-btn"
+              aria-label="Move down"
+              onClick={() => performAction("D")}
+            >
+              <ArrowDown size={18} />
+            </button>
+            <span />
+          </div>
+        )}
+      </main>
+
+      {/* Modals & Drawers */}
+      {studioTab && progress && (
+        <StudioDrawer
+          initialTab={studioTab}
+          prefs={prefs}
+          unlockedThemes={progress.unlockedThemes}
+          labMutators={progress.labMutators}
+          onUpdatePrefs={updatePrefs}
+          onUpdateLab={(mutators) => {
+            const updated: PlayerProgress = { ...progress, labMutators: mutators };
+            setProgress(updated);
+            saveProgress(updated);
+          }}
+          onLaunchLab={(mutators) => {
+            const updated: PlayerProgress = { ...progress, labMutators: mutators };
+            setProgress(updated);
+            saveProgress(updated);
+            startFreshRun("lab", { mutators });
+          }}
+          onClose={() => setStudioTab(null)}
+        />
+      )}
+
+      {showGuide && <GuideModal onClose={() => setShowGuide(false)} />}
+
+      {showDailyBoard && progress && (
+        <DailyBoardModal
+          seed={today}
+          streakCurrent={progress.dailyStreak.current}
+          streakBest={progress.dailyStreak.best}
+          streakHistory={progress.dailyStreak.history}
+          myBest={progress.bests.dailyByDate[today] ?? 0}
+          leaderboard={dailyQuery.data}
+          loading={dailyQuery.isLoading}
+          onWatchEntry={watchDailyEntry}
+          onRaceEntry={raceDailyEntry}
+          onPlayDaily={() => {
+            setShowDailyBoard(false);
+            switchMode("daily");
+          }}
+          onClose={() => setShowDailyBoard(false)}
+        />
+      )}
+
+      {showSummary && game.status === "dead" && (
+        <RunSummarySheet
+          game={game}
+          bestForMode={bestForMode}
+          isNewBest={summaryMeta.isNewBest}
+          newlyUnlocked={summaryMeta.newlyUnlocked}
+          {...(summaryMeta.dailyResult?.percentile !== undefined
+            ? { dailyPercentile: summaryMeta.dailyResult.percentile }
+            : {})}
+          {...(summaryMeta.dailyResult?.rank !== undefined
+            ? { dailyRank: summaryMeta.dailyResult.rank }
+            : {})}
+          {...(summaryMeta.dailyResult?.totalRuns !== undefined
+            ? { dailyTotal: summaryMeta.dailyResult.totalRuns }
+            : {})}
+          onRestart={() => startFreshRun(mode)}
+          onWatchReplay={() => startWatchReplay(game)}
+          onShareCard={() => {
+            const card = buildShareCard(game, {
+              ...(game.mode === "daily" && progress?.dailyStreak.current
+                ? { streak: progress.dailyStreak.current }
+                : {}),
+              ...(summaryMeta.dailyResult?.percentile !== undefined
+                ? { percentile: summaryMeta.dailyResult.percentile }
+                : {}),
+              shareUrl: buildChallengeUrl(game),
+            });
+            return copyText(card);
+          }}
+          onCopyChallenge={() => copyText(buildChallengeUrl(game))}
+          onOpenDailyBoard={() => {
+            setShowSummary(false);
+            setShowDailyBoard(true);
+          }}
+          onClose={() => setShowSummary(false)}
+        />
+      )}
+    </div>
+  );
 }
