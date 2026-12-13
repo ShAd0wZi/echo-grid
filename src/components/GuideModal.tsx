@@ -1,4 +1,4 @@
-import { Shield, Sparkles, Waves, X } from "lucide-react";
+import { Flame, Shield, Sparkles, Waves, X } from "lucide-react";
 
 type GuideModalProps = {
   onClose: () => void;
@@ -19,7 +19,7 @@ export function GuideModal({ onClose }: GuideModalProps) {
             <h2 id="guide-title" className="sheet-title">
               How Echo Works
             </h2>
-            <p className="sheet-subtitle">No timer. Pure rhythm. Move at your own pace.</p>
+            <p className="sheet-subtitle">No timer. Pure rhythm. Escalating twists.</p>
           </div>
           <button type="button" className="icon-btn" aria-label="Close guide" onClick={onClose}>
             <X size={18} />
@@ -42,26 +42,41 @@ export function GuideModal({ onClose }: GuideModalProps) {
           <div className="option-row">
             <Sparkles size={20} color="var(--prism)" style={{ flexShrink: 0 }} />
             <div>
-              <div style={{ fontWeight: 700, fontSize: 14 }}>Flow, Graze &amp; Prism Clears</div>
+              <div style={{ fontWeight: 700, fontSize: 14 }}>Flow, Overdrive &amp; Prisms</div>
               <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2, lineHeight: 1.5 }}>
-                Reach signals within their par count to climb{" "}
-                <strong style={{ color: "var(--fg)" }}>Flow (×2 to ×8)</strong>. Weave close past
-                echoes to <strong style={{ color: "var(--fg)" }}>Graze</strong> and refill shields.
-                Golden <strong style={{ color: "var(--fg)" }}>Prism Signals</strong> dissolve your
-                oldest echo in a chord wave.
+                Collect signals within par to climb{" "}
+                <strong style={{ color: "var(--fg)" }}>Flow (×2–×8)</strong>—reaching{" "}
+                <strong style={{ color: "var(--fg)" }}>×5 Overdrive</strong> boosts score by +50%.
+                Weave past echoes to Graze and recharge shields. Golden{" "}
+                <strong style={{ color: "var(--fg)" }}>Prisms</strong> dissolve echoes and chip
+                monoliths.
               </div>
             </div>
           </div>
 
           <div className="option-row">
-            <Shield size={20} color="var(--echo)" style={{ flexShrink: 0 }} />
+            <Flame size={20} color="var(--echo)" style={{ flexShrink: 0 }} />
             <div>
-              <div style={{ fontWeight: 700, fontSize: 14 }}>Zero-Stress Safety Net</div>
+              <div style={{ fontWeight: 700, fontSize: 14 }}>Escalating Twists &amp; Tiers</div>
               <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2, lineHeight: 1.5 }}>
-                Your <strong style={{ color: "var(--fg)" }}>Phase Shields</strong> absorb an
-                accidental bump and shatter that echo. Use{" "}
-                <strong style={{ color: "var(--fg)" }}>Rewind (Z)</strong> anytime, or switch to{" "}
-                <strong style={{ color: "var(--fg)" }}>Zen</strong> for endless calm play.
+                Pick <strong style={{ color: "var(--fg)" }}>Easy, Medium, or Hard</strong>. As waves
+                escalate, watch for{" "}
+                <strong style={{ color: "var(--fg)" }}>violet Inverse echoes</strong> (replaying
+                backwards), <strong style={{ color: "var(--fg)" }}>amber Swift echoes</strong>{" "}
+                (pulsing before a 2-step surge), and{" "}
+                <strong style={{ color: "var(--fg)" }}>Shifting Monoliths</strong> that reshape your
+                route.
+              </div>
+            </div>
+          </div>
+
+          <div className="option-row">
+            <Shield size={20} color="var(--signal)" style={{ flexShrink: 0 }} />
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 14 }}>Hidden Secrets</div>
+              <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2, lineHeight: 1.5 }}>
+                Five Easter eggs hide inside the grid—experiment with stillness, corners, close
+                grazes, and classic patterns to unlock secret themes and bonuses.
               </div>
             </div>
           </div>

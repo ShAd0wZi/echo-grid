@@ -6,11 +6,97 @@ export const MAX_SHIELDS = 3;
 export const INITIAL_SHIELDS = 2;
 export const INITIAL_REWINDS = 3;
 export const RESONANCE_GOAL = 3;
+export const MONOLITH_LIFETIME = 14;
+export const OVERDRIVE_FLOW = 5;
 
 export type GridSize = 5 | 6 | 7;
 export type Mode = "flow" | "daily" | "zen" | "lab";
+export type Difficulty = "easy" | "medium" | "hard";
 export type Direction = "U" | "D" | "L" | "R";
 export type Action = Direction | "P";
+export type EchoKind = "standard" | "inverse" | "swift";
+
+export type SecretId = "konami" | "stillness" | "compass" | "ghost_dancer" | "echo_whisper";
+
+export type DifficultyConfig = {
+  id: Difficulty;
+  label: string;
+  tagline: string;
+  initialShields: number;
+  maxShields: number;
+  initialRewinds: number;
+  baseEchoInterval: number;
+  minEchoInterval: number;
+  baseMaxEchoes: number;
+  lateMaxEchoes: number;
+  baseResonanceGoal: number;
+  resonanceStep: number;
+  prismCadence: number;
+  parGrace: number;
+  twistStartSignal: number;
+  monolithMax: number;
+  scoreMultiplier: number;
+};
+
+export const DIFFICULTY_CONFIGS: Record<Difficulty, DifficultyConfig> = {
+  easy: {
+    id: "easy",
+    label: "Easy",
+    tagline: "Chill rhythm, generous shields & gentle late twists",
+    initialShields: 2,
+    maxShields: 3,
+    initialRewinds: 3,
+    baseEchoInterval: 9,
+    minEchoInterval: 8,
+    baseMaxEchoes: 6,
+    lateMaxEchoes: 7,
+    baseResonanceGoal: 3,
+    resonanceStep: 1,
+    prismCadence: 5,
+    parGrace: 2,
+    twistStartSignal: 12,
+    monolithMax: 0,
+    scoreMultiplier: 1,
+  },
+  medium: {
+    id: "medium",
+    label: "Medium",
+    tagline: "Escalating echoes, shifting monoliths & real tension",
+    initialShields: 1,
+    maxShields: 2,
+    initialRewinds: 1,
+    baseEchoInterval: 8,
+    minEchoInterval: 6,
+    baseMaxEchoes: 7,
+    lateMaxEchoes: 9,
+    baseResonanceGoal: 5,
+    resonanceStep: 2,
+    prismCadence: 6,
+    parGrace: 1,
+    twistStartSignal: 5,
+    monolithMax: 1,
+    scoreMultiplier: 1.25,
+  },
+  hard: {
+    id: "hard",
+    label: "Hard",
+    tagline: "Zero starting shields, swift & inverse echoes, dual monoliths",
+    initialShields: 0,
+    maxShields: 1,
+    initialRewinds: 0,
+    baseEchoInterval: 7,
+    minEchoInterval: 5,
+    baseMaxEchoes: 8,
+    lateMaxEchoes: 11,
+    baseResonanceGoal: 7,
+    resonanceStep: 3,
+    prismCadence: 8,
+    parGrace: 1,
+    twistStartSignal: 3,
+    monolithMax: 2,
+    scoreMultiplier: 1.6,
+  },
+};
 
 export type Mutators = {
   gridSize: GridSize;
@@ -47,13 +133,28 @@ export type Signal = {
 
 export type Echo = {
   id: number;
+  kind: EchoKind;
   delay: number;
   historyIndex: number;
+  stepDir: 1 | -1;
+  swiftCharge: number; // 0..2; on 2 -> next turn surges 2 steps!
   position: Point;
   previous: Point | null;
   next: Point | null;
+  next2: Point | null; // telegraphed 2nd step for Swift surge turns
   bornTurn: number;
   mirrored: boolean;
+};
+
+export type Monolith = {
+  id: number;
+  position: Point;
+  turnsLeft: number;
+};
+
+export type PendingMonolith = {
+  position: Point;
+  turnsUntil: number;
 };
 
 export type StepEvent =
@@ -67,19 +168,25 @@ export type StepEvent =
       points: number;
       flow: number;
       inPar: boolean;
+      overdrive: boolean;
     }
   | { type: "echo_clear"; at: Point; echoId: number; reason: "prism" | "shield"; bonus: number }
-  | { type: "echo_spawn"; at: Point; echoId: number }
+  | { type: "echo_spawn"; at: Point; echoId: number; kind: EchoKind }
   | { type: "echo_fade"; at: Point; echoId: number }
+  | { type: "monolith_spawn"; at: Point }
+  | { type: "monolith_fade"; at: Point }
+  | { type: "phase_shift"; phase: number; name: string }
   | { type: "shield_gain"; shields: number }
   | { type: "harmony_surge"; at: Point; points: number }
   | { type: "shield_break"; at: Point; echoId: number; shieldsLeft: number }
   | { type: "zen_phase"; at: Point; echoId: number }
+  | { type: "secret"; id: SecretId; at: Point; title: string; points: number }
   | { type: "death"; at: Point; echoId: number; swap: boolean };
 
 export type GameState = {
   seed: string;
   mode: Mode;
+  difficulty: Difficulty;
   mutators: Mutators;
   turn: number;
   player: Point;
@@ -91,17 +198,30 @@ export type GameState = {
   nextSignalId: number;
   echoes: Echo[];
   nextEchoId: number;
+  nextEchoSpawnTurn: number;
+  echoSpawnCount: number;
+  monoliths: Monolith[];
+  pendingMonolith: PendingMonolith | null;
+  nextMonolithId: number;
+  monolithStreamIndex: number;
+  phase: number; // 1=Drift, 2=Surge, 3=Fracture, 4=Crescendo
   score: number;
   signalsCollected: number;
   flow: number;
   peakFlow: number;
   resonance: number;
+  resonanceGoal: number;
+  shieldsEarned: number;
   pendingPrism: boolean;
   shields: number;
   maxShields: number;
   rewindsLeft: number;
   rewindsUsed: number;
   grazes: number;
+  grazeStreak: number;
+  pulseStreak: number;
+  visitedCorners: number; // 4-bit mask for corners TL(1), TR(2), BL(4), BR(8)
+  secretsTriggered: SecretId[];
   echoesCleared: number;
   status: "playing" | "dead";
   fatalEchoId: number | null;
@@ -111,6 +231,7 @@ export type GameState = {
 
 export type DangerInfo = {
   blocked: boolean;
+  monolith: boolean;
   lethal: boolean;
   shieldHit: boolean;
   swap: boolean;
@@ -120,8 +241,10 @@ export type DangerInfo = {
 
 export type UpcomingSpawn = {
   turnsUntil: number;
+  interval: number;
   tile: Point | null;
   delay: number;
+  kind: EchoKind;
 };
 
 const DELTAS: Record<Direction, Point> = {
@@ -132,6 +255,7 @@ const DELTAS: Record<Direction, Point> = {
 };
 
 export const ALL_ACTIONS: readonly Action[] = ["U", "D", "L", "R", "P"];
+const KONAMI_SEQUENCE = "UUDDLRLR";
 
 export function sameTile(a: Point, b: Point): boolean {
   return a.x === b.x && a.y === b.y;
@@ -171,6 +295,13 @@ export function mulberry32(seed: number): () => number {
   };
 }
 
+export function effectiveDifficulty(mode: Mode, requested?: Difficulty): Difficulty {
+  if (mode === "zen") return "easy";
+  if (mode === "daily") return "medium";
+  if (requested === "easy" || requested === "medium" || requested === "hard") return requested;
+  return "medium";
+}
+
 export function normalizeMutators(mode: Mode, partial?: Partial<Mutators>): Mutators {
   if (mode !== "lab") {
     return { ...DEFAULT_MUTATORS };
@@ -199,6 +330,69 @@ export function startPosition(gridSize: GridSize): Point {
   return { x: Math.floor((gridSize - 1) / 2), y: Math.floor(gridSize / 2) };
 }
 
+export function phaseForState(
+  signalsCollected: number,
+  difficulty: Difficulty,
+  mode: Mode,
+): number {
+  if (mode === "zen") return 1;
+  const cfg = DIFFICULTY_CONFIGS[difficulty];
+  if (signalsCollected < cfg.twistStartSignal) return 1;
+  if (signalsCollected < cfg.twistStartSignal + 6) return 2;
+  if (signalsCollected < cfg.twistStartSignal + 13) return 3;
+  return 4;
+}
+
+export function phaseName(phase: number): string {
+  if (phase <= 1) return "Drift";
+  if (phase === 2) return "Surge";
+  if (phase === 3) return "Fracture";
+  return "Crescendo";
+}
+
+export function currentEchoInterval(
+  difficulty: Difficulty,
+  signalsCollected: number,
+  mode: Mode,
+): number {
+  if (mode === "zen") return 9;
+  const cfg = DIFFICULTY_CONFIGS[difficulty];
+  const phase = phaseForState(signalsCollected, difficulty, mode);
+  if (phase <= 1) return cfg.baseEchoInterval;
+  if (phase === 2) return Math.max(cfg.minEchoInterval, cfg.baseEchoInterval - 1);
+  return cfg.minEchoInterval;
+}
+
+export function currentMaxEchoes(
+  difficulty: Difficulty,
+  gridSize: GridSize,
+  signalsCollected: number,
+  mode: Mode,
+): number {
+  if (mode === "zen") return MAX_ECHOES_BY_SIZE[gridSize];
+  const cfg = DIFFICULTY_CONFIGS[difficulty];
+  const sizeOffset = gridSize === 5 ? -2 : gridSize === 7 ? 2 : 0;
+  const phase = phaseForState(signalsCollected, difficulty, mode);
+  const base = phase >= 3 ? cfg.lateMaxEchoes : cfg.baseMaxEchoes;
+  return Math.max(3, base + sizeOffset);
+}
+
+function nextSpawnEchoKind(
+  spawnCount: number,
+  signalsCollected: number,
+  difficulty: Difficulty,
+  mode: Mode,
+): EchoKind {
+  if (mode === "zen") return "standard";
+  const cfg = DIFFICULTY_CONFIGS[difficulty];
+  if (signalsCollected < cfg.twistStartSignal) return "standard";
+  const mod = difficulty === "hard" ? 3 : 4;
+  const slot = spawnCount % mod;
+  if (slot === 1) return "inverse";
+  if (slot === 2 && signalsCollected >= cfg.twistStartSignal + 2) return "swift";
+  return "standard";
+}
+
 function seededGridOrder(seed: string, streamIndex: number, gridSize: GridSize): Point[] {
   const points: Point[] = [];
   for (let y = 0; y < gridSize; y++) {
@@ -219,6 +413,55 @@ function seededGridOrder(seed: string, streamIndex: number, gridSize: GridSize):
   return points;
 }
 
+function advanceEchoHistory(
+  index: number,
+  stepDir: 1 | -1,
+  maxIndex: number,
+): { index: number; stepDir: 1 | -1 } {
+  if (maxIndex <= 0) return { index: 0, stepDir: 1 };
+  let dir = stepDir;
+  let nextIdx = index + dir;
+  if (nextIdx < 0) {
+    dir = 1;
+    nextIdx = Math.min(maxIndex, 1);
+  } else if (nextIdx > maxIndex) {
+    dir = -1;
+    nextIdx = Math.max(0, maxIndex - 1);
+  }
+  return { index: nextIdx, stepDir: dir };
+}
+
+function pointAtHistory(
+  history: Point[],
+  index: number,
+  mirrored: boolean,
+  gridSize: GridSize,
+): Point | null {
+  const raw = history[index];
+  if (!raw) return null;
+  return mirrored ? mirrorPoint(raw, gridSize) : raw;
+}
+
+function computeEchoPreviews(
+  history: Point[],
+  historyIndex: number,
+  stepDir: 1 | -1,
+  kind: EchoKind,
+  swiftCharge: number,
+  mirrored: boolean,
+  gridSize: GridSize,
+): { next: Point | null; next2: Point | null } {
+  const maxIndex = Math.max(0, history.length - 1);
+  const s1 = advanceEchoHistory(historyIndex, stepDir, maxIndex);
+  const next = pointAtHistory(history, s1.index, mirrored, gridSize);
+  if (kind === "swift" && swiftCharge === 2) {
+    const s2 = advanceEchoHistory(s1.index, s1.stepDir, maxIndex);
+    const next2 = pointAtHistory(history, s2.index, mirrored, gridSize);
+    return { next, next2 };
+  }
+  return { next, next2: null };
+}
+
 function projectedEchoTiles(
   echoes: Echo[],
   history: Point[],
@@ -226,13 +469,52 @@ function projectedEchoTiles(
   stepsAhead: number,
 ): Point[] {
   const tiles: Point[] = [];
+  const maxIndex = Math.max(0, history.length - 1);
   for (const echo of echoes) {
-    const raw = history[echo.historyIndex + stepsAhead];
-    if (raw) {
-      tiles.push(echo.mirrored ? mirrorPoint(raw, gridSize) : raw);
+    let idx = echo.historyIndex;
+    let dir = echo.stepDir;
+    for (let s = 0; s < stepsAhead; s++) {
+      const adv = advanceEchoHistory(idx, dir, maxIndex);
+      idx = adv.index;
+      dir = adv.stepDir;
     }
+    const pt = pointAtHistory(history, idx, echo.mirrored, gridSize);
+    if (pt) tiles.push(pt);
   }
   return tiles;
+}
+
+function isGridConnectedWithout(blocked: Point[], gridSize: GridSize, wrapGrid: boolean): boolean {
+  const blockedSet = new Set(blocked.map((p) => `${p.x},${p.y}`));
+  const totalOpen = gridSize * gridSize - blockedSet.size;
+  if (totalOpen <= 0) return false;
+
+  let start: Point | null = null;
+  for (let y = 0; y < gridSize && !start; y++) {
+    for (let x = 0; x < gridSize; x++) {
+      if (!blockedSet.has(`${x},${y}`)) {
+        start = { x, y };
+        break;
+      }
+    }
+  }
+  if (!start) return false;
+
+  const visited = new Set<string>([`${start.x},${start.y}`]);
+  const queue: Point[] = [start];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    for (const dir of ["U", "D", "L", "R"] as const) {
+      const nb = resolveDestination(cur, dir, gridSize, wrapGrid);
+      if (!nb) continue;
+      const key = `${nb.x},${nb.y}`;
+      if (!blockedSet.has(key) && !visited.has(key)) {
+        visited.add(key);
+        queue.push(nb);
+      }
+    }
+  }
+  return visited.size === totalOpen;
 }
 
 function fairDistanceBand(gridSize: GridSize): [number, number] {
@@ -246,6 +528,7 @@ function isTileSafeForSignal(
   player: Point,
   occupiedSignals: Point[],
   blockedTiles: Point[],
+  monoliths: Point[],
   gridSize: GridSize,
   wrapGrid: boolean,
   minDist: number,
@@ -254,6 +537,7 @@ function isTileSafeForSignal(
   const dist = distance(point, player, gridSize, wrapGrid);
   if (dist < minDist || dist > maxDist) return false;
   if (occupiedSignals.some((tile) => sameTile(tile, point))) return false;
+  if (monoliths.some((tile) => sameTile(tile, point))) return false;
   if (blockedTiles.some((tile) => sameTile(tile, point))) return false;
   return true;
 }
@@ -265,6 +549,7 @@ function pickFromStream(
   echoes: Echo[],
   history: Point[],
   occupiedSignals: Point[],
+  monolithTiles: Point[],
   upcomingTile: Point | null,
   mutators: Mutators,
 ): Point | null {
@@ -277,7 +562,6 @@ function pickFromStream(
   ];
   if (upcomingTile) blockedStrict.push(upcomingTile);
 
-  // Pass 1: Fair distance band + safe at current, +1, and earliest arrival (+2)
   for (const candidate of order) {
     if (
       isTileSafeForSignal(
@@ -285,6 +569,7 @@ function pickFromStream(
         player,
         occupiedSignals,
         blockedStrict,
+        monolithTiles,
         mutators.gridSize,
         mutators.wrapGrid,
         minFair,
@@ -295,7 +580,6 @@ function pickFromStream(
     }
   }
 
-  // Pass 2: Any distance >= 2, safe at earliest arrival (+2)
   const blockedArrival = projectedEchoTiles(echoes, history, mutators.gridSize, 2);
   for (const candidate of order) {
     if (
@@ -304,6 +588,7 @@ function pickFromStream(
         player,
         occupiedSignals,
         blockedArrival,
+        monolithTiles,
         mutators.gridSize,
         mutators.wrapGrid,
         2,
@@ -314,10 +599,10 @@ function pickFromStream(
     }
   }
 
-  // Pass 3: Any unoccupied tile not on the player or an existing signal
   for (const candidate of order) {
     if (
       !sameTile(candidate, player) &&
+      !monolithTiles.some((tile) => sameTile(tile, candidate)) &&
       !occupiedSignals.some((tile) => sameTile(tile, candidate))
     ) {
       return candidate;
@@ -327,19 +612,55 @@ function pickFromStream(
   return null;
 }
 
-function parForTarget(from: Point, to: Point, gridSize: GridSize, wrapGrid: boolean): number {
-  return Math.max(3, distance(from, to, gridSize, wrapGrid) + 2);
+function pickMonolithTile(
+  seed: string,
+  streamIndex: number,
+  player: Point,
+  signals: Signal[],
+  nextSignal: Point | null,
+  existingMonoliths: Monolith[],
+  mutators: Mutators,
+): Point | null {
+  const order = seededGridOrder(`${seed}:mono`, streamIndex, mutators.gridSize);
+  const occupied = [
+    player,
+    ...signals.map((s) => s.position),
+    ...(nextSignal ? [nextSignal] : []),
+    ...existingMonoliths.map((m) => m.position),
+  ];
+
+  for (const pt of order) {
+    if (occupied.some((o) => sameTile(o, pt))) continue;
+    // Keep at least distance 2 from the player so monolith never spawns right under their nose
+    if (distance(pt, player, mutators.gridSize, mutators.wrapGrid) < 2) continue;
+    const candidateBlocked = [...existingMonoliths.map((m) => m.position), pt];
+    if (isGridConnectedWithout(candidateBlocked, mutators.gridSize, mutators.wrapGrid)) {
+      return pt;
+    }
+  }
+  return null;
+}
+
+function parForTarget(
+  from: Point,
+  to: Point,
+  gridSize: GridSize,
+  wrapGrid: boolean,
+  difficulty: Difficulty,
+): number {
+  const grace = DIFFICULTY_CONFIGS[difficulty].parGrace;
+  return Math.max(3, distance(from, to, gridSize, wrapGrid) + grace);
 }
 
 function findNextDelaySlot(
   echoes: Echo[],
   nextTurn: number,
   maxEchoes: number,
+  interval: number,
 ): { delay: number; fadeEcho: Echo | null } {
   let working = echoes;
   let fadeEcho: Echo | null = null;
   if (working.length >= maxEchoes) {
-    // Evict the oldest echo cleanly to prevent unreadable board soup.
     const oldest = working.reduce<Echo | null>(
       (acc, echo) => (!acc || echo.bornTurn < acc.bornTurn ? echo : acc),
       null,
@@ -351,36 +672,65 @@ function findNextDelaySlot(
   }
 
   const usedDelays = new Set(working.map((e) => e.delay));
-  for (let delay = ECHO_INTERVAL; delay <= nextTurn; delay += ECHO_INTERVAL) {
+  for (let delay = interval; delay <= nextTurn; delay += interval) {
     if (!usedDelays.has(delay)) {
       return { delay, fadeEcho };
     }
   }
-  return { delay: ECHO_INTERVAL, fadeEcho };
+  // Fallback: odd/fresh offset inside history
+  for (let delay = 5; delay <= nextTurn; delay += 2) {
+    if (!usedDelays.has(delay)) {
+      return { delay, fadeEcho };
+    }
+  }
+  return { delay: Math.min(nextTurn, interval), fadeEcho };
 }
 
 export function upcomingEchoSpawn(state: GameState): UpcomingSpawn {
-  const remainder = state.turn % ECHO_INTERVAL;
-  const turnsUntil = remainder === 0 ? ECHO_INTERVAL : ECHO_INTERVAL - remainder;
-  const spawnTurn = state.turn + turnsUntil;
-  const maxEchoes = MAX_ECHOES_BY_SIZE[state.mutators.gridSize];
-  const { delay } = findNextDelaySlot(state.echoes, spawnTurn, maxEchoes);
-  const spawnHistoryIndex = spawnTurn - delay;
+  const interval = currentEchoInterval(state.difficulty, state.signalsCollected, state.mode);
+  const turnsUntil = Math.max(1, state.nextEchoSpawnTurn - state.turn);
+  const spawnTurn = state.nextEchoSpawnTurn;
+  const maxEchoes = currentMaxEchoes(
+    state.difficulty,
+    state.mutators.gridSize,
+    state.signalsCollected,
+    state.mode,
+  );
+  const { delay } = findNextDelaySlot(state.echoes, spawnTurn, maxEchoes, interval);
+  const kind = nextSpawnEchoKind(
+    state.echoSpawnCount + 1,
+    state.signalsCollected,
+    state.difficulty,
+    state.mode,
+  );
+  const spawnHistoryIndex = Math.max(0, spawnTurn - delay);
   const rawTile = state.history[spawnHistoryIndex];
   const tile = rawTile
     ? state.mutators.mirrorEcho
       ? mirrorPoint(rawTile, state.mutators.gridSize)
       : rawTile
     : null;
-  return { turnsUntil, tile, delay };
+  return { turnsUntil, interval, tile, delay, kind };
+}
+
+function cornerBit(point: Point, gridSize: GridSize): number {
+  const max = gridSize - 1;
+  if (point.x === 0 && point.y === 0) return 1;
+  if (point.x === max && point.y === 0) return 2;
+  if (point.x === 0 && point.y === max) return 4;
+  if (point.x === max && point.y === max) return 8;
+  return 0;
 }
 
 export function createGame(
   seed: string,
   mode: Mode = "flow",
   mutatorOverrides?: Partial<Mutators>,
+  difficultyOverride?: Difficulty,
 ): GameState {
   const mutators = normalizeMutators(mode, mutatorOverrides);
+  const difficulty = effectiveDifficulty(mode, difficultyOverride);
+  const cfg = DIFFICULTY_CONFIGS[difficulty];
   const player = startPosition(mutators.gridSize);
   const history = [player];
   const desiredSignals = mutators.twinSignals ? 2 : 1;
@@ -391,14 +741,24 @@ export function createGame(
 
   for (let i = 0; i < desiredSignals; i++) {
     const occupied = signals.map((s) => s.position);
-    const pos = pickFromStream(seed, streamIndex, player, [], history, occupied, null, mutators);
+    const pos = pickFromStream(
+      seed,
+      streamIndex,
+      player,
+      [],
+      history,
+      occupied,
+      [],
+      null,
+      mutators,
+    );
     streamIndex += 1;
     if (pos) {
       signals.push({
         id: nextSignalId,
         position: pos,
         kind: "standard",
-        parTurns: parForTarget(player, pos, mutators.gridSize, mutators.wrapGrid),
+        parTurns: parForTarget(player, pos, mutators.gridSize, mutators.wrapGrid, difficulty),
         turnsSpent: 0,
       });
       nextSignalId += 1;
@@ -412,18 +772,22 @@ export function createGame(
     [],
     history,
     signals.map((s) => s.position),
+    [],
     null,
     mutators,
   );
   streamIndex += 1;
 
   const isZen = mode === "zen";
-  const shields = mutators.purist ? 0 : isZen ? MAX_SHIELDS : INITIAL_SHIELDS;
-  const rewindsLeft = mutators.purist ? 0 : isZen ? 999 : INITIAL_REWINDS;
+  const shields = mutators.purist ? 0 : isZen ? MAX_SHIELDS : cfg.initialShields;
+  const maxShields = mutators.purist ? 0 : isZen ? MAX_SHIELDS : cfg.maxShields;
+  const rewindsLeft = mutators.purist ? 0 : isZen ? 999 : cfg.initialRewinds;
+  const initialCadence = currentEchoInterval(difficulty, 0, mode);
 
   return {
     seed,
     mode,
+    difficulty,
     mutators,
     turn: 0,
     player,
@@ -435,17 +799,30 @@ export function createGame(
     nextSignalId,
     echoes: [],
     nextEchoId: 1,
+    nextEchoSpawnTurn: initialCadence,
+    echoSpawnCount: 0,
+    monoliths: [],
+    pendingMonolith: null,
+    nextMonolithId: 1,
+    monolithStreamIndex: 0,
+    phase: 1,
     score: 0,
     signalsCollected: 0,
     flow: 1,
     peakFlow: 1,
     resonance: 0,
+    resonanceGoal: cfg.baseResonanceGoal,
+    shieldsEarned: 0,
     pendingPrism: false,
     shields,
-    maxShields: mutators.purist ? 0 : MAX_SHIELDS,
+    maxShields,
     rewindsLeft,
     rewindsUsed: 0,
     grazes: 0,
+    grazeStreak: 0,
+    pulseStreak: 0,
+    visitedCorners: cornerBit(player, mutators.gridSize),
+    secretsTriggered: [],
     echoesCleared: 0,
     status: "playing",
     fatalEchoId: null,
@@ -459,28 +836,36 @@ export function resolveDestination(
   action: Action,
   gridSize: GridSize,
   wrapGrid: boolean,
+  monoliths?: Monolith[],
 ): Point | null {
   if (action === "P") return from;
   const delta = DELTAS[action];
   const rawX = from.x + delta.x;
   const rawY = from.y + delta.y;
+  let dest: Point;
   if (wrapGrid) {
-    return {
+    dest = {
       x: (rawX + gridSize) % gridSize,
       y: (rawY + gridSize) % gridSize,
     };
+  } else {
+    if (rawX < 0 || rawX >= gridSize || rawY < 0 || rawY >= gridSize) {
+      return null;
+    }
+    dest = { x: rawX, y: rawY };
   }
-  if (rawX < 0 || rawX >= gridSize || rawY < 0 || rawY >= gridSize) {
+  if (monoliths && monoliths.some((m) => sameTile(m.position, dest))) {
     return null;
   }
-  return { x: rawX, y: rawY };
+  return dest;
 }
 
 export function step(state: GameState, action: Action): GameState {
   if (state.status !== "playing") return state;
 
   const { gridSize, wrapGrid, mirrorEcho, twinSignals, purist } = state.mutators;
-  const nextPlayer = resolveDestination(state.player, action, gridSize, wrapGrid);
+  const cfg = DIFFICULTY_CONFIGS[state.difficulty];
+  const nextPlayer = resolveDestination(state.player, action, gridSize, wrapGrid, state.monoliths);
   if (!nextPlayer) return state;
 
   const nextTurn = state.turn + 1;
@@ -494,64 +879,124 @@ export function step(state: GameState, action: Action): GameState {
     events.push({ type: "move", from: state.player, to: nextPlayer, direction: action });
   }
 
-  // 1. Advance existing echoes along recorded history
+  // 1. Advance existing echoes (including Inverse backward echoes & Swift 2-step surges!)
+  const swiftMidpoints = new Map<number, Point>();
   let activeEchoes: Echo[] = state.echoes.map((echo) => {
-    const nextIdx = echo.historyIndex + 1;
-    const rawPos = nextHistory[nextIdx] ?? nextPlayer;
-    const pos = echo.mirrored ? mirrorPoint(rawPos, gridSize) : rawPos;
-    const rawNext = nextHistory[nextIdx + 1];
-    const nextPos = rawNext ? (echo.mirrored ? mirrorPoint(rawNext, gridSize) : rawNext) : null;
+    const maxIndex = Math.max(0, nextHistory.length - 1);
+    const s1 = advanceEchoHistory(echo.historyIndex, echo.stepDir, maxIndex);
+    const pos1 = pointAtHistory(nextHistory, s1.index, echo.mirrored, gridSize) ?? nextPlayer;
+
+    let finalIdx = s1.index;
+    let finalDir = s1.stepDir;
+    let finalPos = pos1;
+    let nextCharge = echo.swiftCharge;
+
+    if (echo.kind === "swift") {
+      if (echo.swiftCharge === 2) {
+        // Surge turn! Takes 2 steps along history; store midpoint so player can't be skipped unfairly
+        swiftMidpoints.set(echo.id, pos1);
+        const s2 = advanceEchoHistory(s1.index, s1.stepDir, maxIndex);
+        finalIdx = s2.index;
+        finalDir = s2.stepDir;
+        finalPos = pointAtHistory(nextHistory, s2.index, echo.mirrored, gridSize) ?? pos1;
+        nextCharge = 0;
+      } else {
+        nextCharge = echo.swiftCharge + 1;
+      }
+    }
+
+    const previews = computeEchoPreviews(
+      nextHistory,
+      finalIdx,
+      finalDir,
+      echo.kind,
+      nextCharge,
+      echo.mirrored,
+      gridSize,
+    );
+
     return {
       ...echo,
-      historyIndex: nextIdx,
+      historyIndex: finalIdx,
+      stepDir: finalDir,
+      swiftCharge: nextCharge,
       previous: echo.position,
-      position: pos,
-      next: nextPos,
+      position: finalPos,
+      next: previews.next,
+      next2: previews.next2,
     };
   });
 
-  // 2. Spawn a new echo on cadence beats (every ECHO_INTERVAL = 9 turns)
+  // 2. Spawn a new echo on dynamic cadence beats
   let nextEchoId = state.nextEchoId;
-  if (nextTurn % ECHO_INTERVAL === 0) {
-    const maxEchoes = MAX_ECHOES_BY_SIZE[gridSize];
-    const { delay, fadeEcho } = findNextDelaySlot(activeEchoes, nextTurn, maxEchoes);
+  let nextEchoSpawnTurn = state.nextEchoSpawnTurn;
+  let echoSpawnCount = state.echoSpawnCount;
+  if (nextTurn >= state.nextEchoSpawnTurn) {
+    const interval = currentEchoInterval(state.difficulty, state.signalsCollected, state.mode);
+    const maxEchoes = currentMaxEchoes(
+      state.difficulty,
+      gridSize,
+      state.signalsCollected,
+      state.mode,
+    );
+    const { delay, fadeEcho } = findNextDelaySlot(activeEchoes, nextTurn, maxEchoes, interval);
     if (fadeEcho) {
       activeEchoes = activeEchoes.filter((e) => e.id !== fadeEcho.id);
       events.push({ type: "echo_fade", at: fadeEcho.position, echoId: fadeEcho.id });
     }
+
+    echoSpawnCount += 1;
+    const kind = nextSpawnEchoKind(
+      echoSpawnCount,
+      state.signalsCollected,
+      state.difficulty,
+      state.mode,
+    );
     const spawnIdx = Math.max(0, nextTurn - delay);
-    const rawSpawn = nextHistory[spawnIdx] ?? nextHistory[0] ?? nextPlayer;
-    const spawnPos = mirrorEcho ? mirrorPoint(rawSpawn, gridSize) : rawSpawn;
-    const rawSpawnNext = nextHistory[spawnIdx + 1];
-    const spawnNext = rawSpawnNext
-      ? mirrorEcho
-        ? mirrorPoint(rawSpawnNext, gridSize)
-        : rawSpawnNext
-      : null;
+    const initialDir: 1 | -1 = kind === "inverse" && spawnIdx > 0 ? -1 : 1;
+    const spawnPos =
+      pointAtHistory(nextHistory, spawnIdx, mirrorEcho, gridSize) ?? nextHistory[0] ?? nextPlayer;
+    const previews = computeEchoPreviews(
+      nextHistory,
+      spawnIdx,
+      initialDir,
+      kind,
+      0,
+      mirrorEcho,
+      gridSize,
+    );
+
     const born: Echo = {
       id: nextEchoId,
+      kind,
       delay,
       historyIndex: spawnIdx,
+      stepDir: initialDir,
+      swiftCharge: 0,
       position: spawnPos,
       previous: null,
-      next: spawnNext,
+      next: previews.next,
+      next2: previews.next2,
       bornTurn: nextTurn,
       mirrored: mirrorEcho,
     };
     nextEchoId += 1;
     activeEchoes.push(born);
-    events.push({ type: "echo_spawn", at: spawnPos, echoId: born.id });
+    nextEchoSpawnTurn = nextTurn + interval;
+    events.push({ type: "echo_spawn", at: spawnPos, echoId: born.id, kind });
   }
 
-  // 3. Evaluate collisions (direct landing OR head-on swap)
+  // 3. Evaluate collisions (direct hit, swift surge pass-through, or head-on swap)
   const colliding: Array<{ echo: Echo; swap: boolean }> = [];
   for (const echo of activeEchoes) {
-    const direct = sameTile(nextPlayer, echo.position);
+    const mid = swiftMidpoints.get(echo.id);
+    const direct =
+      sameTile(nextPlayer, echo.position) || (mid !== undefined && sameTile(nextPlayer, mid));
     const swap =
       !direct &&
       echo.previous !== null &&
-      sameTile(state.player, echo.position) &&
-      sameTile(nextPlayer, echo.previous);
+      ((sameTile(state.player, echo.position) && sameTile(nextPlayer, echo.previous)) ||
+        (mid !== undefined && sameTile(state.player, mid) && sameTile(nextPlayer, echo.previous)));
     if (direct || swap) {
       colliding.push({ echo, swap });
     }
@@ -562,15 +1007,26 @@ export function step(state: GameState, action: Action): GameState {
   let flow = state.flow;
   let peakFlow = state.peakFlow;
   let resonance = state.resonance;
+  let resonanceGoal = state.resonanceGoal;
+  let shieldsEarned = state.shieldsEarned;
   let pendingPrism = state.pendingPrism;
   let shields = state.shields;
   let grazes = state.grazes;
+  let grazeStreak = state.grazeStreak;
   let echoesCleared = state.echoesCleared;
+  const secretsTriggered: SecretId[] = [...state.secretsTriggered];
+
+  const triggerSecret = (id: SecretId, title: string, bonus: number) => {
+    if (secretsTriggered.includes(id)) return;
+    secretsTriggered.push(id);
+    score += bonus;
+    events.push({ type: "secret", id, at: nextPlayer, title, points: bonus });
+  };
 
   if (colliding.length > 0) {
+    grazeStreak = 0;
     const first = colliding[0];
     if (state.mode === "zen") {
-      // Zen mode: gently phase through colliding echoes with zero stress
       const hitIds = new Set(colliding.map((c) => c.echo.id));
       activeEchoes = activeEchoes.filter((e) => !hitIds.has(e.id));
       flow = 1;
@@ -578,7 +1034,6 @@ export function step(state: GameState, action: Action): GameState {
         events.push({ type: "zen_phase", at: nextPlayer, echoId: hit.echo.id });
       }
     } else if (shields > 0) {
-      // Phase Shield saves the run and clears the colliding echo(es)
       shields -= 1;
       flow = 1;
       const hitIds = new Set(colliding.map((c) => c.echo.id));
@@ -614,6 +1069,8 @@ export function step(state: GameState, action: Action): GameState {
         moves: nextMoves,
         echoes: activeEchoes,
         nextEchoId,
+        nextEchoSpawnTurn,
+        echoSpawnCount,
         status: "dead",
         fatalEchoId: first.echo.id,
         fatalSwap: first.swap,
@@ -621,7 +1078,7 @@ export function step(state: GameState, action: Action): GameState {
       };
     }
   } else {
-    // 4. Echo Graze detection (near-miss adjacency or clean slipstream behind an echo)
+    // 4. Echo Graze detection (near-miss adjacency or clean slipstream)
     let turnGrazes = 0;
     for (const echo of activeEchoes) {
       if (turnGrazes >= 2) break;
@@ -636,28 +1093,96 @@ export function step(state: GameState, action: Action): GameState {
       if ((nowAdj && !wasAlreadyAdj) || slipstream) {
         turnGrazes += 1;
         grazes += 1;
-        const grazePoints = 5 * flow;
+        const grazePoints = Math.round(5 * flow * cfg.scoreMultiplier);
         score += grazePoints;
         resonance += 1;
         events.push({ type: "graze", at: nextPlayer, echoId: echo.id, points: grazePoints });
 
-        if (resonance >= RESONANCE_GOAL) {
-          resonance -= RESONANCE_GOAL;
+        if (resonance >= resonanceGoal) {
+          resonance -= resonanceGoal;
           if (!purist && state.mode !== "zen" && shields < state.maxShields) {
             shields += 1;
+            shieldsEarned += 1;
+            // Anti-immortality escalation: each shield earned raises the next refill bar!
+            resonanceGoal = cfg.baseResonanceGoal + shieldsEarned * cfg.resonanceStep;
             events.push({ type: "shield_gain", shields });
           } else {
             pendingPrism = true;
-            const surgePoints = 15 * flow;
+            const surgePoints = Math.round(15 * flow * cfg.scoreMultiplier);
             score += surgePoints;
             events.push({ type: "harmony_surge", at: nextPlayer, points: surgePoints });
           }
         }
       }
     }
+
+    if (turnGrazes > 0) {
+      grazeStreak += 1;
+      if (grazeStreak >= 3) {
+        triggerSecret("ghost_dancer", "GHOST DANCER", 60);
+      }
+    } else {
+      grazeStreak = 0;
+    }
   }
 
-  // 5. Signals: advance turnsSpent, evaluate pickup, Prism echo-clear, and foresight promotion
+  // 5. Secret Easter Eggs: Konami moves, Zen Stillness (5 Pulses), & Four Corners Tour
+  const pulseStreak = action === "P" ? state.pulseStreak + 1 : 0;
+  if (pulseStreak >= 5 && !secretsTriggered.includes("stillness")) {
+    resonance = Math.min(resonanceGoal - 1, resonance + 1);
+    triggerSecret("stillness", "STILLNESS", 50);
+  }
+
+  if (nextMoves.endsWith(KONAMI_SEQUENCE) && !secretsTriggered.includes("konami")) {
+    triggerSecret("konami", "SECRET HARMONY", 100);
+  }
+
+  const visitedCorners = state.visitedCorners | cornerBit(nextPlayer, gridSize);
+  if (visitedCorners === 15 && !secretsTriggered.includes("compass")) {
+    triggerSecret("compass", "FOUR CORNERS", 75);
+  }
+
+  // 6. Shifting Monoliths lifecycle (Medium & Hard anti-camping twist!)
+  let monoliths: Monolith[] = [];
+  for (const mono of state.monoliths) {
+    if (mono.turnsLeft <= 1) {
+      events.push({ type: "monolith_fade", at: mono.position });
+    } else {
+      monoliths.push({ ...mono, turnsLeft: mono.turnsLeft - 1 });
+    }
+  }
+  let pendingMonolith = state.pendingMonolith;
+  let nextMonolithId = state.nextMonolithId;
+  let monolithStreamIndex = state.monolithStreamIndex;
+
+  if (pendingMonolith) {
+    if (pendingMonolith.turnsUntil <= 1) {
+      const targetPos = pendingMonolith.position;
+      const blockedByEntity =
+        sameTile(targetPos, nextPlayer) ||
+        state.signals.some((s) => sameTile(s.position, targetPos));
+      if (
+        !blockedByEntity &&
+        isGridConnectedWithout([...monoliths.map((m) => m.position), targetPos], gridSize, wrapGrid)
+      ) {
+        monoliths.push({
+          id: nextMonolithId,
+          position: targetPos,
+          turnsLeft: MONOLITH_LIFETIME,
+        });
+        nextMonolithId += 1;
+        events.push({ type: "monolith_spawn", at: targetPos });
+      }
+      pendingMonolith = null;
+    } else {
+      pendingMonolith = {
+        ...pendingMonolith,
+        turnsUntil: pendingMonolith.turnsUntil - 1,
+      };
+    }
+  }
+
+  // 7. Signals: pickup, Flow + Overdrive scoring, Prism echo-clear, and Foresight promotion
   let signalStreamIndex = state.signalStreamIndex;
   let nextSignalId = state.nextSignalId;
   let nextSignal = state.nextSignal;
@@ -678,9 +1203,11 @@ export function step(state: GameState, action: Action): GameState {
     const inPar = collectedSignal.turnsSpent <= collectedSignal.parTurns;
     flow = inPar ? Math.min(MAX_FLOW, flow + 1) : 1;
     peakFlow = Math.max(peakFlow, flow);
+    const overdrive = flow >= OVERDRIVE_FLOW;
 
     const basePoints = collectedSignal.kind === "prism" ? 25 : 10;
-    const pickupPoints = basePoints * flow;
+    const overdriveBonus = overdrive ? 1.5 : 1;
+    const pickupPoints = Math.round(basePoints * flow * cfg.scoreMultiplier * overdriveBonus);
     score += pickupPoints;
     events.push({
       type: "signal",
@@ -689,41 +1216,91 @@ export function step(state: GameState, action: Action): GameState {
       points: pickupPoints,
       flow,
       inPar,
+      overdrive,
     });
 
-    // Prism Signal dissolves the oldest active echo in a harmonic shockwave!
-    if (collectedSignal.kind === "prism" && activeEchoes.length > 0) {
-      const oldest = activeEchoes.reduce<Echo | null>(
-        (acc, echo) => (!acc || echo.bornTurn < acc.bornTurn ? echo : acc),
-        null,
-      );
-      if (oldest) {
-        activeEchoes = activeEchoes.filter((e) => e.id !== oldest.id);
-        echoesCleared += 1;
-        const clearBonus = 15 * flow;
-        score += clearBonus;
-        events.push({
-          type: "echo_clear",
-          at: oldest.position,
-          echoId: oldest.id,
-          reason: "prism",
-          bonus: clearBonus,
-        });
+    // Prism Signal dissolves oldest echo AND trims shifting monoliths!
+    if (collectedSignal.kind === "prism") {
+      if (activeEchoes.length > 0) {
+        const oldest = activeEchoes.reduce<Echo | null>(
+          (acc, echo) => (!acc || echo.bornTurn < acc.bornTurn ? echo : acc),
+          null,
+        );
+        if (oldest) {
+          activeEchoes = activeEchoes.filter((e) => e.id !== oldest.id);
+          echoesCleared += 1;
+          const clearBonus = Math.round(15 * flow * cfg.scoreMultiplier);
+          score += clearBonus;
+          events.push({
+            type: "echo_clear",
+            at: oldest.position,
+            echoId: oldest.id,
+            reason: "prism",
+            bonus: clearBonus,
+          });
+        }
+      }
+      if (monoliths.length > 0) {
+        monoliths = monoliths
+          .map((m) => ({ ...m, turnsLeft: m.turnsLeft - 5 }))
+          .filter((m) => {
+            if (m.turnsLeft <= 0) {
+              events.push({ type: "monolith_fade", at: m.position });
+              return false;
+            }
+            return true;
+          });
       }
     }
   }
 
+  // Check phase escalation (Drift -> Surge -> Fracture -> Crescendo)
+  const nextPhase = phaseForState(signalsCollected, state.difficulty, state.mode);
+  if (nextPhase > state.phase) {
+    events.push({ type: "phase_shift", phase: nextPhase, name: phaseName(nextPhase) });
+  }
+
+  // Schedule a new telegraphed Shifting Monolith when phase >= 2 on Medium/Hard
+  if (
+    state.mode !== "zen" &&
+    cfg.monolithMax > 0 &&
+    nextPhase >= 2 &&
+    !pendingMonolith &&
+    monoliths.length < cfg.monolithMax &&
+    nextTurn % 6 === 0
+  ) {
+    const monoPos = pickMonolithTile(
+      state.seed,
+      monolithStreamIndex,
+      nextPlayer,
+      remainingSignals,
+      nextSignal,
+      monoliths,
+      state.mutators,
+    );
+    monolithStreamIndex += 1;
+    if (monoPos) {
+      pendingMonolith = { position: monoPos, turnsUntil: 2 };
+    }
+  }
+
   const desiredSignals = twinSignals ? 2 : 1;
+  const monolithTiles = [
+    ...monoliths.map((m) => m.position),
+    ...(pendingMonolith ? [pendingMonolith.position] : []),
+  ];
   const previewStateForUpcoming: GameState = {
     ...state,
     turn: nextTurn,
     player: nextPlayer,
     history: nextHistory,
     echoes: activeEchoes,
+    nextEchoSpawnTurn,
+    echoSpawnCount,
+    signalsCollected,
   };
   const upcomingTile = upcomingEchoSpawn(previewStateForUpcoming).tile;
 
-  // Refill missing active signal(s) by promoting `nextSignal` when valid
   while (remainingSignals.length < desiredSignals) {
     const occupied = remainingSignals.map((s) => s.position);
     const blockedArrival = projectedEchoTiles(activeEchoes, nextHistory, gridSize, 2);
@@ -732,6 +1309,7 @@ export function step(state: GameState, action: Action): GameState {
     if (
       nextSignal &&
       !sameTile(nextSignal, nextPlayer) &&
+      !monolithTiles.some((tile) => sameTile(tile, nextSignal as Point)) &&
       !occupied.some((tile) => sameTile(tile, nextSignal as Point)) &&
       !blockedArrival.some((tile) => sameTile(tile, nextSignal as Point))
     ) {
@@ -745,6 +1323,7 @@ export function step(state: GameState, action: Action): GameState {
         activeEchoes,
         nextHistory,
         occupied,
+        monolithTiles,
         upcomingTile,
         state.mutators,
       );
@@ -755,23 +1334,23 @@ export function step(state: GameState, action: Action): GameState {
 
     const totalIssued = signalsCollected + remainingSignals.length + 1;
     const makePrism =
-      pendingPrism || (totalIssued > 0 && totalIssued % PRISM_CADENCE === 0 && !purist);
+      pendingPrism || (totalIssued > 0 && totalIssued % cfg.prismCadence === 0 && !purist);
     if (pendingPrism) pendingPrism = false;
 
     remainingSignals.push({
       id: nextSignalId,
       position: chosenPos,
       kind: makePrism ? "prism" : "standard",
-      parTurns: parForTarget(nextPlayer, chosenPos, gridSize, wrapGrid),
+      parTurns: parForTarget(nextPlayer, chosenPos, gridSize, wrapGrid, state.difficulty),
       turnsSpent: 0,
     });
     nextSignalId += 1;
   }
 
-  // Ensure the Foresight preview (`nextSignal`) is populated and not colliding with active signals
   if (
     !nextSignal ||
     sameTile(nextSignal, nextPlayer) ||
+    monolithTiles.some((tile) => sameTile(tile, nextSignal as Point)) ||
     remainingSignals.some((s) => sameTile(s.position, nextSignal as Point))
   ) {
     nextSignal = pickFromStream(
@@ -781,6 +1360,7 @@ export function step(state: GameState, action: Action): GameState {
       activeEchoes,
       nextHistory,
       remainingSignals.map((s) => s.position),
+      monolithTiles,
       upcomingTile,
       state.mutators,
     );
@@ -799,14 +1379,27 @@ export function step(state: GameState, action: Action): GameState {
     nextSignalId,
     echoes: activeEchoes,
     nextEchoId,
+    nextEchoSpawnTurn,
+    echoSpawnCount,
+    monoliths,
+    pendingMonolith,
+    nextMonolithId,
+    monolithStreamIndex,
+    phase: nextPhase,
     score,
     signalsCollected,
     flow,
     peakFlow,
     resonance,
+    resonanceGoal,
+    shieldsEarned,
     pendingPrism,
     shields,
     grazes,
+    grazeStreak,
+    pulseStreak,
+    visitedCorners,
+    secretsTriggered,
     echoesCleared,
     status: "playing",
     fatalEchoId: null,
@@ -818,20 +1411,24 @@ export function step(state: GameState, action: Action): GameState {
 export function getDangerMap(state: GameState): Record<Action, DangerInfo> {
   const result = {} as Record<Action, DangerInfo>;
   for (const action of ALL_ACTIONS) {
-    const dest = resolveDestination(
+    const rawDest = resolveDestination(
       state.player,
       action,
       state.mutators.gridSize,
       state.mutators.wrapGrid,
     );
+    const hitMonolith =
+      rawDest !== null && state.monoliths.some((m) => sameTile(m.position, rawDest));
+    const dest = hitMonolith ? null : rawDest;
     if (!dest) {
       result[action] = {
         blocked: true,
+        monolith: hitMonolith,
         lethal: false,
         shieldHit: false,
         swap: false,
         echoId: null,
-        target: null,
+        target: rawDest,
       };
       continue;
     }
@@ -841,6 +1438,7 @@ export function getDangerMap(state: GameState): Record<Action, DangerInfo> {
     const zenEvt = simulated.lastEvents.find((e) => e.type === "zen_phase");
     result[action] = {
       blocked: false,
+      monolith: false,
       lethal: Boolean(deathEvt),
       shieldHit: Boolean(shieldEvt || zenEvt),
       swap: deathEvt?.type === "death" ? deathEvt.swap : false,
@@ -861,12 +1459,10 @@ export function getDangerMap(state: GameState): Record<Action, DangerInfo> {
 export function getEchoTrail(state: GameState, echo: Echo, length = 3): Point[] {
   const trail: Point[] = [];
   for (let offset = length; offset >= 1; offset--) {
-    const idx = echo.historyIndex - offset;
-    if (idx >= 0) {
-      const raw = state.history[idx];
-      if (raw) {
-        trail.push(echo.mirrored ? mirrorPoint(raw, state.mutators.gridSize) : raw);
-      }
+    const idx = echo.historyIndex - offset * echo.stepDir;
+    if (idx >= 0 && idx < state.history.length) {
+      const pt = pointAtHistory(state.history, idx, echo.mirrored, state.mutators.gridSize);
+      if (pt) trail.push(pt);
     }
   }
   return trail;
@@ -881,7 +1477,7 @@ export function dailySeed(date = new Date()): string {
   return date.toISOString().slice(0, 10);
 }
 
-const DAILY_EPOCH_MS = Date.UTC(2026, 11, 1); // 2026-12-01 = Daily #1
+const DAILY_EPOCH_MS = Date.UTC(2026, 11, 1);
 
 export function dailyNumber(seedDate: string): number {
   const parsed = Date.parse(`${seedDate}T00:00:00Z`);

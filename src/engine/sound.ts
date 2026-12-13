@@ -8,7 +8,7 @@ export type SoundOptions = {
   gridSize?: GridSize;
 };
 
-// D Major Pentatonic spanning D4 -> B5 (warm, resonant, phone-speaker friendly)
+// D Major Pentatonic spanning D4 -> D6 (warm, resonant, phone-speaker friendly)
 const PENTATONIC_HZ = [
   293.66, // D4
   329.63, // E4
@@ -20,6 +20,7 @@ const PENTATONIC_HZ = [
   739.99, // F#5
   880.0, // A5
   987.77, // B5
+  1174.66, // D6
 ];
 
 type AudioEngine = {
@@ -56,7 +57,6 @@ function getOrCreateEngine(): AudioEngine | undefined {
     const master = ctx.createGain();
     master.gain.setValueAtTime(0.85, ctx.currentTime);
 
-    // Musical stereo feedback delay ("Echo" bus)
     const echoSend = ctx.createGain();
     echoSend.gain.setValueAtTime(0.32, ctx.currentTime);
 
@@ -76,7 +76,6 @@ function getOrCreateEngine(): AudioEngine | undefined {
     feedback.connect(delay);
     echoFilter.connect(master);
 
-    // Optional quiet warm ambient drone bus
     const ambientGain = ctx.createGain();
     ambientGain.gain.setValueAtTime(0, ctx.currentTime);
     ambientGain.connect(master);
@@ -100,10 +99,6 @@ function getOrCreateEngine(): AudioEngine | undefined {
   }
 }
 
-/**
- * Unlocks Web Audio on iOS Safari / standalone PWA, handling both 'suspended'
- * and WebKit's 'interrupted' state safely.
- */
 export function unlockAudio(): void {
   const audio = getOrCreateEngine();
   if (!audio) return;
@@ -111,14 +106,13 @@ export function unlockAudio(): void {
     if (audio.ctx.state !== "running") {
       void audio.ctx.resume().catch(() => {});
     }
-    // Silent 1-sample buffer poke guarantees iOS unlock on first gesture
     const buffer = audio.ctx.createBuffer(1, 1, 22050);
     const source = audio.ctx.createBufferSource();
     source.buffer = buffer;
     source.connect(audio.ctx.destination);
     source.start(0);
   } catch {
-    // Audio is optional on restricted devices.
+    // Audio optional
   }
 }
 
@@ -137,7 +131,6 @@ export function setAmbientPad(enabled: boolean): void {
         filter.frequency.setValueAtTime(340, now);
         filter.connect(audio.ambientGain);
 
-        // Soft D2 + A2 + F#3 warm triad bed
         const freqs = [73.42, 110.0, 185.0];
         const gains = [0.45, 0.35, 0.2];
         freqs.forEach((hz, idx) => {
@@ -221,7 +214,6 @@ function playVoice(
     oscA.type = "triangle";
     filter.frequency.setValueAtTime(Math.min(2600, freq * 3.8), now);
     filter.frequency.exponentialRampToValueAtTime(Math.max(480, freq * 1.4), now + duration);
-    // Short metallic thumb-tine overtone
     oscB = audio.ctx.createOscillator();
     gainB = audio.ctx.createGain();
     oscB.type = "sine";
@@ -248,7 +240,6 @@ function playVoice(
     gainB.gain.setValueAtTime(0.32, now);
     gainB.gain.exponentialRampToValueAtTime(0.001, now + duration * 0.85);
   } else {
-    // Midnight Synth — velvety filtered analog warmth (never raw buzz!)
     oscA.type = "sawtooth";
     filter.frequency.setValueAtTime(Math.min(1800, freq * 2.8), now);
     filter.frequency.exponentialRampToValueAtTime(Math.max(320, freq * 0.9), now + duration);
@@ -303,8 +294,24 @@ export function triggerHaptic(pattern: number | number[], enabled: boolean): voi
   try {
     navigator.vibrate?.(pattern);
   } catch {
-    // iOS Safari has no navigator.vibrate support.
+    // iOS has no vibration API
   }
+}
+
+export function playSecretFanfare(soundscape: SoundscapeId, enabled = true): void {
+  if (!enabled) return;
+  unlockAudio();
+  const audio = getOrCreateEngine();
+  if (!audio) return;
+  [587.33, 739.99, 880.0, 987.77, 1174.66].forEach((hz, idx) => {
+    playVoice(audio, soundscape, hz, {
+      startOffset: idx * 0.065,
+      duration: 0.42,
+      peakGain: 0.095,
+      pan: (idx - 2) * 0.14,
+      echoAmount: 0.72,
+    });
+  });
 }
 
 export function playStepAudio(events: StepEvent[], options: SoundOptions): void {
@@ -320,14 +327,14 @@ export function playStepAudio(events: StepEvent[], options: SoundOptions): void 
       e.type === "signal" ||
       e.type === "death" ||
       e.type === "shield_break" ||
-      e.type === "echo_clear",
+      e.type === "echo_clear" ||
+      e.type === "secret",
   );
 
   for (const event of events) {
     switch (event.type) {
       case "move": {
         if (!hasMajor && audio) {
-          // Soft wooden felt tick subtly tuned by board coordinate
           const degree = (event.to.x + event.to.y) % 5;
           const base = (PENTATONIC_HZ[degree] ?? 293.66) * 0.5;
           playVoice(audio, options.soundscape, base, {
@@ -392,8 +399,16 @@ export function playStepAudio(events: StepEvent[], options: SoundOptions): void 
               echoAmount: 0.48,
             });
           }
+          if (event.overdrive) {
+            playVoice(audio, options.soundscape, root * 2, {
+              startOffset: 0.09,
+              duration: 0.28,
+              peakGain: 0.055,
+              pan,
+              echoAmount: 0.6,
+            });
+          }
           if (event.kind === "prism") {
-            // Lush Dmaj9 arpeggio bloom
             [587.33, 739.99, 880.0, 1108.73].forEach((hz, idx) => {
               playVoice(audio, options.soundscape, hz, {
                 startOffset: 0.04 + idx * 0.045,
@@ -411,22 +426,81 @@ export function playStepAudio(events: StepEvent[], options: SoundOptions): void 
       case "echo_spawn": {
         if (audio) {
           const pan = panForPoint(event.at, size);
-          playVoice(audio, options.soundscape, 146.83, {
-            startOffset: hasMajor ? 0.06 : 0,
-            duration: 0.34,
-            peakGain: 0.085,
-            pan,
-            echoAmount: 0.45,
-          });
-          playVoice(audio, options.soundscape, 220.0, {
-            startOffset: hasMajor ? 0.1 : 0.04,
-            duration: 0.3,
-            peakGain: 0.055,
-            pan,
-            echoAmount: 0.45,
-          });
+          if (event.kind === "inverse") {
+            // Reversed rising eerie fifth
+            playVoice(audio, options.soundscape, 164.81, {
+              startOffset: hasMajor ? 0.06 : 0,
+              duration: 0.32,
+              peakGain: 0.085,
+              pan,
+              echoAmount: 0.52,
+              glideTo: 246.94,
+            });
+          } else if (event.kind === "swift") {
+            // Crisp double-beat tempo tap
+            playVoice(audio, options.soundscape, 329.63, {
+              duration: 0.12,
+              peakGain: 0.075,
+              pan,
+              echoAmount: 0.35,
+            });
+            playVoice(audio, options.soundscape, 493.88, {
+              startOffset: 0.07,
+              duration: 0.18,
+              peakGain: 0.08,
+              pan,
+              echoAmount: 0.48,
+            });
+          } else {
+            playVoice(audio, options.soundscape, 146.83, {
+              startOffset: hasMajor ? 0.06 : 0,
+              duration: 0.34,
+              peakGain: 0.085,
+              pan,
+              echoAmount: 0.45,
+            });
+            playVoice(audio, options.soundscape, 220.0, {
+              startOffset: hasMajor ? 0.1 : 0.04,
+              duration: 0.3,
+              peakGain: 0.055,
+              pan,
+              echoAmount: 0.45,
+            });
+          }
         }
         triggerHaptic([10, 18, 10], options.hapticsEnabled);
+        break;
+      }
+      case "monolith_spawn": {
+        if (audio) {
+          const pan = panForPoint(event.at, size);
+          playVoice(audio, options.soundscape, 110.0, {
+            duration: 0.28,
+            peakGain: 0.085,
+            pan,
+            echoAmount: 0.32,
+            glideTo: 98.0,
+          });
+        }
+        triggerHaptic(14, options.hapticsEnabled);
+        break;
+      }
+      case "phase_shift": {
+        if (audio) {
+          [293.66, 440.0, 587.33].forEach((hz, idx) => {
+            playVoice(audio, options.soundscape, hz, {
+              startOffset: 0.08 + idx * 0.055,
+              duration: 0.36,
+              peakGain: 0.075,
+              echoAmount: 0.58,
+            });
+          });
+        }
+        break;
+      }
+      case "secret": {
+        playSecretFanfare(options.soundscape, options.enabled);
+        triggerHaptic([18, 22, 18, 22, 30], options.hapticsEnabled);
         break;
       }
       case "shield_gain": {
@@ -467,7 +541,6 @@ export function playStepAudio(events: StepEvent[], options: SoundOptions): void 
       }
       case "death": {
         if (audio) {
-          // Warm melancholic descending resolve — never a harsh alarm buzzer
           [293.66, 220.0, 146.83].forEach((hz, idx) => {
             playVoice(audio, options.soundscape, hz, {
               startOffset: idx * 0.075,

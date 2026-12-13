@@ -1,10 +1,17 @@
 import { useState } from "react";
-import { Check, Lock, Palette, Play, SlidersHorizontal, Volume2, X } from "lucide-react";
-import type { GridSize, Mutators } from "../engine/echoGrid";
+import { Check, Lock, Palette, Play, SlidersHorizontal, Sparkles, Volume2, X } from "lucide-react";
+import {
+  DIFFICULTY_CONFIGS,
+  type Difficulty,
+  type GridSize,
+  type Mutators,
+  type SecretId,
+} from "../engine/echoGrid";
 import { playPreviewChime } from "../engine/sound";
 import {
   SOUNDSCAPES,
   THEMES,
+  TOTAL_SECRETS,
   type Preferences,
   type SoundscapeId,
   type ThemeId,
@@ -16,17 +23,27 @@ type StudioDrawerProps = {
   initialTab?: StudioTab;
   prefs: Preferences;
   unlockedThemes: ThemeId[];
+  discoveredSecrets: SecretId[];
   labMutators: Mutators;
   onUpdatePrefs: (patch: Partial<Preferences>) => void;
   onUpdateLab: (mutators: Mutators) => void;
-  onLaunchLab: (mutators: Mutators) => void;
+  onLaunchLab: (mutators: Mutators, difficulty: Difficulty) => void;
   onClose: () => void;
+};
+
+const SECRET_WHISPERS: Record<SecretId, string> = {
+  konami: "Secret Harmony — classic code woven on the grid",
+  stillness: "Stillness — five breaths without moving",
+  compass: "Four Corners — touched every edge of the world",
+  ghost_dancer: "Ghost Dancer — three close weaves in a row",
+  echo_whisper: "Echo Whisper — listened closely to the emblem",
 };
 
 export function StudioDrawer({
   initialTab = "themes",
   prefs,
   unlockedThemes,
+  discoveredSecrets,
   labMutators,
   onUpdatePrefs,
   onUpdateLab,
@@ -34,6 +51,8 @@ export function StudioDrawer({
   onClose,
 }: StudioDrawerProps) {
   const [tab, setTab] = useState<StudioTab>(initialTab);
+  const [labDifficulty, setLabDifficulty] = useState<Difficulty>(prefs.difficulty);
+  const [showSecretLog, setShowSecretLog] = useState(false);
 
   const toggleMutator = (key: keyof Omit<Mutators, "gridSize">) => {
     onUpdateLab({ ...labMutators, [key]: !labMutators[key] });
@@ -42,6 +61,9 @@ export function StudioDrawer({
   const setGridSize = (gridSize: GridSize) => {
     onUpdateLab({ ...labMutators, gridSize });
   };
+
+  // Show regular themes + any secret themes the player has unlocked
+  const visibleThemes = THEMES.filter((t) => !t.secret || unlockedThemes.includes(t.id));
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -99,7 +121,7 @@ export function StudioDrawer({
 
         {tab === "themes" && (
           <div className="theme-list">
-            {THEMES.map((theme) => {
+            {visibleThemes.map((theme) => {
               const unlocked = unlockedThemes.includes(theme.id);
               const selected = prefs.theme === theme.id;
               return (
@@ -125,6 +147,7 @@ export function StudioDrawer({
                       }}
                     >
                       {theme.name}
+                      {theme.secret && <span className="secret-pill">★ SECRET</span>}
                       {selected && <Check size={14} color="var(--player)" />}
                       {!unlocked && <Lock size={13} color="var(--muted)" />}
                     </div>
@@ -144,6 +167,66 @@ export function StudioDrawer({
                 </button>
               );
             })}
+
+            {discoveredSecrets.length > 0 && (
+              <div
+                style={{
+                  marginTop: 4,
+                  padding: "11px 13px",
+                  borderRadius: 13,
+                  background: "var(--surface)",
+                  border: "1px solid color-mix(in oklab, var(--prism) 36%, var(--line))",
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setShowSecretLog((v) => !v)}
+                  style={{
+                    width: "100%",
+                    border: 0,
+                    background: "transparent",
+                    color: "var(--fg)",
+                    padding: 0,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    fontSize: 12,
+                    fontWeight: 700,
+                  }}
+                >
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                    <Sparkles size={14} color="var(--prism)" />
+                    Hidden Secrets: {discoveredSecrets.length} / {TOTAL_SECRETS}
+                  </span>
+                  <span style={{ color: "var(--muted)", fontWeight: 500 }}>
+                    {showSecretLog ? "Hide" : "View"}
+                  </span>
+                </button>
+                {showSecretLog && (
+                  <div
+                    style={{
+                      marginTop: 10,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 6,
+                      fontSize: 12,
+                      color: "var(--muted)",
+                    }}
+                  >
+                    {discoveredSecrets.map((id) => (
+                      <div key={id} style={{ color: "var(--fg)" }}>
+                        ★ {SECRET_WHISPERS[id]}
+                      </div>
+                    ))}
+                    {discoveredSecrets.length < TOTAL_SECRETS && (
+                      <div style={{ fontStyle: "italic", marginTop: 2 }}>
+                        More secrets hide in stillness, corners, classic patterns, and close dances…
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -279,6 +362,29 @@ export function StudioDrawer({
               <div
                 style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)", marginBottom: 8 }}
               >
+                DIFFICULTY
+              </div>
+              <div className="tab-bar">
+                {(["easy", "medium", "hard"] as const).map((diff) => (
+                  <button
+                    key={diff}
+                    type="button"
+                    className={`tab-btn ${labDifficulty === diff ? "active" : ""}`}
+                    onClick={() => setLabDifficulty(diff)}
+                  >
+                    {DIFFICULTY_CONFIGS[diff].label}
+                  </button>
+                ))}
+              </div>
+              <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 6 }}>
+                {DIFFICULTY_CONFIGS[labDifficulty].tagline}
+              </div>
+            </div>
+
+            <div>
+              <div
+                style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)", marginBottom: 8 }}
+              >
                 GRID SIZE
               </div>
               <div className="tab-bar">
@@ -367,7 +473,7 @@ export function StudioDrawer({
               type="button"
               className="primary-cta"
               onClick={() => {
-                onLaunchLab(labMutators);
+                onLaunchLab(labMutators, labDifficulty);
                 onClose();
               }}
             >

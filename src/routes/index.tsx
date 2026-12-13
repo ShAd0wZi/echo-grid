@@ -11,7 +11,13 @@ export const Route = createFileRoute("/")({
     const search = match.search as { r?: string } | undefined;
     const decoded = search?.r ? decodeReplayCode(search.r) : null;
     if (decoded) {
-      const verified = verifyRun(decoded.seed, decoded.moves, decoded.mode, decoded.mutators);
+      const verified = verifyRun(
+        decoded.seed,
+        decoded.moves,
+        decoded.mode,
+        decoded.mutators,
+        decoded.difficulty,
+      );
       if (verified.valid) {
         const who = decoded.handle ? `${decoded.handle} scored` : "Challenge:";
         const title = `Echo Grid — ${who} ${verified.score} pts (×${verified.peakFlow} Flow)`;

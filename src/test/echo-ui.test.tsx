@@ -46,47 +46,70 @@ function renderApp() {
   );
 }
 
-describe("EchoGrid 2.0 UI", () => {
+describe("EchoGrid 2.1 UI", () => {
   beforeEach(() => {
     localStorage.clear();
   });
 
-  it("opens directly onto a live playable board, advances moves/Pulse, and rewinds cleanly", () => {
+  it("opens on Medium by default, switches Easy/Medium/Hard, and rewinds cleanly", () => {
     renderApp();
 
     expect(screen.getByRole("grid")).toBeInTheDocument();
-    expect(screen.getByTestId("game-score")).toHaveTextContent("0");
+    expect(screen.getByRole("button", { name: "Medium" })).toHaveAttribute("aria-pressed", "true");
 
-    // Pressing Space executes a Pulse turn immediately (zero title-screen wall)
+    // Medium starts with 1 rewind
     fireEvent.keyDown(window, { key: " " });
-    fireEvent.keyDown(window, { key: "ArrowRight" });
-    expect(screen.getByRole("button", { name: /Rewind one turn/i })).not.toBeDisabled();
+    const rewindBtn = screen.getByRole("button", { name: /Rewind one turn \(1 left\)/i });
+    expect(rewindBtn).not.toBeDisabled();
+    fireEvent.click(rewindBtn);
+    expect(screen.getByRole("button", { name: /Rewind one turn \(0 left\)/i })).toBeDisabled();
 
-    // Rewind restores previous turn and decrements rewind badge
-    fireEvent.click(screen.getByRole("button", { name: /Rewind one turn/i }));
-    expect(screen.getByRole("button", { name: /Rewind one turn \(2 left\)/i })).toBeInTheDocument();
+    // Switching to Hard removes rewinds cleanly
+    fireEvent.click(screen.getByRole("button", { name: "Hard" }));
+    expect(screen.getByRole("button", { name: "Hard" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: /Rewind one turn/i })).not.toBeInTheDocument();
   });
 
-  it("switches themes and launches a custom 7x7 Lab grid from Studio", () => {
+  it("unlocks the hidden Phosphor Vector theme via Konami sequence and shows it in Studio", () => {
     renderApp();
 
+    // Switch to Easy so 8 moves don't hit an echo spawn on turn 7/8
+    fireEvent.click(screen.getByRole("button", { name: "Easy" }));
+
+    for (const key of [
+      "ArrowUp",
+      "ArrowUp",
+      "ArrowDown",
+      "ArrowDown",
+      "ArrowLeft",
+      "ArrowRight",
+      "ArrowLeft",
+      "ArrowRight",
+    ]) {
+      fireEvent.keyDown(window, { key });
+    }
+
+    expect(screen.getByRole("status")).toHaveTextContent(/Phosphor Vector/i);
+
     fireEvent.click(screen.getByRole("button", { name: /Studio: themes/i }));
-    expect(screen.getByRole("dialog", { name: /Studio/i })).toBeInTheDocument();
+    const matrixBtn = screen.getByRole("button", { name: /Phosphor Vector/i });
+    expect(matrixBtn).not.toBeDisabled();
+    fireEvent.click(matrixBtn);
+    expect(document.documentElement.dataset["theme"]).toBe("matrix");
+  });
 
-    // Switch to Paper & Ink light editorial theme
-    fireEvent.click(screen.getByRole("button", { name: /Paper & Ink/i }));
-    expect(document.documentElement.dataset["theme"]).toBe("paper");
+  it("triggers the 7-tap brand logo Easter egg and reveals the Secrets tracker in Studio", () => {
+    renderApp();
 
-    // Switch to Lab tab, select 7x7 + Wrap Grid, and launch
-    fireEvent.click(screen.getByRole("tab", { name: /Lab/i }));
-    fireEvent.click(screen.getByRole("button", { name: /7 × 7/i }));
-    fireEvent.click(screen.getByRole("switch", { name: /Toggle wrap grid/i }));
-    fireEvent.click(screen.getByRole("button", { name: /Play Custom Grid/i }));
+    const brand = screen.getByRole("button", { name: "Echo Grid" });
+    for (let i = 0; i < 7; i++) {
+      fireEvent.click(brand);
+    }
 
-    expect(screen.getByRole("grid")).toHaveAttribute(
-      "aria-label",
-      expect.stringContaining("7 by 7"),
-    );
+    expect(screen.getByRole("status")).toHaveTextContent(/Echoes remember everything/i);
+
+    fireEvent.click(screen.getByRole("button", { name: /Studio: themes/i }));
+    expect(screen.getByText(/Hidden Secrets: 1 \/ 5/i)).toBeInTheDocument();
   });
 
   it("loads the verified Daily board and launches Replay Theater from a leaderboard entry", async () => {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check, Film, Link2, RotateCcw, Share2, Sparkles, Trophy, X } from "lucide-react";
-import type { GameState } from "../engine/echoGrid";
+import { DIFFICULTY_CONFIGS, phaseName, type GameState } from "../engine/echoGrid";
 import { THEMES, type ThemeId } from "../engine/storage";
 
 type RunSummarySheetProps = {
@@ -34,7 +34,6 @@ export function RunSummarySheet({
   onOpenDailyBoard,
   onClose,
 }: RunSummarySheetProps) {
-  // 400ms accidental-tap guard so frantic end-of-run swipes never dismiss the summary
   const [armed, setArmed] = useState(false);
   const [copiedCard, setCopiedCard] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -78,7 +77,8 @@ export function RunSummarySheet({
                 ? "New Personal Best"
                 : game.fatalSwap
                   ? "Echo Swap Collision"
-                  : "Run Complete"}
+                  : "Run Complete"}{" "}
+              · {DIFFICULTY_CONFIGS[game.difficulty].label} · {phaseName(game.phase)}
             </div>
             <h2 id="summary-title" className="sheet-title" style={{ marginTop: 2 }}>
               {game.score.toLocaleString()}{" "}
@@ -111,6 +111,23 @@ export function RunSummarySheet({
           >
             <Sparkles size={16} color="var(--prism)" />
             Unlocked theme: {unlockedNames.join(", ")}
+          </div>
+        )}
+
+        {game.secretsTriggered.length > 0 && (
+          <div
+            style={{
+              padding: "9px 13px",
+              borderRadius: 12,
+              background: "color-mix(in oklab, var(--signal) 12%, var(--surface))",
+              border: "1px solid color-mix(in oklab, var(--signal) 42%, var(--line))",
+              fontSize: 12,
+              fontWeight: 600,
+              color: "var(--fg)",
+            }}
+          >
+            ★ {game.secretsTriggered.length} secret
+            {game.secretsTriggered.length === 1 ? "" : "s"} triggered this run
           </div>
         )}
 

@@ -2,11 +2,14 @@ import {
   createGame,
   dailyNumber,
   DEFAULT_MUTATORS,
+  DIFFICULTY_CONFIGS,
+  effectiveDifficulty,
   isValidActionChar,
   normalizeMutators,
   sameTile,
   step,
   type Action,
+  type Difficulty,
   type GameState,
   type GridSize,
   type Mode,
@@ -15,6 +18,7 @@ import {
 
 export type ReplayPayload = {
   mode: Mode;
+  difficulty: Difficulty;
   seed: string;
   moves: string;
   mutators: Mutators;
@@ -66,10 +70,6 @@ function base64UrlToBytes(input: string): Uint8Array | null {
   }
 }
 
-/**
- * Packs a U/D/L/R/P move string into compact bytes (3 actions per byte in base-5).
- * First 2 bytes store the exact move length (uint16 big-endian) so trailing zeros never corrupt decoding.
- */
 export function packMoves(moves: string): string {
   const len = Math.min(moves.length, 4000);
   const packedBytes = Math.ceil(len / 3);
@@ -108,39 +108,48 @@ export function unpackMoves(encoded: string): string | null {
   return moves;
 }
 
-function packMutators(mutators: Mutators): string {
+function packConfig(mutators: Mutators, difficulty: Difficulty): string {
   const sizeBits = mutators.gridSize === 5 ? 0 : mutators.gridSize === 7 ? 2 : 1;
+  const diffBits = difficulty === "easy" ? 1 : difficulty === "hard" ? 2 : 0;
   const flags =
     sizeBits |
     (mutators.wrapGrid ? 4 : 0) |
     (mutators.mirrorEcho ? 8 : 0) |
     (mutators.twinSignals ? 16 : 0) |
-    (mutators.purist ? 32 : 0);
+    (mutators.purist ? 32 : 0) |
+    (diffBits << 6);
   return flags.toString(36);
 }
 
-function unpackMutators(code: string, mode: Mode): Mutators {
+function unpackConfig(code: string, mode: Mode): { mutators: Mutators; difficulty: Difficulty } {
   const flags = parseInt(code, 36);
-  if (!Number.isFinite(flags)) return normalizeMutators(mode);
+  if (!Number.isFinite(flags)) {
+    return { mutators: normalizeMutators(mode), difficulty: effectiveDifficulty(mode) };
+  }
   const sizeBits = flags & 3;
   const gridSize: GridSize = sizeBits === 0 ? 5 : sizeBits === 2 ? 7 : 6;
-  return normalizeMutators(mode, {
-    gridSize,
-    wrapGrid: Boolean(flags & 4),
-    mirrorEcho: Boolean(flags & 8),
-    twinSignals: Boolean(flags & 16),
-    purist: Boolean(flags & 32),
-  });
+  const diffBits = (flags >> 6) & 3;
+  const rawDiff: Difficulty = diffBits === 1 ? "easy" : diffBits === 2 ? "hard" : "medium";
+  return {
+    mutators: normalizeMutators(mode, {
+      gridSize,
+      wrapGrid: Boolean(flags & 4),
+      mirrorEcho: Boolean(flags & 8),
+      twinSignals: Boolean(flags & 16),
+      purist: Boolean(flags & 32),
+    }),
+    difficulty: effectiveDifficulty(mode, rawDiff),
+  };
 }
 
 export function encodeReplayCode(payload: ReplayPayload): string {
   const modeCode = MODE_TO_CODE[payload.mode];
-  const mutCode = packMutators(payload.mutators);
+  const cfgCode = packConfig(payload.mutators, payload.difficulty);
   const packed = packMoves(payload.moves);
   const cleanHandle = payload.handle
     ? payload.handle.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 12)
     : "";
-  const parts = ["v2", modeCode, payload.seed, mutCode, packed];
+  const parts = ["v2", modeCode, payload.seed, cfgCode, packed];
   if (cleanHandle) parts.push(cleanHandle);
   return parts.join(".");
 }
@@ -150,29 +159,26 @@ export function decodeReplayCode(code: string): ReplayPayload | null {
   if (parts.length < 5 || parts[0] !== "v2") return null;
   const mode = CODE_TO_MODE[parts[1] ?? ""];
   const seed = parts[2] ?? "";
-  const mutCode = parts[3] ?? "";
+  const cfgCode = parts[3] ?? "";
   const packed = parts[4] ?? "";
   const handle = parts[5];
   if (!mode || !seed || seed.length > 48) return null;
   const moves = unpackMoves(packed);
   if (moves === null) return null;
-  const mutators = unpackMutators(mutCode, mode);
-  const result: ReplayPayload = { mode, seed, moves, mutators };
+  const { mutators, difficulty } = unpackConfig(cfgCode, mode);
+  const result: ReplayPayload = { mode, difficulty, seed, moves, mutators };
   if (handle) result.handle = handle.slice(0, 12);
   return result;
 }
 
-/**
- * Deterministically replays a run from seed + moves.
- * Used client-side for Replay Theater / Ghost Race and server-side for cheat-proof Daily verification.
- */
 export function verifyRun(
   seed: string,
   moves: string,
   mode: Mode = "daily",
   mutators: Mutators = DEFAULT_MUTATORS,
+  difficulty?: Difficulty,
 ): VerifiedRun {
-  let state = createGame(seed, mode, mutators);
+  let state = createGame(seed, mode, mutators, difficulty);
   if (moves.length > 4000) {
     return {
       valid: false,
@@ -254,9 +260,10 @@ export function buildReplayTimeline(
   moves: string,
   mode: Mode,
   mutators: Mutators,
+  difficulty?: Difficulty,
 ): GameState[] {
   const frames: GameState[] = [];
-  let current = createGame(seed, mode, mutators);
+  let current = createGame(seed, mode, mutators, difficulty);
   frames.push(current);
   for (let i = 0; i < moves.length; i++) {
     const ch = moves[i] ?? "";
@@ -274,20 +281,24 @@ export function buildShareCard(
   options?: { streak?: number; percentile?: number; shareUrl?: string },
 ): string {
   const size = state.mutators.gridSize;
+  const diffLabel = DIFFICULTY_CONFIGS[state.difficulty].label;
   const header =
     state.mode === "daily"
       ? `ECHO GRID · Daily #${dailyNumber(state.seed)}`
       : state.mode === "lab"
-        ? `ECHO GRID · Lab ${size}×${size}`
+        ? `ECHO GRID · Lab ${size}×${size} (${diffLabel})`
         : state.mode === "zen"
           ? `ECHO GRID · Zen`
-          : `ECHO GRID · Flow`;
+          : `ECHO GRID · Flow (${diffLabel})`;
 
   const statsParts = [
     `${state.score} pts`,
     `${state.signalsCollected} signals`,
     `×${state.peakFlow} peak`,
   ];
+  if (state.secretsTriggered.length > 0) {
+    statsParts.push(`★ ${state.secretsTriggered.length} secret`);
+  }
   if (options?.percentile !== undefined) {
     statsParts.push(`Top ${Math.max(1, 100 - options.percentile)}%`);
   }
@@ -303,8 +314,11 @@ export function buildShareCard(
       const pt = { x, y };
       if (sameTile(state.player, pt)) {
         row += state.status === "dead" ? "💥" : "🩵";
+      } else if (state.monoliths.some((m) => sameTile(m.position, pt))) {
+        row += "⬛";
       } else if (state.echoes.some((e) => sameTile(e.position, pt))) {
-        row += "🩷";
+        const echo = state.echoes.find((e) => sameTile(e.position, pt));
+        row += echo?.kind === "swift" ? "⚡" : echo?.kind === "inverse" ? "🟣" : "🩷";
       } else if (state.signals.some((s) => sameTile(s.position, pt))) {
         row += state.signals.some((s) => sameTile(s.position, pt) && s.kind === "prism")
           ? "✨"

@@ -3,6 +3,7 @@ import {
   ALL_ACTIONS,
   getDangerMap,
   getEchoTrail,
+  OVERDRIVE_FLOW,
   sameTile,
   upcomingEchoSpawn,
   type Action,
@@ -16,7 +17,7 @@ import {
 export type VisualBurst = {
   id: number;
   at: Point;
-  kind: "signal" | "prism" | "pulse" | "graze" | "shield";
+  kind: "signal" | "prism" | "pulse" | "graze" | "shield" | "secret";
   label?: string;
 };
 
@@ -52,7 +53,6 @@ function pointsToSvgPath(points: Point[], gridSize: GridSize, wrapGrid: boolean)
     const x = centerCoord(pt.x, gridSize);
     const y = centerCoord(pt.y, gridSize);
     const prev = i > 0 ? points[i - 1] : undefined;
-    // Break ribbon cleanly across torus wrap jumps so no weird diagonal line crosses the board
     const jumped =
       wrapGrid &&
       prev !== undefined &&
@@ -75,6 +75,13 @@ function echoLookClass(echo: Echo): string {
   return "";
 }
 
+function echoStrokeColor(echo: Echo, isLethalVector: boolean): string {
+  if (isLethalVector) return "var(--danger)";
+  if (echo.kind === "swift") return "var(--prism)";
+  if (echo.kind === "inverse") return "oklch(0.74 0.22 292)";
+  return "var(--echo)";
+}
+
 export function BoardStage({
   game,
   bumpDir,
@@ -90,7 +97,6 @@ export function BoardStage({
   const upcoming = upcomingEchoSpawn(game);
   const dangers = interactive && game.status === "playing" ? getDangerMap(game) : null;
 
-  // Map adjacent coordinates -> action for tap-to-move & danger halos
   const tileActionMap = new Map<string, Action>();
   const tileDangerMap = new Map<string, "lethal" | "shield">();
 
@@ -112,6 +118,7 @@ export function BoardStage({
   const playerTrail = game.history.slice(Math.max(0, game.history.length - 6));
   const playerPathD = pointsToSvgPath(playerTrail, size, wrap);
   const hasPrism = game.signals.some((s) => s.kind === "prism");
+  const isOverdrive = game.flow >= OVERDRIVE_FLOW;
 
   const boardStyle = { "--grid": size } as CSSProperties;
 
@@ -119,7 +126,7 @@ export function BoardStage({
     <div
       className={[
         "board-shell",
-        game.flow >= 3 ? "flow-glow" : "",
+        isOverdrive ? "overdrive-glow" : game.flow >= 3 ? "flow-glow" : "",
         hasPrism ? "prism-glow" : "",
         wrap ? "wrap-active" : "",
         shaking ? "shake" : "",
@@ -143,6 +150,7 @@ export function BoardStage({
             const action = tileActionMap.get(key);
             const danger = tileDangerMap.get(key);
             const isFatal = game.status === "dead" && sameTile(pt, game.player);
+            const isMonolith = game.monoliths.some((m) => sameTile(m.position, pt));
 
             return (
               <button
@@ -150,15 +158,18 @@ export function BoardStage({
                 type="button"
                 tabIndex={-1}
                 aria-label={
-                  action === "P"
-                    ? "Pulse in place"
-                    : action
-                      ? `Move ${action}`
-                      : `Tile ${x + 1}, ${y + 1}`
+                  isMonolith
+                    ? `Blocked monolith ${x + 1}, ${y + 1}`
+                    : action === "P"
+                      ? "Pulse in place"
+                      : action
+                        ? `Move ${action}`
+                        : `Tile ${x + 1}, ${y + 1}`
                 }
                 className={[
                   "tile-cell",
                   action ? "interactive" : "",
+                  isMonolith ? "monolith-tile" : "",
                   danger === "lethal" ? "danger-lethal" : "",
                   danger === "shield" ? "danger-shield" : "",
                   isFatal ? "fatal-tile" : "",
@@ -175,7 +186,7 @@ export function BoardStage({
           })}
         </div>
 
-        {/* Living SVG Kinetic Path Ribbons & Echo Intent Vectors */}
+        {/* Living SVG Kinetic Path Ribbons & Echo Intent Vectors (including 2-step Swift surges!) */}
         <svg className="ribbon-layer" viewBox="0 0 100 100" aria-hidden="true">
           {playerPathD && (
             <path
@@ -192,12 +203,18 @@ export function BoardStage({
           {game.echoes.map((echo) => {
             const trail = [...getEchoTrail(game, echo, 3), echo.position];
             const trailD = pointsToSvgPath(trail, size, wrap);
-            const nextD = echo.next ? pointsToSvgPath([echo.position, echo.next], size, wrap) : "";
-            const isLethalVector =
-              echo.next !== null &&
-              sameTile(echo.next, game.player) &&
-              game.shields === 0 &&
-              game.mode !== "zen";
+            const forwardPts = [
+              echo.position,
+              ...(echo.next ? [echo.next] : []),
+              ...(echo.next2 ? [echo.next2] : []),
+            ];
+            const nextD = forwardPts.length >= 2 ? pointsToSvgPath(forwardPts, size, wrap) : "";
+
+            const hitsPlayerNext =
+              (echo.next !== null && sameTile(echo.next, game.player)) ||
+              (echo.next2 !== null && sameTile(echo.next2, game.player));
+            const isLethalVector = hitsPlayerNext && game.shields === 0 && game.mode !== "zen";
+            const color = echoStrokeColor(echo, isLethalVector);
 
             return (
               <g key={`vec-${echo.id}`}>
@@ -205,7 +222,7 @@ export function BoardStage({
                   <path
                     d={trailD}
                     fill="none"
-                    stroke="var(--echo)"
+                    stroke={color}
                     strokeWidth="0.95"
                     strokeLinecap="round"
                     strokeLinejoin="round"
@@ -216,11 +233,11 @@ export function BoardStage({
                   <path
                     d={nextD}
                     fill="none"
-                    stroke={isLethalVector ? "var(--danger)" : "var(--echo)"}
-                    strokeWidth={isLethalVector ? "1.45" : "1.05"}
-                    strokeDasharray="1.8 1.8"
+                    stroke={color}
+                    strokeWidth={isLethalVector || echo.next2 ? "1.5" : "1.05"}
+                    strokeDasharray={echo.next2 ? "2.4 1.4" : "1.8 1.8"}
                     strokeLinecap="round"
-                    strokeOpacity={isLethalVector ? "0.92" : "0.6"}
+                    strokeOpacity={isLethalVector || echo.next2 ? "0.94" : "0.62"}
                   />
                 )}
                 {echo.next && (
@@ -228,8 +245,17 @@ export function BoardStage({
                     cx={centerCoord(echo.next.x, size)}
                     cy={centerCoord(echo.next.y, size)}
                     r={isLethalVector ? "1.65" : "1.25"}
-                    fill={isLethalVector ? "var(--danger)" : "var(--echo)"}
-                    fillOpacity={isLethalVector ? "0.95" : "0.62"}
+                    fill={color}
+                    fillOpacity={isLethalVector ? "0.95" : "0.66"}
+                  />
+                )}
+                {echo.next2 && (
+                  <circle
+                    cx={centerCoord(echo.next2.x, size)}
+                    cy={centerCoord(echo.next2.y, size)}
+                    r="1.75"
+                    fill={color}
+                    fillOpacity="0.95"
                   />
                 )}
               </g>
@@ -237,10 +263,45 @@ export function BoardStage({
           })}
         </svg>
 
-        {/* Upcoming Echo Spawn Rift Telegraph (<= 2 turns before birth!) */}
+        {/* Pending Monolith 2-Turn Telegraph */}
+        {game.pendingMonolith && (
+          <div
+            className="entity monolith-telegraph"
+            style={entityStyle(game.pendingMonolith.position)}
+          >
+            <span className="monolith-preview-box" />
+            <span className="rift-count" style={{ color: "var(--muted)" }}>
+              {game.pendingMonolith.turnsUntil}
+            </span>
+          </div>
+        )}
+
+        {/* Solid Shifting Monoliths */}
+        {game.monoliths.map((mono) => (
+          <div
+            key={`mono-${mono.id}`}
+            className="entity monolith-entity"
+            style={entityStyle(mono.position)}
+          >
+            <span className="monolith-body" title="Shifting Monolith — dissolves when counter ends">
+              {mono.turnsLeft}
+            </span>
+          </div>
+        ))}
+
+        {/* Upcoming Echo Spawn Rift Telegraph */}
         {upcoming.tile && upcoming.turnsUntil <= 2 && game.status === "playing" && (
           <div className="entity rift-entity" style={entityStyle(upcoming.tile)}>
-            <span className="rift-ring" />
+            <span
+              className="rift-ring"
+              style={
+                upcoming.kind === "swift"
+                  ? { borderColor: "var(--prism)" }
+                  : upcoming.kind === "inverse"
+                    ? { borderColor: "oklch(0.74 0.22 292)" }
+                    : undefined
+              }
+            />
             <span className="rift-count">{upcoming.turnsUntil}</span>
           </div>
         )}
@@ -259,7 +320,7 @@ export function BoardStage({
           </div>
         )}
 
-        {/* Active Signals (Keyed by ID so pickups pop cleanly instead of sliding!) */}
+        {/* Active Signals */}
         {game.signals.map((sig) => {
           const parRemaining = Math.max(0, sig.parTurns - sig.turnsSpent);
           return (
@@ -275,9 +336,9 @@ export function BoardStage({
           );
         })}
 
-        {/* Active Echoes (Minimum opacity 0.78 — never invisible!) */}
+        {/* Active Echoes (Standard, Inverse backward, and Swift 2-step surge!) */}
         {game.echoes.map((echo, idx) => {
-          const opacity = Math.max(0.78, 1 - idx * 0.04);
+          const opacity = Math.max(0.78, 1 - idx * 0.03);
           const isFatal = game.status === "dead" && game.fatalEchoId === echo.id;
           return (
             <div
@@ -285,6 +346,8 @@ export function BoardStage({
               className={[
                 "entity",
                 "echo-entity",
+                echo.kind !== "standard" ? echo.kind : "",
+                echo.kind === "swift" && echo.swiftCharge === 2 ? "charged" : "",
                 echo.mirrored ? "mirrored" : "",
                 isFatal ? "fatal" : "",
               ]
@@ -310,7 +373,7 @@ export function BoardStage({
           </span>
         </div>
 
-        {/* Decoupled Radial Bursts & Floating Score Popups */}
+        {/* Decoupled Radial Bursts & Floating Callouts */}
         {bursts.map((burst) => (
           <div key={`fx-${burst.id}`} className="entity fx-entity" style={entityStyle(burst.at)}>
             <span className={`fx-ring ${burst.kind}`} />

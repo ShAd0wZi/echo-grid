@@ -28,19 +28,22 @@ import {
   Volume2,
   VolumeX,
   X,
+  Zap,
 } from "lucide-react";
 import {
   createGame,
+  currentMaxEchoes,
   dailyNumber,
   dailySeed,
   DEFAULT_MUTATORS,
-  ECHO_INTERVAL,
-  MAX_ECHOES_BY_SIZE,
-  RESONANCE_GOAL,
+  DIFFICULTY_CONFIGS,
+  OVERDRIVE_FLOW,
+  phaseName,
   step,
   swipeDirection,
   upcomingEchoSpawn,
   type Action,
+  type Difficulty,
   type Direction,
   type GameState,
   type Mode,
@@ -58,6 +61,7 @@ import {
 import { isStandalonePwa, registerOfflineApp, type InstallPromptEvent } from "../engine/pwa";
 import {
   playRewindAudio,
+  playSecretFanfare,
   playStepAudio,
   playWallBump,
   setAmbientPad,
@@ -69,6 +73,7 @@ import {
   loadPreferences,
   loadProgress,
   recordRunProgress,
+  recordSecretDiscovery,
   saveActiveRun,
   savePreferences,
   saveProgress,
@@ -112,12 +117,22 @@ const MODES: readonly { id: Mode; label: string }[] = [
   { id: "lab", label: "Lab" },
 ];
 
+const DIFFICULTIES: readonly Difficulty[] = ["easy", "medium", "hard"];
+
+const SECRET_HANDLE_REACTIONS: Record<string, string> = {
+  echo: "The grid echoes back at you.",
+  zen: "Calm mind, crisp rhythm.",
+  ghost: "Your past walks beside you.",
+  "42": "Answer to the grid, life, and everything.",
+};
+
 type GhostRace = {
   handle: string;
   targetScore: number;
   positions: Point[];
   seed: string;
   mode: Mode;
+  difficulty: Difficulty;
   mutators: Mutators;
 };
 
@@ -168,9 +183,9 @@ function BrandSvg() {
   );
 }
 
-function EchoCadenceRing({ turnsUntil }: { turnsUntil: number }) {
+function EchoCadenceRing({ turnsUntil, interval }: { turnsUntil: number; interval: number }) {
   const circumference = 100.53;
-  const fraction = Math.max(0, Math.min(1, turnsUntil / ECHO_INTERVAL));
+  const fraction = Math.max(0, Math.min(1, turnsUntil / Math.max(1, interval)));
   return (
     <div
       className={`echo-ring ${turnsUntil <= 2 ? "imminent" : ""}`}
@@ -195,14 +210,17 @@ function EchoCadenceRing({ turnsUntil }: { turnsUntil: number }) {
 export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) {
   const queryClient = useQueryClient();
 
-  // Deterministic SSR-safe initial game (hydrated with saved run in mount effect)
   const [today, setToday] = useState("2026-12-13");
   const [mode, setMode] = useState<Mode>("flow");
-  const [game, setGame] = useState<GameState>(() => createGame("initial-flow", "flow"));
+  const [difficulty, setDifficulty] = useState<Difficulty>("medium");
+  const [game, setGame] = useState<GameState>(() =>
+    createGame("initial-flow", "flow", undefined, "medium"),
+  );
   const [undoStack, setUndoStack] = useState<GameState[]>([]);
   const [prefs, setPrefs] = useState<Preferences>({
     theme: "obsidian",
     soundscape: "kalimba",
+    difficulty: "medium",
     sfxEnabled: true,
     ambientEnabled: false,
     hapticsEnabled: true,
@@ -211,15 +229,14 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
   });
   const [progress, setProgress] = useState<PlayerProgress | null>(null);
 
-  // Tactile feedback & transient UI state
   const [bumpDir, setBumpDir] = useState<Direction | null>(null);
   const [bumpSeq, setBumpSeq] = useState(0);
   const [shaking, setShaking] = useState(false);
   const [scorePop, setScorePop] = useState(false);
+  const [logoPulse, setLogoPulse] = useState(false);
   const [bursts, setBursts] = useState<VisualBurst[]>([]);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Overlays & special modes
   const [studioTab, setStudioTab] = useState<"themes" | "sound" | "lab" | null>(null);
   const [showGuide, setShowGuide] = useState(false);
   const [showDailyBoard, setShowDailyBoard] = useState(false);
@@ -234,7 +251,6 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
   const [ghostRace, setGhostRace] = useState<GhostRace | null>(null);
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
 
-  // Refs for low-latency pointer swipes & hit-stop timing
   const gameRef = useRef<GameState>(game);
   const progressRef = useRef<PlayerProgress | null>(progress);
   const prefsRef = useRef<Preferences>(prefs);
@@ -243,6 +259,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
   const burstIdRef = useRef(1);
   const summaryTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const logoTapsRef = useRef<{ count: number; lastAt: number }>({ count: 0, lastAt: 0 });
 
   useEffect(() => {
     gameRef.current = game;
@@ -257,7 +274,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
   const showToast = useCallback((message: string) => {
     setToast(message);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3000);
   }, []);
 
   const pushBurstsFromEvents = useCallback((events: StepEvent[]) => {
@@ -268,7 +285,12 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
           id: burstIdRef.current++,
           at: evt.at,
           kind: evt.kind === "prism" ? "prism" : "signal",
-          label: evt.kind === "prism" ? `PRISM +${evt.points}` : `+${evt.points}`,
+          label:
+            evt.kind === "prism"
+              ? `PRISM +${evt.points}`
+              : evt.overdrive
+                ? `OVERDRIVE +${evt.points}`
+                : `+${evt.points}`,
         });
       } else if (evt.type === "graze") {
         created.push({
@@ -291,6 +313,13 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
           kind: "shield",
           label: "PHASE",
         });
+      } else if (evt.type === "secret") {
+        created.push({
+          id: burstIdRef.current++,
+          at: evt.at,
+          kind: "secret",
+          label: `★ ${evt.title} +${evt.points}`,
+        });
       } else if (evt.type === "pulse") {
         created.push({
           id: burstIdRef.current++,
@@ -304,7 +333,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
     const ids = new Set(created.map((c) => c.id));
     window.setTimeout(() => {
       setBursts((prev) => prev.filter((item) => !ids.has(item.id)));
-    }, 700);
+    }, 760);
   }, []);
 
   const triggerShake = useCallback(() => {
@@ -315,7 +344,6 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
     });
   }, []);
 
-  // Verified Daily Leaderboard query (React Query — works cleanly with offline fallback)
   const dailyQuery = useQuery({
     queryKey: ["daily-leaderboard", today, progress?.clientId ?? "guest"],
     queryFn: () =>
@@ -327,7 +355,6 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
     retry: 1,
   });
 
-  // Sync queued offline Daily submissions automatically on mount / reconnect
   const flushOfflineDailyQueue = useCallback(
     async (currentProgress: PlayerProgress) => {
       if (currentProgress.pendingDailySubmissions.length === 0) return;
@@ -361,7 +388,6 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
     [queryClient],
   );
 
-  // Client hydration: load preferences, progress, active run, URL replay/challenge, PWA
   useEffect(() => {
     const utcDay = dailySeed();
     setToday(utcDay);
@@ -369,9 +395,9 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
     const loadedPrefs = loadPreferences();
     const loadedProgress = loadProgress();
     setPrefs(loadedPrefs);
+    setDifficulty(loadedPrefs.difficulty);
     setProgress(loadedProgress);
 
-    // Check URL for shared Ghost Duel or Replay (?r=... or initialReplayCode)
     const params = new URLSearchParams(window.location.search);
     const code = initialReplayCode ?? params.get("r");
     const decoded = code ? decodeReplayCode(code) : null;
@@ -382,17 +408,20 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
         decoded.moves,
         decoded.mode,
         decoded.mutators,
+        decoded.difficulty,
       );
       const finalFrame = timeline.at(-1);
       if (finalFrame) {
         setMode(decoded.mode);
-        setGame(createGame(decoded.seed, decoded.mode, decoded.mutators));
+        setDifficulty(decoded.difficulty);
+        setGame(createGame(decoded.seed, decoded.mode, decoded.mutators, decoded.difficulty));
         setGhostRace({
           handle: decoded.handle ?? "Friend",
           targetScore: finalFrame.score,
           positions: timeline.map((f) => f.player),
           seed: decoded.seed,
           mode: decoded.mode,
+          difficulty: decoded.difficulty,
           mutators: decoded.mutators,
         });
         setReplay({
@@ -404,12 +433,11 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
         });
       }
     } else {
-      const resumed = loadActiveRun("flow");
+      const resumed = loadActiveRun("flow", loadedPrefs.difficulty);
       if (resumed) {
         setGame(resumed);
       } else {
-        const fresh = createGame(`flow-${Date.now()}`, "flow");
-        setGame(fresh);
+        setGame(createGame(`flow-${Date.now()}`, "flow", undefined, loadedPrefs.difficulty));
       }
     }
 
@@ -436,7 +464,6 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
     };
   }, [initialReplayCode, flushOfflineDailyQueue]);
 
-  // Apply theme & dynamic Alto Dusk horizon tint
   useEffect(() => {
     document.documentElement.dataset["theme"] = prefs.theme;
     const themeMeta = document.querySelector('meta[name="theme-color"]');
@@ -447,17 +474,17 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
         matcha: "#edf1e7",
         dusk: "#1c172b",
         porcelain: "#eff2f6",
+        matrix: "#06110a",
+        eclipse: "#0a0908",
       };
       themeMeta.setAttribute("content", colors[prefs.theme]);
     }
   }, [prefs.theme]);
 
-  // Keep ambient audio synced with preference
   useEffect(() => {
     setAmbientPad(prefs.ambientEnabled && prefs.sfxEnabled);
   }, [prefs.ambientEnabled, prefs.sfxEnabled]);
 
-  // Replay Theater playback ticker (5x smooth speed — ~190ms/turn)
   useEffect(() => {
     if (!replay || !replay.playing) return;
     if (replay.index >= replay.frames.length - 1) {
@@ -483,16 +510,56 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
     return () => window.clearTimeout(id);
   }, [replay]);
 
-  const updatePrefs = useCallback((patch: Partial<Preferences>) => {
-    setPrefs((prev) => {
-      const next = { ...prev, ...patch };
-      savePreferences(next);
-      return next;
+  const updatePrefs = useCallback(
+    (patch: Partial<Preferences>) => {
+      setPrefs((prev) => {
+        const next = { ...prev, ...patch };
+        savePreferences(next);
+        return next;
+      });
+      if (patch.handle) {
+        const reaction = SECRET_HANDLE_REACTIONS[patch.handle.toLowerCase()];
+        if (reaction) showToast(`★ ${reaction}`);
+      }
+    },
+    [showToast],
+  );
+
+  // Easter Egg #5: Tap the top-left ECHO emblem 7 times cleanly to awaken the Secrets Tracker!
+  const handleBrandTap = useCallback(() => {
+    unlockAudio();
+    const now = Date.now();
+    const prev = logoTapsRef.current;
+    const count = now - prev.lastAt < 2200 ? prev.count + 1 : 1;
+    logoTapsRef.current = { count, lastAt: now };
+
+    setLogoPulse(false);
+    requestAnimationFrame(() => {
+      setLogoPulse(true);
+      window.setTimeout(() => setLogoPulse(false), 280);
     });
-  }, []);
+
+    if (count === 7) {
+      logoTapsRef.current = { count: 0, lastAt: 0 };
+      playSecretFanfare(prefsRef.current.soundscape, prefsRef.current.sfxEnabled);
+      if (progressRef.current) {
+        const { progress: updated } = recordSecretDiscovery(progressRef.current, "echo_whisper");
+        setProgress(updated);
+      }
+      showToast("★ Echoes remember everything — Secrets log unlocked in Studio!");
+    }
+  }, [showToast]);
 
   const startFreshRun = useCallback(
-    (targetMode: Mode, options?: { seed?: string; mutators?: Mutators; keepGhost?: boolean }) => {
+    (
+      targetMode: Mode,
+      options?: {
+        seed?: string;
+        mutators?: Mutators;
+        difficulty?: Difficulty;
+        keepGhost?: boolean;
+      },
+    ) => {
       if (summaryTimerRef.current) window.clearTimeout(summaryTimerRef.current);
       setShowSummary(false);
       setReplay(null);
@@ -502,6 +569,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
       const utcDay = dailySeed();
       setToday(utcDay);
 
+      const targetDiff = options?.difficulty ?? prefsRef.current.difficulty;
       const seed =
         options?.seed ??
         (targetMode === "daily" ? utcDay : `${targetMode}-${Date.now()}-${runCounter.current}`);
@@ -510,8 +578,9 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
           ? (options?.mutators ?? progressRef.current?.labMutators ?? DEFAULT_MUTATORS)
           : DEFAULT_MUTATORS;
 
-      const fresh = createGame(seed, targetMode, mutators);
+      const fresh = createGame(seed, targetMode, mutators, targetDiff);
       setMode(targetMode);
+      setDifficulty(fresh.difficulty);
       setGame(fresh);
       setUndoStack([]);
       setBursts([]);
@@ -532,15 +601,39 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
       setGhostRace(null);
       setMode(nextMode);
 
-      const resumed = loadActiveRun(nextMode);
+      const lookupDiff = nextMode === "flow" ? prefsRef.current.difficulty : undefined;
+      const resumed = loadActiveRun(nextMode, lookupDiff);
+      if (resumed) {
+        setDifficulty(resumed.difficulty);
+        setGame(resumed);
+        setUndoStack([]);
+      } else {
+        startFreshRun(nextMode, { difficulty: prefsRef.current.difficulty });
+      }
+    },
+    [mode, replay, startFreshRun],
+  );
+
+  const switchDifficulty = useCallback(
+    (nextDiff: Difficulty) => {
+      updatePrefs({ difficulty: nextDiff });
+      setDifficulty(nextDiff);
+      if (mode !== "flow") return;
+
+      if (summaryTimerRef.current) window.clearTimeout(summaryTimerRef.current);
+      setShowSummary(false);
+      setReplay(null);
+      setGhostRace(null);
+
+      const resumed = loadActiveRun("flow", nextDiff);
       if (resumed) {
         setGame(resumed);
         setUndoStack([]);
       } else {
-        startFreshRun(nextMode);
+        startFreshRun("flow", { difficulty: nextDiff });
       }
     },
-    [mode, replay, startFreshRun],
+    [mode, startFreshRun, updatePrefs],
   );
 
   const submitVerifiedDaily = useCallback(
@@ -558,7 +651,6 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
           void queryClient.invalidateQueries({ queryKey: ["daily-leaderboard"] });
         }
       } catch {
-        // Offline! Queue locally for seamless reconnect sync.
         const queued: PlayerProgress = {
           ...currentProgress,
           pendingDailySubmissions: [
@@ -629,7 +721,10 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
         triggerShake();
       }
 
-      // Live PB & organic theme unlock tracking on EVERY turn (never lost on refresh/exit!)
+      // Surface Phase Escalations & Secret Easter Eggs cleanly!
+      const phaseEvt = next.lastEvents.find((e) => e.type === "phase_shift");
+      const secretEvt = next.lastEvents.find((e) => e.type === "secret");
+
       if (progressRef.current) {
         const finished = next.status === "dead";
         const {
@@ -639,18 +734,34 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
         } = recordRunProgress(progressRef.current, next, finished);
         setProgress(updated);
 
-        if (newlyUnlocked.length > 0 && !finished) {
+        if (secretEvt && secretEvt.type === "secret") {
+          const unlockedSecretTheme = newlyUnlocked[0]
+            ? THEMES.find((t) => t.id === newlyUnlocked[0])?.name
+            : null;
+          showToast(
+            unlockedSecretTheme
+              ? `★ ${secretEvt.title}! Unlocked ${unlockedSecretTheme} theme!`
+              : `★ Secret found: ${secretEvt.title} (+${secretEvt.points})`,
+          );
+        } else if (newlyUnlocked.length > 0 && !finished) {
           const themeName = THEMES.find((t) => t.id === newlyUnlocked[0])?.name ?? "New Theme";
           showToast(`Unlocked ${themeName} theme in Studio!`);
+        } else if (phaseEvt && phaseEvt.type === "phase_shift" && !finished) {
+          const desc =
+            phaseEvt.phase === 2
+              ? "Inverse echoes & monoliths awaken"
+              : phaseEvt.phase === 3
+                ? "Swift surges & tighter cadence"
+                : "Maximum echo tempo!";
+          showToast(`Phase ${phaseEvt.phase}: ${phaseEvt.name} — ${desc}`);
         }
 
         if (finished) {
-          clearActiveRun(next.mode);
+          clearActiveRun(next.mode, next.difficulty);
           setSummaryMeta({ isNewBest, newlyUnlocked });
           if (next.mode === "daily" && next.turn > 0) {
             void submitVerifiedDaily(next, updated);
           }
-          // 450ms Collision Hit-Stop so the player clearly sees HOW they died before summary slides in!
           summaryTimerRef.current = window.setTimeout(() => {
             setShowSummary(true);
           }, 450);
@@ -696,7 +807,6 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
     });
   }, [replay, showSummary, undoStack]);
 
-  // Keyboard controls (Arrows / WASD / Space=Pulse / Z=Rewind / R=Restart / Escape)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -717,7 +827,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
 
       if (showSummary && (event.key === " " || event.key === "Enter")) {
         event.preventDefault();
-        startFreshRun(mode);
+        startFreshRun(mode, { difficulty });
         return;
       }
       if (studioTab || showGuide || showDailyBoard || replay) return;
@@ -729,7 +839,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
       }
       if (event.key === "r" || event.key === "R") {
         event.preventDefault();
-        startFreshRun(mode);
+        startFreshRun(mode, { difficulty });
         return;
       }
 
@@ -743,6 +853,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     mode,
+    difficulty,
     showSummary,
     studioTab,
     showGuide,
@@ -753,7 +864,6 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
     startFreshRun,
   ]);
 
-  // Live Drag-Threshold Pointer Swipes (fires IMMEDIATELY at 24px during drag — zero lift lag!)
   const handlePointerDown = (event: ReactPointerEvent<HTMLElement>) => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
     unlockAudio();
@@ -767,7 +877,6 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
     const dy = event.clientY - origin.y;
     const dir = swipeDirection(dx, dy, 24);
     if (dir) {
-      // Commit immediately & reset origin so continuous single-finger gliding works!
       dragOrigin.current = null;
       performAction(dir);
     }
@@ -780,12 +889,19 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
   const startWatchReplay = useCallback((stateToWatch: GameState, label = "Your Run") => {
     const payload: ReplayPayload = {
       mode: stateToWatch.mode,
+      difficulty: stateToWatch.difficulty,
       seed: stateToWatch.seed,
       moves: stateToWatch.moves,
       mutators: stateToWatch.mutators,
       ...(prefsRef.current.handle ? { handle: prefsRef.current.handle } : {}),
     };
-    const frames = buildReplayTimeline(payload.seed, payload.moves, payload.mode, payload.mutators);
+    const frames = buildReplayTimeline(
+      payload.seed,
+      payload.moves,
+      payload.mode,
+      payload.mutators,
+      payload.difficulty,
+    );
     setShowSummary(false);
     setReplay({
       label,
@@ -799,12 +915,19 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
   const watchDailyEntry = useCallback((entry: DailyEntry) => {
     const payload: ReplayPayload = {
       mode: "daily",
+      difficulty: "medium",
       seed: entry.seed,
       moves: entry.moves,
       mutators: DEFAULT_MUTATORS,
       handle: entry.handle,
     };
-    const frames = buildReplayTimeline(entry.seed, entry.moves, "daily", DEFAULT_MUTATORS);
+    const frames = buildReplayTimeline(
+      entry.seed,
+      entry.moves,
+      "daily",
+      DEFAULT_MUTATORS,
+      "medium",
+    );
     setMode("daily");
     setReplay({
       label: `${entry.handle} · ${entry.score} pts`,
@@ -817,16 +940,23 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
 
   const raceDailyEntry = useCallback(
     (entry: DailyEntry) => {
-      const frames = buildReplayTimeline(entry.seed, entry.moves, "daily", DEFAULT_MUTATORS);
+      const frames = buildReplayTimeline(
+        entry.seed,
+        entry.moves,
+        "daily",
+        DEFAULT_MUTATORS,
+        "medium",
+      );
       setGhostRace({
         handle: entry.handle,
         targetScore: entry.score,
         positions: frames.map((f) => f.player),
         seed: entry.seed,
         mode: "daily",
+        difficulty: "medium",
         mutators: DEFAULT_MUTATORS,
       });
-      startFreshRun("daily", { seed: entry.seed, keepGhost: true });
+      startFreshRun("daily", { seed: entry.seed, difficulty: "medium", keepGhost: true });
       showToast(`Racing ${entry.handle}'s ghost (${entry.score} pts)`);
     },
     [startFreshRun, showToast],
@@ -835,6 +965,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
   const buildChallengeUrl = useCallback((stateToShare: GameState): string => {
     const code = encodeReplayCode({
       mode: stateToShare.mode,
+      difficulty: stateToShare.difficulty,
       seed: stateToShare.seed,
       moves: stateToShare.moves,
       mutators: stateToShare.mutators,
@@ -851,7 +982,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
         return true;
       }
     } catch {
-      // Fall through to clipboard copy
+      // Fall through to clipboard
     }
     try {
       await navigator.clipboard.writeText(text);
@@ -861,18 +992,20 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
     }
   };
 
-  // Active board displayed (either live game or active Replay Theater frame)
   const displayedGame = replay ? (replay.frames[replay.index] ?? game) : game;
   const upcoming = upcomingEchoSpawn(displayedGame);
-  const maxEchoes = MAX_ECHOES_BY_SIZE[displayedGame.mutators.gridSize];
+  const maxEchoes = currentMaxEchoes(
+    displayedGame.difficulty,
+    displayedGame.mutators.gridSize,
+    displayedGame.signalsCollected,
+    displayedGame.mode,
+  );
 
-  // Phantom ghost position synced to current turn during Ghost Race
   const phantomPos = useMemo(() => {
     if (replay || !ghostRace) return null;
     return ghostRace.positions[displayedGame.turn] ?? ghostRace.positions.at(-1) ?? null;
   }, [replay, ghostRace, displayedGame.turn]);
 
-  // Subtle Alto Dusk living sky shift as score climbs
   const duskShift = Math.min(48, Math.floor(displayedGame.score / 25) * 4);
   const shellStyle = { "--dusk-shift": duskShift } as CSSProperties;
 
@@ -880,30 +1013,38 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
     if (!progress) return 0;
     if (mode === "daily") return progress.bests.dailyByDate[today] ?? 0;
     if (mode === "lab") return progress.bests.lab;
-    return progress.bests.flow;
-  }, [progress, mode, today]);
+    return progress.bests.flowByDifficulty[difficulty] ?? progress.bests.flow;
+  }, [progress, mode, today, difficulty]);
 
-  // Whisper-quiet contextual Run-1 micro-hint (vanishes once onboarding completes!)
   const whisper = useMemo(() => {
     if (replay) return null;
     if (displayedGame.status === "dead") {
-      return "Inspect the final board — tap Summary or Restart anytime.";
+      return "Inspect the final board — tap Summary or Again anytime.";
     }
     if (progress?.stats.onboardingCompleted) return null;
     if (displayedGame.turn === 0) {
       return "Swipe anywhere or tap an adjacent tile to collect the green signal.";
     }
-    if (displayedGame.turn < 6) {
+    if (displayedGame.turn < 5) {
       return "Faint diamond = next signal. Tap your piece (or Space) to Pulse in place.";
     }
-    if (displayedGame.turn < ECHO_INTERVAL) {
+    if (displayedGame.turn < displayedGame.nextEchoSpawnTurn) {
       return `Your first echo wakes in ${upcoming.turnsUntil} turn${upcoming.turnsUntil === 1 ? "" : "s"} at the dashed ring.`;
     }
-    if (displayedGame.turn < 16) {
-      return "Graze close past echoes to recharge Phase Shields. Prisms dissolve echoes.";
+    if (displayedGame.turn < 15) {
+      return "Graze close past echoes to charge shields. Higher phases add swift echoes & monoliths.";
     }
     return null;
   }, [replay, displayedGame, progress, upcoming.turnsUntil]);
+
+  // Show at most 7 resonance bars visually (scales smoothly for Hard's 7+ goal)
+  const visibleResDots = Math.min(7, displayedGame.resonanceGoal);
+  const filledResDots = Math.min(
+    visibleResDots,
+    Math.round(
+      (displayedGame.resonance / Math.max(1, displayedGame.resonanceGoal)) * visibleResDots,
+    ),
+  );
 
   return (
     <div className="echo-shell" style={shellStyle}>
@@ -918,9 +1059,9 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
       <header className="topbar">
         <button
           type="button"
-          className="brand-mark"
-          aria-label="Echo Grid — open guide"
-          onClick={() => setShowGuide(true)}
+          className={`brand-mark ${logoPulse ? "disco" : ""}`}
+          aria-label="Echo Grid"
+          onClick={handleBrandTap}
         >
           <BrandSvg />
           <span className="brand-word">ECHO</span>
@@ -1044,11 +1185,13 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
                     positions: frames.map((f) => f.player),
                     seed: src.seed,
                     mode: src.mode,
+                    difficulty: src.difficulty,
                     mutators: src.mutators,
                   });
                   startFreshRun(src.mode, {
                     seed: src.seed,
                     mutators: src.mutators,
+                    difficulty: src.difficulty,
                     keepGhost: true,
                   });
                   showToast(`Racing ${src.handle ?? "Ghost"}!`);
@@ -1066,6 +1209,38 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
                 <X size={13} />
               </button>
             </div>
+          </div>
+        )}
+
+        {/* Inline Difficulty Switcher (Flow) & Dynamic Wave Phase Badge */}
+        {!replay && (mode === "flow" || displayedGame.phase >= 2) && (
+          <div className="sub-strip">
+            {mode === "flow" ? (
+              <div className="diff-pills" role="group" aria-label="Difficulty">
+                {DIFFICULTIES.map((diff) => (
+                  <button
+                    key={diff}
+                    type="button"
+                    className={`diff-pill ${difficulty === diff ? `active ${diff}` : ""}`}
+                    aria-pressed={difficulty === diff}
+                    onClick={() => switchDifficulty(diff)}
+                  >
+                    {DIFFICULTY_CONFIGS[diff].label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <span className="status-chip">
+                {DIFFICULTY_CONFIGS[displayedGame.difficulty].label}
+              </span>
+            )}
+
+            {displayedGame.phase >= 2 && (
+              <span className="phase-badge">
+                <Zap size={12} />
+                Phase {displayedGame.phase} · {phaseName(displayedGame.phase)}
+              </span>
+            )}
           </div>
         )}
 
@@ -1088,12 +1263,18 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
               <span
                 className={[
                   "flow-pill",
-                  displayedGame.flow >= 4 ? "blazing" : displayedGame.flow >= 2 ? "hot" : "",
+                  displayedGame.flow >= OVERDRIVE_FLOW
+                    ? "blazing"
+                    : displayedGame.flow >= 2
+                      ? "hot"
+                      : "",
                 ]
                   .filter(Boolean)
                   .join(" ")}
               >
-                ×{displayedGame.flow}
+                {displayedGame.flow >= OVERDRIVE_FLOW
+                  ? `⚡×${displayedGame.flow}`
+                  : `×${displayedGame.flow}`}
               </span>
             </div>
           </div>
@@ -1117,35 +1298,41 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
                 ))
               )}
             </div>
-            <div className="resonance-row" title="Graze echoes to fill Resonance">
-              {Array.from({ length: RESONANCE_GOAL }, (_, idx) => (
+            <div
+              className="resonance-row"
+              title={`Graze echoes (${displayedGame.resonance}/${displayedGame.resonanceGoal})`}
+            >
+              {Array.from({ length: visibleResDots }, (_, idx) => (
                 <span
                   key={idx}
-                  className={`res-dot ${idx < displayedGame.resonance ? "lit" : ""}`}
+                  className={`res-dot ${idx < filledResDots ? "lit" : ""}`}
+                  style={visibleResDots > 5 ? { width: 9 } : undefined}
                 />
               ))}
             </div>
           </div>
 
           <div className="hud-right">
-            {displayedGame.mode !== "zen" && !displayedGame.mutators.purist && (
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={`Rewind one turn (${displayedGame.rewindsLeft} left)`}
-                title="Rewind 1 turn (Z)"
-                disabled={
-                  Boolean(replay) ||
-                  displayedGame.rewindsLeft <= 0 ||
-                  undoStack.length === 0 ||
-                  displayedGame.status === "dead"
-                }
-                onClick={handleRewind}
-              >
-                <Undo2 size={17} />
-                <span className="btn-badge">{displayedGame.rewindsLeft}</span>
-              </button>
-            )}
+            {displayedGame.mode !== "zen" &&
+              !displayedGame.mutators.purist &&
+              DIFFICULTY_CONFIGS[displayedGame.difficulty].initialRewinds > 0 && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={`Rewind one turn (${displayedGame.rewindsLeft} left)`}
+                  title="Rewind 1 turn (Z)"
+                  disabled={
+                    Boolean(replay) ||
+                    displayedGame.rewindsLeft <= 0 ||
+                    undoStack.length === 0 ||
+                    displayedGame.status === "dead"
+                  }
+                  onClick={handleRewind}
+                >
+                  <Undo2 size={17} />
+                  <span className="btn-badge">{displayedGame.rewindsLeft}</span>
+                </button>
+              )}
             {displayedGame.mode === "zen" && (
               <button
                 type="button"
@@ -1165,7 +1352,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
                   {displayedGame.echoes.length}/{maxEchoes}
                 </span>
               </div>
-              <EchoCadenceRing turnsUntil={upcoming.turnsUntil} />
+              <EchoCadenceRing turnsUntil={upcoming.turnsUntil} interval={upcoming.interval} />
             </div>
           </div>
         </div>
@@ -1182,7 +1369,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
           onTileAction={performAction}
         />
 
-        {/* Quiet Bottom Strip: Whisper OR Clean Run Status + Quick Actions */}
+        {/* Quiet Bottom Strip */}
         <div className="bottom-strip">
           {whisper ? (
             <span className="whisper-text">{whisper}</span>
@@ -1222,7 +1409,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
                 <button
                   type="button"
                   className="quick-action-btn"
-                  onClick={() => startFreshRun(mode)}
+                  onClick={() => startFreshRun(mode, { difficulty })}
                 >
                   <RotateCcw size={14} />
                   Again
@@ -1234,7 +1421,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
                   type="button"
                   className="quick-action-btn"
                   title="Restart run (R)"
-                  onClick={() => startFreshRun(mode)}
+                  onClick={() => startFreshRun(mode, { difficulty })}
                 >
                   <RotateCcw size={14} />
                   Reset
@@ -1244,7 +1431,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
           </div>
         </div>
 
-        {/* Optional Ergonomic Diamond D-Pad (Toggleable in Studio) */}
+        {/* Optional Ergonomic Diamond D-Pad */}
         {prefs.showDpad && !replay && displayedGame.status === "playing" && (
           <div className="dpad-grid" role="group" aria-label="Directional controls">
             <span />
@@ -1301,6 +1488,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
           initialTab={studioTab}
           prefs={prefs}
           unlockedThemes={progress.unlockedThemes}
+          discoveredSecrets={progress.discoveredSecrets}
           labMutators={progress.labMutators}
           onUpdatePrefs={updatePrefs}
           onUpdateLab={(mutators) => {
@@ -1308,11 +1496,11 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
             setProgress(updated);
             saveProgress(updated);
           }}
-          onLaunchLab={(mutators) => {
+          onLaunchLab={(mutators, labDiff) => {
             const updated: PlayerProgress = { ...progress, labMutators: mutators };
             setProgress(updated);
             saveProgress(updated);
-            startFreshRun("lab", { mutators });
+            startFreshRun("lab", { mutators, difficulty: labDiff });
           }}
           onClose={() => setStudioTab(null)}
         />
@@ -1354,7 +1542,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
           {...(summaryMeta.dailyResult?.totalRuns !== undefined
             ? { dailyTotal: summaryMeta.dailyResult.totalRuns }
             : {})}
-          onRestart={() => startFreshRun(mode)}
+          onRestart={() => startFreshRun(mode, { difficulty })}
           onWatchReplay={() => startWatchReplay(game)}
           onShareCard={() => {
             const card = buildShareCard(game, {

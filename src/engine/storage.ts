@@ -2,13 +2,16 @@ import {
   createGame,
   dailySeed,
   DEFAULT_MUTATORS,
+  type Difficulty,
   type GameState,
   type Mode,
   type Mutators,
+  type SecretId,
 } from "./echoGrid";
 import { verifyRun } from "./replay";
 
-export type ThemeId = "obsidian" | "paper" | "matcha" | "dusk" | "porcelain";
+export type ThemeId = "obsidian" | "paper" | "matcha" | "dusk" | "porcelain" | "matrix" | "eclipse";
+
 export type SoundscapeId = "kalimba" | "rhodes" | "marimba" | "synth";
 
 export type ThemeDefinition = {
@@ -16,7 +19,8 @@ export type ThemeDefinition = {
   name: string;
   tagline: string;
   unlockHint: string;
-  swatches: [string, string, string, string]; // bg, player, echo, signal
+  secret?: boolean;
+  swatches: [string, string, string, string];
 };
 
 export const THEMES: readonly ThemeDefinition[] = [
@@ -55,7 +59,25 @@ export const THEMES: readonly ThemeDefinition[] = [
     unlockHint: "Clear an echo with a Prism or finish a Daily",
     swatches: ["#eff2f6", "#2563eb", "#db4f8c", "#14a38b"],
   },
+  {
+    id: "matrix",
+    name: "Phosphor Vector",
+    tagline: "Secret oscilloscope emerald phosphor CRT",
+    unlockHint: "Secret discovery",
+    secret: true,
+    swatches: ["#06110a", "#3df58b", "#f5b83d", "#9bffc4"],
+  },
+  {
+    id: "eclipse",
+    name: "Eclipse Gold",
+    tagline: "Secret velvet noir inlaid with brushed 24k gold",
+    unlockHint: "Secret discovery",
+    secret: true,
+    swatches: ["#0a0908", "#f3c76b", "#d97a6c", "#fff1c9"],
+  },
 ];
+
+export const TOTAL_SECRETS = 5;
 
 export type SoundscapeDefinition = {
   id: SoundscapeId;
@@ -73,6 +95,7 @@ export const SOUNDSCAPES: readonly SoundscapeDefinition[] = [
 export type Preferences = {
   theme: ThemeId;
   soundscape: SoundscapeId;
+  difficulty: Difficulty;
   sfxEnabled: boolean;
   ambientEnabled: boolean;
   hapticsEnabled: boolean;
@@ -84,6 +107,7 @@ export type PlayerProgress = {
   clientId: string;
   bests: {
     flow: number;
+    flowByDifficulty: Record<Difficulty, number>;
     dailyByDate: Record<string, number>;
     lab: number;
   };
@@ -92,16 +116,17 @@ export type PlayerProgress = {
     dailyByDate: Record<string, number>;
   };
   bestRunReplay: {
-    flow: { seed: string; moves: string; score: number } | null;
+    flow: { seed: string; moves: string; score: number; difficulty?: Difficulty } | null;
     dailyByDate: Record<string, { seed: string; moves: string; score: number }>;
   };
   dailyStreak: {
     current: number;
     best: number;
     lastPlayedDate: string | null;
-    history: string[]; // last 14 played dates
+    history: string[];
   };
   unlockedThemes: ThemeId[];
+  discoveredSecrets: SecretId[];
   stats: {
     runsPlayed: number;
     totalSignals: number;
@@ -120,6 +145,7 @@ export type PlayerProgress = {
 
 export type SavedActiveRun = {
   mode: Mode;
+  difficulty: Difficulty;
   seed: string;
   moves: string;
   mutators: Mutators;
@@ -134,6 +160,7 @@ const ACTIVE_RUN_PREFIX = "echo-grid:v2:active:";
 const DEFAULT_PREFS: Preferences = {
   theme: "obsidian",
   soundscape: "kalimba",
+  difficulty: "medium",
   sfxEnabled: true,
   ambientEnabled: false,
   hapticsEnabled: true,
@@ -151,11 +178,17 @@ function createClientId(): string {
 function defaultProgress(): PlayerProgress {
   return {
     clientId: createClientId(),
-    bests: { flow: 0, dailyByDate: {}, lab: 0 },
+    bests: {
+      flow: 0,
+      flowByDifficulty: { easy: 0, medium: 0, hard: 0 },
+      dailyByDate: {},
+      lab: 0,
+    },
     bestSignals: { flow: 0, dailyByDate: {} },
     bestRunReplay: { flow: null, dailyByDate: {} },
     dailyStreak: { current: 0, best: 0, lastPlayedDate: null, history: [] },
     unlockedThemes: ["obsidian", "paper"],
+    discoveredSecrets: [],
     stats: {
       runsPlayed: 0,
       totalSignals: 0,
@@ -184,13 +217,12 @@ function safeWriteJson(key: string, value: unknown): void {
     if (typeof localStorage === "undefined") return;
     localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    // Storage may be unavailable in private browsing or quota limits.
+    // Storage unavailable
   }
 }
 
 export function loadPreferences(): Preferences {
   const stored = safeReadJson<Partial<Preferences>>(PREFS_KEY);
-  // Respect legacy mute key if user never configured v2 prefs
   let legacyMuted = false;
   try {
     if (!stored && typeof localStorage !== "undefined") {
@@ -214,7 +246,6 @@ export function loadProgress(): PlayerProgress {
   const base = defaultProgress();
   const stored = safeReadJson<Partial<PlayerProgress>>(PROGRESS_KEY);
   if (!stored) {
-    // Migrate legacy v1 endless best if present
     try {
       if (typeof localStorage !== "undefined") {
         const oldEndless = Number(localStorage.getItem("echo-grid:best:endless"));
@@ -235,6 +266,11 @@ export function loadProgress(): PlayerProgress {
     clientId: stored.clientId || base.clientId,
     bests: {
       flow: stored.bests?.flow ?? 0,
+      flowByDifficulty: {
+        easy: stored.bests?.flowByDifficulty?.easy ?? stored.bests?.flow ?? 0,
+        medium: stored.bests?.flowByDifficulty?.medium ?? 0,
+        hard: stored.bests?.flowByDifficulty?.hard ?? 0,
+      },
       dailyByDate: stored.bests?.dailyByDate ?? {},
       lab: stored.bests?.lab ?? 0,
     },
@@ -253,6 +289,7 @@ export function loadProgress(): PlayerProgress {
     unlockedThemes: Array.from(
       new Set<ThemeId>(["obsidian", "paper", ...(stored.unlockedThemes ?? [])]),
     ),
+    discoveredSecrets: Array.from(new Set<SecretId>(stored.discoveredSecrets ?? [])),
     stats: {
       ...base.stats,
       ...stored.stats,
@@ -266,7 +303,6 @@ export function loadProgress(): PlayerProgress {
 }
 
 export function saveProgress(progress: PlayerProgress): void {
-  // Trim old daily maps to keep storage sleek (keep last 30 days)
   const trimDailyMap = <T>(map: Record<string, T>): Record<string, T> => {
     const keys = Object.keys(map).sort().slice(-30);
     const next: Record<string, T> = {};
@@ -307,19 +343,53 @@ function daysBetweenUtc(a: string, b: string): number {
   return Math.round((msB - msA) / 86_400_000);
 }
 
-/**
- * Updates live personal bests, unlocks, and cozy Daily streak (with 1-day Grace Freeze!).
- * Returns the updated progress and any newly unlocked theme IDs.
- */
+export function recordSecretDiscovery(
+  current: PlayerProgress,
+  secretId: SecretId,
+): { progress: PlayerProgress; isNewSecret: boolean; unlockedTheme: ThemeId | null } {
+  const isNewSecret = !current.discoveredSecrets.includes(secretId);
+  let unlockedTheme: ThemeId | null = null;
+  const nextSecrets = isNewSecret
+    ? [...current.discoveredSecrets, secretId]
+    : current.discoveredSecrets;
+  const nextThemes = [...current.unlockedThemes];
+
+  if (secretId === "konami" && !nextThemes.includes("matrix")) {
+    nextThemes.push("matrix");
+    unlockedTheme = "matrix";
+  } else if (secretId === "stillness" && !nextThemes.includes("eclipse")) {
+    nextThemes.push("eclipse");
+    unlockedTheme = "eclipse";
+  }
+
+  if (!isNewSecret && !unlockedTheme) {
+    return { progress: current, isNewSecret: false, unlockedTheme: null };
+  }
+
+  const next: PlayerProgress = {
+    ...current,
+    discoveredSecrets: nextSecrets,
+    unlockedThemes: nextThemes,
+  };
+  saveProgress(next);
+  return { progress: next, isNewSecret, unlockedTheme };
+}
+
 export function recordRunProgress(
   current: PlayerProgress,
   state: GameState,
   finished: boolean,
-): { progress: PlayerProgress; newlyUnlocked: ThemeId[]; isNewBest: boolean } {
+): {
+  progress: PlayerProgress;
+  newlyUnlocked: ThemeId[];
+  newSecrets: SecretId[];
+  isNewBest: boolean;
+} {
   const next: PlayerProgress = {
     ...current,
     bests: {
       ...current.bests,
+      flowByDifficulty: { ...current.bests.flowByDifficulty },
       dailyByDate: { ...current.bests.dailyByDate },
     },
     bestSignals: {
@@ -335,16 +405,26 @@ export function recordRunProgress(
       history: [...current.dailyStreak.history],
     },
     unlockedThemes: [...current.unlockedThemes],
+    discoveredSecrets: [...current.discoveredSecrets],
     stats: { ...current.stats },
     pendingDailySubmissions: [...current.pendingDailySubmissions],
   };
 
   let isNewBest = false;
   if (state.mode === "flow") {
+    const prevDiffBest = next.bests.flowByDifficulty[state.difficulty] ?? 0;
+    if (state.score > prevDiffBest) {
+      next.bests.flowByDifficulty[state.difficulty] = state.score;
+      isNewBest = state.score > 0;
+    }
     if (state.score > next.bests.flow) {
       next.bests.flow = state.score;
-      next.bestRunReplay.flow = { seed: state.seed, moves: state.moves, score: state.score };
-      isNewBest = state.score > 0;
+      next.bestRunReplay.flow = {
+        seed: state.seed,
+        moves: state.moves,
+        score: state.score,
+        difficulty: state.difficulty,
+      };
     }
     if (state.signalsCollected > next.bestSignals.flow) {
       next.bestSignals.flow = state.signalsCollected;
@@ -365,7 +445,6 @@ export function recordRunProgress(
       next.bestSignals.dailyByDate[state.seed] = state.signalsCollected;
     }
 
-    // Update cozy streak (allows 1 missed day Grace Freeze so players never feel punished!)
     const today = state.seed;
     if (state.turn >= 5 && !next.dailyStreak.history.includes(today)) {
       next.dailyStreak.history.push(today);
@@ -398,8 +477,16 @@ export function recordRunProgress(
     next.stats.totalEchoesCleared += state.echoesCleared;
   }
 
-  // Organic theme unlocks earned purely through play
   const newlyUnlocked: ThemeId[] = [];
+  const newSecrets: SecretId[] = [];
+
+  for (const secret of state.secretsTriggered) {
+    if (!next.discoveredSecrets.includes(secret)) {
+      next.discoveredSecrets.push(secret);
+      newSecrets.push(secret);
+    }
+  }
+
   const tryUnlock = (id: ThemeId, condition: boolean) => {
     if (condition && !next.unlockedThemes.includes(id)) {
       next.unlockedThemes.push(id);
@@ -415,49 +502,61 @@ export function recordRunProgress(
       next.stats.totalEchoesCleared >= 1 ||
       (state.mode === "daily" && state.turn >= 12),
   );
+  // Secret theme unlocks!
+  tryUnlock("matrix", next.discoveredSecrets.includes("konami"));
+  tryUnlock("eclipse", next.discoveredSecrets.includes("stillness"));
 
   saveProgress(next);
-  return { progress: next, newlyUnlocked, isNewBest };
+  return { progress: next, newlyUnlocked, newSecrets, isNewBest };
+}
+
+function runStorageKey(mode: Mode, difficulty?: Difficulty): string {
+  if (mode === "flow" && difficulty) {
+    return `${ACTIVE_RUN_PREFIX}flow:${difficulty}`;
+  }
+  return `${ACTIVE_RUN_PREFIX}${mode}`;
 }
 
 export function saveActiveRun(state: GameState): void {
+  const key = runStorageKey(state.mode, state.difficulty);
   if (state.status !== "playing") {
-    clearActiveRun(state.mode);
+    clearActiveRun(state.mode, state.difficulty);
     return;
   }
   const payload: SavedActiveRun = {
     mode: state.mode,
+    difficulty: state.difficulty,
     seed: state.seed,
     moves: state.moves,
     mutators: state.mutators,
     rewindsUsed: state.rewindsUsed,
     savedAt: Date.now(),
   };
-  safeWriteJson(`${ACTIVE_RUN_PREFIX}${state.mode}`, payload);
+  safeWriteJson(key, payload);
 }
 
-export function clearActiveRun(mode: Mode): void {
+export function clearActiveRun(mode: Mode, difficulty?: Difficulty): void {
   try {
     if (typeof localStorage === "undefined") return;
-    localStorage.removeItem(`${ACTIVE_RUN_PREFIX}${mode}`);
+    localStorage.removeItem(runStorageKey(mode, difficulty));
   } catch {
     // ignore
   }
 }
 
-export function loadActiveRun(mode: Mode): GameState | null {
-  const saved = safeReadJson<SavedActiveRun>(`${ACTIVE_RUN_PREFIX}${mode}`);
+export function loadActiveRun(mode: Mode, difficulty?: Difficulty): GameState | null {
+  const saved = safeReadJson<SavedActiveRun>(runStorageKey(mode, difficulty));
   if (!saved || saved.mode !== mode) return null;
   if (mode === "daily" && saved.seed !== dailySeed()) {
     clearActiveRun("daily");
     return null;
   }
   if (!saved.moves) {
-    return createGame(saved.seed, mode, saved.mutators);
+    return createGame(saved.seed, mode, saved.mutators, saved.difficulty);
   }
-  const verified = verifyRun(saved.seed, saved.moves, mode, saved.mutators);
+  const verified = verifyRun(saved.seed, saved.moves, mode, saved.mutators, saved.difficulty);
   if (!verified.valid || verified.finished) {
-    clearActiveRun(mode);
+    clearActiveRun(mode, difficulty);
     return null;
   }
   return {
