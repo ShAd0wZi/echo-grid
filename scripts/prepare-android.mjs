@@ -107,6 +107,7 @@ const signingBlock = `    signingConfigs {
             def storePath = System.getenv("RELEASE_STORE_FILE")
             if (storePath) {
                 storeFile file(storePath)
+                storeType "PKCS12"
                 storePassword System.getenv("RELEASE_STORE_PASSWORD")
                 keyAlias System.getenv("RELEASE_KEY_ALIAS")
                 keyPassword System.getenv("RELEASE_KEY_PASSWORD")
@@ -123,7 +124,10 @@ if (!gradle.includes("signingConfigs {")) {
 }
 
 if (!gradle.includes("signingConfig signingConfigs.release")) {
-  gradle = gradle.replace(/(release\s*\{)/, `$1\n            signingConfig signingConfigs.release`);
+  gradle = gradle.replace(
+    /(buildTypes\s*\{\s*release\s*\{)/,
+    `$1\n            signingConfig signingConfigs.release`,
+  );
 }
 
 fs.writeFileSync(buildGradlePath, gradle);
