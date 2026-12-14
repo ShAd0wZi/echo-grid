@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { EchoGrid } from "../components/EchoGrid";
 import { decodeReplayCode, verifyRun } from "../engine/replay";
+import { normalizeLookupHandle } from "../engine/supabaseClient";
 
 export const Route = createFileRoute("/")({
   validateSearch: (search: Record<string, unknown>): { r?: string; rival?: string } => {
@@ -13,10 +14,10 @@ export const Route = createFileRoute("/")({
   },
   head: ({ match }) => {
     const search = match.search as { r?: string; rival?: string } | undefined;
-    if (search?.rival) {
-      const cleanHandle = search.rival.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 14);
-      const title = `Echo Grid — Challenge @${cleanHandle}'s Living Ghost`;
-      const description = `Can you outsmart @${cleanHandle}'s learned playstyle? Play instantly on iOS, Android, or Desktop.`;
+    const validRivalHandle = search?.rival ? normalizeLookupHandle(search.rival) : null;
+    if (validRivalHandle) {
+      const title = `Echo Grid — Challenge @${validRivalHandle}'s Living Ghost`;
+      const description = `Can you outsmart @${validRivalHandle}'s learned playstyle? Play instantly on iOS, Android, or Desktop.`;
       return {
         meta: [
           { title },
@@ -37,6 +38,7 @@ export const Route = createFileRoute("/")({
         decoded.mode,
         decoded.mutators,
         decoded.difficulty,
+        { rulesVersion: decoded.rulesVersion },
       );
       if (verified.valid) {
         const who = decoded.handle ? `@${decoded.handle} scored` : "Challenge:";

@@ -12,7 +12,8 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "bench:bots": "node scripts/run-bot-benchmark.mjs"
   },
   "overrides": {
     "rolldown": "1.2.1",

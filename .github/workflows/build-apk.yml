@@ -48,7 +48,7 @@ jobs:
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-          VITE_PUBLIC_APP_URL: "https://shad0wzi.github.io/echo-grid-neon-survival/"
+          VITE_PUBLIC_APP_URL: "https://shad0wzi.github.io/echo-grid/"
         run: bun --bun run build:mobile
 
       - name: Add and sync Capacitor Android wrapper

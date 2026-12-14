@@ -254,8 +254,9 @@ export function ProfileSetupModal({
                 <span className="handle-at-prefix">@</span>
                 <input
                   id="setup-handle-input"
+                  name="handle"
                   type="text"
-                  autoComplete="nickname"
+                  autoComplete="username"
                   autoFocus
                   maxLength={14}
                   placeholder="e.g. Sasiru"
@@ -331,7 +332,9 @@ export function ProfileSetupModal({
               </label>
               <input
                 id="setup-bio-input"
+                name="bio"
                 type="text"
+                autoComplete="off"
                 maxLength={48}
                 placeholder="e.g. Try beating my corner weaves"
                 className="handle-input"
@@ -389,7 +392,9 @@ export function ProfileSetupModal({
               </label>
               <input
                 id="restore-sync-input"
+                name="syncCode"
                 type="text"
+                autoComplete="off"
                 autoFocus
                 maxLength={14}
                 placeholder="ECHO-7K9M2P"

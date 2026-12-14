@@ -22,6 +22,7 @@ import {
   type RivalProfile,
 } from "./playerModel";
 
+export const RULES_VERSION = 1 as const;
 export const DEFAULT_GRID_SIZE = 6 as const;
 export const ECHO_INTERVAL = 9;
 export const PRISM_CADENCE = 5;
@@ -217,6 +218,7 @@ export type CreateGameOptions = {
 };
 
 export type GameState = {
+  rulesVersion: number;
   seed: string;
   mode: Mode;
   difficulty: Difficulty;
@@ -954,6 +956,7 @@ export function createGame(
     : null;
 
   return {
+    rulesVersion: RULES_VERSION,
     seed,
     mode,
     difficulty,

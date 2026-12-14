@@ -19,8 +19,8 @@ Online profiles, rival challenges, and leaderboards require a Supabase project. 
 Requirements: [Bun](https://bun.sh/) or Node.js 20.19+ / 22+.
 
 ```sh
-git clone https://github.com/ShAd0wZi/echo-grid-neon-survival.git
-cd echo-grid-neon-survival
+git clone https://github.com/ShAd0wZi/echo-grid.git
+cd echo-grid
 bun install
 bun --bun run dev
 ```
@@ -40,6 +40,7 @@ Vite prints the local development URL when the server starts.
 bun --bun run test         # Run the test suite
 bun --bun run build        # Build the web app
 bun --bun run build:mobile # Build the mobile app bundle
+bun --bun run bench:bots   # Run the headless bot balance benchmark (200 runs/bot)
 bun --bun run lint         # Check code style and common errors
 ```
 

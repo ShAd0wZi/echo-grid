@@ -1,4 +1,10 @@
-import type { ArchetypeId, AvatarGlyph, PlayerBrain } from "./playerModel";
+import {
+  sanitizeBrain,
+  type ArchetypeId,
+  type AvatarGlyph,
+  type PlayerBrain,
+  type RivalProfile,
+} from "./playerModel";
 
 export type OnlineConnectionStatus = "live" | "unconfigured" | "offline";
 
@@ -21,6 +27,34 @@ export type OnlinePlayerProfile = {
   updatedAt: string;
   isCurrentUser?: boolean;
 };
+
+const VALID_HANDLE_RE = /^[a-zA-Z0-9_-]{2,14}$/;
+
+/**
+ * Strictly validates a lookup handle (optional leading `@`, 2–14 alphanumeric/`-`/`_` chars)
+ * so wildcard metacharacters (`%`, `*`, `\`, etc.) are rejected instead of stripped into another handle.
+ */
+export function normalizeLookupHandle(raw: string): string | null {
+  const trimmed = raw.trim().replace(/^@/, "");
+  return VALID_HANDLE_RE.test(trimmed) ? trimmed : null;
+}
+
+export function playerToRivalProfile(player: OnlinePlayerProfile): RivalProfile {
+  return {
+    playerId: player.id,
+    handle: player.handle,
+    avatarGlyph: player.avatarGlyph,
+    avatarHue: player.avatarHue,
+    bio: player.bio,
+    archetype: player.archetype,
+    ghostLevel: player.ghostLevel,
+    bestScore: player.bestAdaptiveScore,
+    targetScore: Math.max(120, player.bestAdaptiveScore),
+    ghostWins: player.ghostWins,
+    ghostLosses: player.ghostLosses,
+    brain: sanitizeBrain(player.brain),
+  };
+}
 
 export type OnlineAdaptiveEntry = {
   id: string;

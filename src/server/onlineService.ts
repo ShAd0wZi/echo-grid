@@ -9,6 +9,7 @@ import {
 import { verifyRun } from "../engine/replay";
 import {
   isSupabaseConfigured,
+  normalizeLookupHandle,
   supabaseRpc,
   supabaseSelect,
   type OnlineAdaptiveEntry,
@@ -16,6 +17,8 @@ import {
   type OnlinePlayerProfile,
   type OnlineRivalChallengeEntry,
 } from "../engine/supabaseClient";
+
+export { normalizeLookupHandle };
 
 export type DailyEntry = {
   id: string;
@@ -234,23 +237,6 @@ function mapPlayerRow(row: RawPlayerRow, currentPlayerId?: string): OnlinePlayer
   };
 }
 
-export function playerToRivalProfile(player: OnlinePlayerProfile): RivalProfile {
-  return {
-    playerId: player.id,
-    handle: player.handle,
-    avatarGlyph: player.avatarGlyph,
-    avatarHue: player.avatarHue,
-    bio: player.bio,
-    archetype: player.archetype,
-    ghostLevel: player.ghostLevel,
-    bestScore: player.bestAdaptiveScore,
-    targetScore: Math.max(120, player.bestAdaptiveScore),
-    ghostWins: player.ghostWins,
-    ghostLosses: player.ghostLosses,
-    brain: sanitizeBrain(player.brain),
-  };
-}
-
 function isAllowedDailySeed(seed: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(seed)) return false;
   const now = Date.now();
@@ -385,23 +371,46 @@ export async function syncOnlinePlayerBrain(params: {
   return { synced: Boolean(res.data), status: res.status };
 }
 
+const VALID_SEARCH_RE = /^[a-zA-Z0-9_-]{1,14}$/;
+
+/**
+ * Escapes PostgreSQL / PostgREST LIKE/ILIKE metacharacters (`\`, `%`, `_`, `*`)
+ * so literal underscores or wildcards in handles cannot match arbitrary characters.
+ */
+export function escapePostgrestLikePattern(raw: string): string {
+  return raw.replace(/[\\%_*]/g, (ch) => `\\${ch}`);
+}
+
 export async function fetchOnlinePlayers(options?: {
   search?: string;
   limit?: number;
   currentPlayerId?: string;
 }): Promise<OnlinePlayersResponse> {
   const limit = Math.max(1, Math.min(100, options?.limit ?? 40));
-  const cleanSearch = (options?.search ?? "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 14);
-  const filter = cleanSearch ? `&handle=ilike.*${encodeURIComponent(cleanSearch)}*` : "";
+  const rawSearch = (options?.search ?? "").trim();
+  let cleanSearch = "";
+  if (rawSearch.length > 0) {
+    const withoutAt = rawSearch.replace(/^@/, "");
+    if (!VALID_SEARCH_RE.test(withoutAt)) {
+      return { status: isSupabaseConfigured() ? "live" : "unconfigured", players: [] };
+    }
+    cleanSearch = withoutAt;
+  }
+  const escapedSearch = escapePostgrestLikePattern(cleanSearch);
+  const filter = escapedSearch ? `&handle=ilike.*${encodeURIComponent(escapedSearch)}*` : "";
   const query = `public_players?select=*&order=best_adaptive_score.desc,ghost_wins.desc,updated_at.desc&limit=${limit}${filter}`;
 
   const res = await supabaseSelect<RawPlayerRow[]>(query, true);
   if (res.status !== "live" || !res.data) {
     return { status: res.status, players: [] };
   }
+  const needle = cleanSearch.toLowerCase();
+  const filtered = needle
+    ? res.data.filter((r) => r.handle.toLowerCase().includes(needle))
+    : res.data;
   return {
     status: "live",
-    players: res.data.map((r) => mapPlayerRow(r, options?.currentPlayerId)),
+    players: filtered.map((r) => mapPlayerRow(r, options?.currentPlayerId)),
   };
 }
 
@@ -409,17 +418,24 @@ export async function fetchOnlinePlayerByHandle(
   handle: string,
   currentPlayerId?: string,
 ): Promise<{ status: OnlineConnectionStatus; player: OnlinePlayerProfile | null }> {
-  const clean = handle.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 14);
-  if (!clean) return { status: isSupabaseConfigured() ? "live" : "unconfigured", player: null };
+  const normalized = normalizeLookupHandle(handle);
+  if (!normalized) {
+    return { status: isSupabaseConfigured() ? "live" : "unconfigured", player: null };
+  }
 
-  const query = `public_players?select=*&handle=ilike.${encodeURIComponent(clean)}&limit=1`;
+  const escaped = escapePostgrestLikePattern(normalized);
+  const query = `public_players?select=*&handle=ilike.${encodeURIComponent(escaped)}&limit=5`;
   const res = await supabaseSelect<RawPlayerRow[]>(query, true);
   if (res.status !== "live" || !res.data || res.data.length === 0) {
     return { status: res.status, player: null };
   }
+  const exact = res.data.find((row) => row.handle.toLowerCase() === normalized.toLowerCase());
+  if (!exact) {
+    return { status: "live", player: null };
+  }
   return {
     status: "live",
-    player: mapPlayerRow(res.data[0]!, currentPlayerId),
+    player: mapPlayerRow(exact, currentPlayerId),
   };
 }
 

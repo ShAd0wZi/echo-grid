@@ -41,6 +41,7 @@ import {
   DIFFICULTY_CONFIGS,
   OVERDRIVE_FLOW,
   phaseName,
+  RULES_VERSION,
   step,
   swipeDirection,
   upcomingEchoSpawn,
@@ -98,6 +99,8 @@ import {
   type ThemeId,
 } from "../engine/storage";
 import {
+  normalizeLookupHandle,
+  playerToRivalProfile,
   sha256Hex,
   type OnlineAdaptiveEntry,
   type OnlinePlayerProfile,
@@ -119,7 +122,6 @@ import {
   submitRivalChallenge,
   syncPlayerBrainOnline,
 } from "../functions/online";
-import { playerToRivalProfile } from "../server/onlineService";
 import { AvatarSigil } from "./AvatarSigil";
 import { BoardStage, type VisualBurst } from "./BoardStage";
 import { GuideModal } from "./GuideModal";
@@ -284,8 +286,8 @@ export function EchoGrid({
   const [onlineHubTab, setOnlineHubTab] = useState<"rivals" | "global" | "daily" | null>(null);
   const [profileSetupMode, setProfileSetupMode] = useState<"onboarding" | "edit" | null>(null);
   const [inspectedProfile, setInspectedProfile] = useState<OnlinePlayerProfile | null>(null);
-  const [pendingRivalHandle, setPendingRivalHandle] = useState<string | null>(
-    initialRivalHandle ?? null,
+  const [pendingRivalHandle, setPendingRivalHandle] = useState<string | null>(() =>
+    initialRivalHandle ? normalizeLookupHandle(initialRivalHandle) : null,
   );
   const [rivalSearch, setRivalSearch] = useState("");
   const [showSummary, setShowSummary] = useState(false);
@@ -629,11 +631,23 @@ export function EchoGrid({
     const rivalParam = initialRivalHandle ?? params.get("rival");
     const decoded = code ? decodeReplayCode(code) : null;
 
+    const validRivalHandle = rivalParam ? normalizeLookupHandle(rivalParam) : null;
     if (rivalParam) {
-      setPendingRivalHandle(rivalParam.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 14));
+      if (validRivalHandle) {
+        setPendingRivalHandle(validRivalHandle);
+      } else {
+        setPendingRivalHandle(null);
+        showToast("Invalid rival link handle.");
+      }
     }
 
-    if (decoded) {
+    if (decoded && decoded.rulesVersion !== RULES_VERSION) {
+      showToast(
+        `Replay link uses rules v${decoded.rulesVersion} (current: v${RULES_VERSION}) and cannot be replayed.`,
+      );
+    }
+
+    if (decoded && decoded.rulesVersion === RULES_VERSION) {
       const timeline = buildReplayTimeline(
         decoded.seed,
         decoded.moves,
@@ -683,11 +697,15 @@ export function EchoGrid({
     }
 
     // Show first-launch Profile Creator for brand-new users (unless watching a replay link)
-    if (!loadedProgress.profile.created && !loadedProgress.profile.guestSkipped && !decoded) {
+    if (
+      !loadedProgress.profile.created &&
+      !loadedProgress.profile.guestSkipped &&
+      !(decoded && decoded.rulesVersion === RULES_VERSION)
+    ) {
       setProfileSetupMode("onboarding");
-    } else if (rivalParam && !rivalDeepLinkHandledRef.current) {
+    } else if (validRivalHandle && !rivalDeepLinkHandledRef.current) {
       rivalDeepLinkHandledRef.current = true;
-      void launchPendingRivalIfAny(rivalParam, loadedProgress);
+      void launchPendingRivalIfAny(validRivalHandle, loadedProgress);
     }
 
     // Background sync if user created a profile locally earlier and Supabase is now available
@@ -713,7 +731,13 @@ export function EchoGrid({
     return () => {
       window.removeEventListener("beforeinstallprompt", onBeforeInstall);
     };
-  }, [initialReplayCode, initialRivalHandle, launchPendingRivalIfAny, syncProfileToSupabase]);
+  }, [
+    initialReplayCode,
+    initialRivalHandle,
+    launchPendingRivalIfAny,
+    showToast,
+    syncProfileToSupabase,
+  ]);
 
   useEffect(() => {
     document.documentElement.dataset["theme"] = prefs.theme;
@@ -1170,6 +1194,7 @@ export function EchoGrid({
       ...(stateToWatch.rival ? { rival: stateToWatch.rival } : {}),
     };
     const payload: ReplayPayload = {
+      rulesVersion: stateToWatch.rulesVersion,
       mode: stateToWatch.mode,
       difficulty: stateToWatch.difficulty,
       seed: stateToWatch.seed,
@@ -1206,6 +1231,7 @@ export function EchoGrid({
         : "medium";
     const opts: CreateGameOptions = { playerBrain: entry.brainSnapshot };
     const payload: ReplayPayload = {
+      rulesVersion: RULES_VERSION,
       mode: "flow",
       difficulty: entryDiff,
       seed: entry.seed,
@@ -1234,6 +1260,7 @@ export function EchoGrid({
 
   const watchDailyEntry = useCallback((entry: DailyEntry) => {
     const payload: ReplayPayload = {
+      rulesVersion: RULES_VERSION,
       mode: "daily",
       difficulty: "medium",
       seed: entry.seed,
@@ -1320,6 +1347,7 @@ export function EchoGrid({
         return `${base}?rival=${encodeURIComponent(myHandle)}`;
       }
       const code = encodeReplayCode({
+        rulesVersion: stateToShare.rulesVersion,
         mode: stateToShare.mode,
         difficulty: stateToShare.difficulty,
         seed: stateToShare.seed,

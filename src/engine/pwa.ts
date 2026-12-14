@@ -5,8 +5,29 @@ export type InstallPromptEvent = Event & {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 };
 
+function isNativeCapacitorRuntime(): boolean {
+  if (typeof window === "undefined") return false;
+  const cap = (window as Window & { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  return typeof cap?.isNativePlatform === "function" && cap.isNativePlatform() === true;
+}
+
+export function resolveServiceWorkerPaths(href: string): {
+  swPath: string;
+  scope: string;
+  pageUrl: string;
+} {
+  return {
+    swPath: "./sw.js",
+    scope: "./",
+    pageUrl: new URL("./", href).href,
+  };
+}
+
 export async function registerOfflineApp(): Promise<void> {
   if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
+  const protocol = window.location.protocol;
+  if ((protocol !== "http:" && protocol !== "https:") || isNativeCapacitorRuntime()) return;
+
   const host = window.location.hostname.toLowerCase();
   const label = host.split(".")[0] ?? "";
   const platform = [".lovable.app", ".gpt-eng.com", ".gptengineer.run"].some((suffix) =>
@@ -32,7 +53,7 @@ export async function registerOfflineApp(): Promise<void> {
         registrations
           .filter((registration) =>
             [registration.active, registration.waiting, registration.installing].some(
-              (worker) => worker && new URL(worker.scriptURL).pathname === "/sw.js",
+              (worker) => worker && new URL(worker.scriptURL).pathname.endsWith("/sw.js"),
             ),
           )
           .map((registration) => registration.unregister()),
@@ -40,12 +61,13 @@ export async function registerOfflineApp(): Promise<void> {
       return;
     }
 
-    await navigator.serviceWorker.register("/sw.js");
+    const { swPath, scope, pageUrl } = resolveServiceWorkerPaths(window.location.href);
+    await navigator.serviceWorker.register(swPath, { scope });
     await navigator.serviceWorker.ready;
     try {
       const cache = await caches.open(PAGE_CACHE);
-      if (!(await cache.match("/"))) {
-        await cache.add("/");
+      if (!(await cache.match(pageUrl))) {
+        await cache.add(pageUrl);
       }
     } catch {
       // First launch may already be offline.

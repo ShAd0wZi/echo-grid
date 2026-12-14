@@ -2,6 +2,7 @@ import {
   createGame,
   dailySeed,
   DEFAULT_MUTATORS,
+  RULES_VERSION,
   type Difficulty,
   type GameState,
   type Mode,
@@ -175,6 +176,7 @@ export type PlayerProgress = {
 };
 
 export type SavedActiveRun = {
+  rulesVersion?: number;
   mode: Mode;
   difficulty: Difficulty;
   seed: string;
@@ -743,6 +745,7 @@ export function saveActiveRun(state: GameState): void {
     return;
   }
   const payload: SavedActiveRun = {
+    rulesVersion: state.rulesVersion,
     mode: state.mode,
     difficulty: state.difficulty,
     seed: state.seed,
@@ -768,6 +771,10 @@ export function clearActiveRun(mode: Mode, difficulty?: Difficulty): void {
 export function loadActiveRun(mode: Mode, difficulty?: Difficulty): GameState | null {
   const saved = safeReadJson<SavedActiveRun>(runStorageKey(mode, difficulty));
   if (!saved || saved.mode !== mode) return null;
+  if ((saved.rulesVersion ?? 1) !== RULES_VERSION) {
+    clearActiveRun(mode, difficulty);
+    return null;
+  }
   if (mode === "daily" && saved.seed !== dailySeed()) {
     clearActiveRun("daily");
     return null;

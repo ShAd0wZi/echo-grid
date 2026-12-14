@@ -1,8 +1,20 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGame, dailySeed, step, type Action } from "../engine/echoGrid";
 import { queryDailyLeaderboard, verifyAndSubmitDailyRun } from "./dailyService";
 
 describe("Zero-Mock Online Daily Challenge Service", () => {
+  beforeEach(() => {
+    vi.stubEnv("VITE_SUPABASE_URL", "");
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "");
+    vi.stubEnv("SUPABASE_URL", "");
+    vi.stubEnv("SUPABASE_ANON_KEY", "");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("never injects fake Aria/Kairo/Sora bots when Supabase is unconfigured", async () => {
     const seed = dailySeed();
     const board = await queryDailyLeaderboard(seed, "test-player");

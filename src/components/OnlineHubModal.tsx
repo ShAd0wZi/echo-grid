@@ -260,7 +260,11 @@ export function OnlineHubModal({
             <div className="search-input-wrap">
               <Search size={14} color="var(--muted)" />
               <input
+                id="rival-search-input"
+                name="rivalSearch"
                 type="text"
+                autoComplete="off"
+                aria-label="Search real players by handle"
                 className="search-input"
                 placeholder="Search real players by @handle..."
                 value={searchQuery}

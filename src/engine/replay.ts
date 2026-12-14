@@ -6,6 +6,7 @@ import {
   effectiveDifficulty,
   isValidActionChar,
   normalizeMutators,
+  RULES_VERSION,
   sameTile,
   step,
   type Action,
@@ -17,7 +18,10 @@ import {
   type Mutators,
 } from "./echoGrid";
 
+export { RULES_VERSION };
+
 export type ReplayPayload = {
+  rulesVersion: number;
   mode: Mode;
   difficulty: Difficulty;
   seed: string;
@@ -27,9 +31,14 @@ export type ReplayPayload = {
   options?: CreateGameOptions;
 };
 
+export type VerifyRunOptions = CreateGameOptions & {
+  rulesVersion?: number;
+};
+
 export type VerifiedRun = {
   valid: boolean;
   reason?: string;
+  rulesVersion: number;
   state: GameState;
   score: number;
   signals: number;
@@ -159,30 +168,58 @@ function unpackConfig(code: string, mode: Mode): { mutators: Mutators; difficult
 }
 
 export function encodeReplayCode(payload: ReplayPayload): string {
+  const rulesVersion =
+    Number.isInteger(payload.rulesVersion) && payload.rulesVersion > 0
+      ? payload.rulesVersion
+      : RULES_VERSION;
   const modeCode = MODE_TO_CODE[payload.mode];
   const cfgCode = packConfig(payload.mutators, payload.difficulty);
   const packed = packMoves(payload.moves);
   const cleanHandle = payload.handle
     ? payload.handle.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 14)
     : "";
-  const parts = ["v2", modeCode, payload.seed, cfgCode, packed];
+  const parts = ["v3", `r${rulesVersion}`, modeCode, payload.seed, cfgCode, packed];
   if (cleanHandle) parts.push(cleanHandle);
   return parts.join(".");
 }
 
 export function decodeReplayCode(code: string): ReplayPayload | null {
   const parts = code.trim().split(".");
-  if (parts.length < 5 || parts[0] !== "v2") return null;
-  const mode = CODE_TO_MODE[parts[1] ?? ""];
-  const seed = parts[2] ?? "";
-  const cfgCode = parts[3] ?? "";
-  const packed = parts[4] ?? "";
-  const handle = parts[5];
+  let rulesVersion: number;
+  let modePart: string;
+  let seed: string;
+  let cfgCode: string;
+  let packed: string;
+  let handle: string | undefined;
+
+  if (parts[0] === "v3") {
+    if (parts.length < 6) return null;
+    const versionMatch = /^r([1-9]\d*)$/.exec(parts[1] ?? "");
+    if (!versionMatch) return null;
+    rulesVersion = Number.parseInt(versionMatch[1]!, 10);
+    modePart = parts[2] ?? "";
+    seed = parts[3] ?? "";
+    cfgCode = parts[4] ?? "";
+    packed = parts[5] ?? "";
+    handle = parts[6];
+  } else if (parts[0] === "v2") {
+    if (parts.length < 5) return null;
+    rulesVersion = 1;
+    modePart = parts[1] ?? "";
+    seed = parts[2] ?? "";
+    cfgCode = parts[3] ?? "";
+    packed = parts[4] ?? "";
+    handle = parts[5];
+  } else {
+    return null;
+  }
+
+  const mode = CODE_TO_MODE[modePart];
   if (!mode || !seed || seed.length > 64) return null;
   const moves = unpackMoves(packed);
   if (moves === null) return null;
   const { mutators, difficulty } = unpackConfig(cfgCode, mode);
-  const result: ReplayPayload = { mode, difficulty, seed, moves, mutators };
+  const result: ReplayPayload = { rulesVersion, mode, difficulty, seed, moves, mutators };
   if (handle) result.handle = handle.slice(0, 14);
   return result;
 }
@@ -193,13 +230,32 @@ export function verifyRun(
   mode: Mode = "daily",
   mutators: Mutators = DEFAULT_MUTATORS,
   difficulty?: Difficulty,
-  options?: CreateGameOptions,
+  options?: VerifyRunOptions,
 ): VerifiedRun {
   let state = createGame(seed, mode, mutators, difficulty, options);
+  if (options?.rulesVersion !== undefined && options.rulesVersion !== RULES_VERSION) {
+    return {
+      valid: false,
+      reason: `Unsupported rules version r${options.rulesVersion} (current: r${RULES_VERSION}).`,
+      rulesVersion: state.rulesVersion,
+      state,
+      score: 0,
+      signals: 0,
+      turns: 0,
+      peakFlow: 1,
+      grazes: 0,
+      echoesCleared: 0,
+      adaptationPeak: 0,
+      rivalCracked: false,
+      finished: false,
+    };
+  }
+
   if (moves.length > 4000) {
     return {
       valid: false,
       reason: "Run exceeds maximum move limit.",
+      rulesVersion: state.rulesVersion,
       state,
       score: 0,
       signals: 0,
@@ -219,6 +275,7 @@ export function verifyRun(
       return {
         valid: false,
         reason: `Invalid action at step ${i}.`,
+        rulesVersion: state.rulesVersion,
         state,
         score: state.score,
         signals: state.signalsCollected,
@@ -235,6 +292,7 @@ export function verifyRun(
       return {
         valid: false,
         reason: "Extra moves submitted after run ended.",
+        rulesVersion: state.rulesVersion,
         state,
         score: state.score,
         signals: state.signalsCollected,
@@ -252,6 +310,7 @@ export function verifyRun(
       return {
         valid: false,
         reason: `Illegal wall move at step ${i}.`,
+        rulesVersion: state.rulesVersion,
         state,
         score: state.score,
         signals: state.signalsCollected,
@@ -269,6 +328,7 @@ export function verifyRun(
 
   return {
     valid: true,
+    rulesVersion: state.rulesVersion,
     state,
     score: state.score,
     signals: state.signalsCollected,

@@ -11,6 +11,7 @@ import {
   getDangerMap,
   isHunterEchoKind,
   mulberry32,
+  RULES_VERSION,
   sameTile,
   step,
   swipeDirection,
@@ -288,6 +289,7 @@ describe("Echo Grid v2 — Unified Background Learning Across All Levels", () =>
     }
 
     const code = encodeReplayCode({
+      rulesVersion: live.rulesVersion,
       mode: live.mode,
       difficulty: live.difficulty,
       seed: live.seed,
@@ -295,7 +297,9 @@ describe("Echo Grid v2 — Unified Background Learning Across All Levels", () =>
       mutators: live.mutators,
       handle: "Nova",
     });
+    expect(code.startsWith(`v3.r${RULES_VERSION}.`)).toBe(true);
     const decoded = decodeReplayCode(code);
+    expect(decoded?.rulesVersion).toBe(RULES_VERSION);
     expect(decoded?.difficulty).toBe("hard");
     expect(decoded?.handle).toBe("Nova");
 
@@ -305,8 +309,10 @@ describe("Echo Grid v2 — Unified Background Learning Across All Levels", () =>
       decoded!.mode,
       decoded!.mutators,
       decoded!.difficulty,
+      { rulesVersion: decoded!.rulesVersion },
     );
     expect(verified.valid).toBe(true);
+    expect(verified.rulesVersion).toBe(RULES_VERSION);
     expect(verified.score).toBe(live.score);
 
     const timeline = buildReplayTimeline(
