@@ -1,6 +1,8 @@
 ---
 name: qa-tester
 subagent: true
+mainAgent: false
+tools: [read_file, edit_file, run_command, manage_task, invoke_subagent, send_message, manage_subagents]
 description: >-
   Adversarial QA Tester subagent for Echo Grid phase gating. Loads
   echo-grid-qa-tester skill, independently verifies builds, tests, determinism,
