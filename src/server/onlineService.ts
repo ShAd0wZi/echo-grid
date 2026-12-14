@@ -1,0 +1,758 @@
+import { dailySeed, DEFAULT_MUTATORS } from "../engine/echoGrid";
+import {
+  sanitizeBrain,
+  type ArchetypeId,
+  type AvatarGlyph,
+  type PlayerBrain,
+  type RivalProfile,
+} from "../engine/playerModel";
+import { verifyRun } from "../engine/replay";
+import {
+  isSupabaseConfigured,
+  supabaseRpc,
+  supabaseSelect,
+  type OnlineAdaptiveEntry,
+  type OnlineConnectionStatus,
+  type OnlinePlayerProfile,
+  type OnlineRivalChallengeEntry,
+} from "../engine/supabaseClient";
+
+export type DailyEntry = {
+  id: string;
+  seed: string;
+  playerId?: string;
+  handle: string;
+  avatarGlyph?: AvatarGlyph;
+  avatarHue?: number;
+  score: number;
+  signals: number;
+  turns: number;
+  peakFlow: number;
+  moves: string;
+  isCurrentUser?: boolean;
+  createdAt: string;
+};
+
+export type DailyLeaderboardResponse = {
+  seed: string;
+  status: OnlineConnectionStatus;
+  totalRuns: number;
+  topRuns: DailyEntry[];
+  myBest?: DailyEntry;
+  myRank?: number;
+  myPercentile?: number;
+};
+
+export type SubmitDailyInput = {
+  seed: string;
+  moves: string;
+  handle?: string;
+  clientId: string;
+  tokenHash?: string;
+};
+
+export type SubmitDailyResult = {
+  accepted: boolean;
+  reason?: string;
+  status: OnlineConnectionStatus;
+  verifiedScore: number;
+  verifiedSignals: number;
+  verifiedTurns: number;
+  rank?: number;
+  totalRuns: number;
+  percentile?: number;
+  leaderboard: DailyLeaderboardResponse;
+};
+
+export type UpsertProfileInput = {
+  clientId: string;
+  tokenHash: string;
+  handle: string;
+  avatarGlyph: AvatarGlyph;
+  avatarHue: number;
+  bio: string;
+  syncCodeHash?: string;
+  brain?: PlayerBrain;
+  archetype?: ArchetypeId;
+  ghostLevel?: number;
+};
+
+export type UpsertProfileResult = {
+  ok: boolean;
+  status: OnlineConnectionStatus;
+  profile?: OnlinePlayerProfile;
+  error?: string;
+};
+
+export type SubmitAdaptiveInput = {
+  clientId: string;
+  tokenHash: string;
+  seed: string;
+  moves: string;
+  brainSnapshot: PlayerBrain;
+};
+
+export type SubmitAdaptiveResult = {
+  accepted: boolean;
+  status: OnlineConnectionStatus;
+  reason?: string;
+  verifiedScore: number;
+  verifiedSignals: number;
+  verifiedTurns: number;
+};
+
+export type SubmitRivalChallengeInput = {
+  clientId: string;
+  tokenHash: string;
+  defenderId: string;
+  seed: string;
+  moves: string;
+  playerBrainSnapshot: PlayerBrain;
+  rival: RivalProfile;
+};
+
+export type SubmitRivalChallengeResult = {
+  accepted: boolean;
+  status: OnlineConnectionStatus;
+  reason?: string;
+  won: boolean;
+  verifiedScore: number;
+  verifiedSignals: number;
+  verifiedTurns: number;
+};
+
+export type OnlinePlayersResponse = {
+  status: OnlineConnectionStatus;
+  players: OnlinePlayerProfile[];
+};
+
+export type AdaptiveLeaderboardResponse = {
+  status: OnlineConnectionStatus;
+  runs: OnlineAdaptiveEntry[];
+};
+
+export type RivalChallengesResponse = {
+  status: OnlineConnectionStatus;
+  challenges: OnlineRivalChallengeEntry[];
+};
+
+type RawPlayerRow = {
+  id: string;
+  handle: string;
+  avatar_glyph: string;
+  avatar_hue: number;
+  bio: string;
+  archetype: string;
+  ghost_level: number;
+  brain_json: unknown;
+  runs_count: number;
+  best_adaptive_score: number;
+  best_daily_score: number;
+  ghost_wins: number;
+  ghost_losses: number;
+  rival_wins: number;
+  created_at: string;
+  updated_at: string;
+};
+
+type RawDailyRow = {
+  id: string;
+  seed: string;
+  player_id: string;
+  handle: string;
+  avatar_glyph: string;
+  avatar_hue: number;
+  score: number;
+  signals: number;
+  turns: number;
+  peak_flow: number;
+  moves: string;
+  created_at: string;
+};
+
+type RawAdaptiveRow = {
+  id: string;
+  player_id: string;
+  handle: string;
+  avatar_glyph: string;
+  avatar_hue: number;
+  archetype: string;
+  seed: string;
+  score: number;
+  signals: number;
+  turns: number;
+  peak_flow: number;
+  adaptation_peak: number;
+  moves: string;
+  brain_snapshot: unknown;
+  created_at: string;
+};
+
+type RawChallengeRow = {
+  id: string;
+  challenger_id: string;
+  challenger_handle: string;
+  defender_id: string;
+  defender_handle: string;
+  seed: string;
+  target_score: number;
+  challenger_score: number;
+  signals: number;
+  turns: number;
+  won: boolean;
+  moves: string;
+  created_at: string;
+};
+
+const VALID_GLYPHS = new Set<AvatarGlyph>(["diamond", "orbit", "prism", "wave", "hex", "crown"]);
+
+function cleanGlyph(raw?: string): AvatarGlyph {
+  return raw && VALID_GLYPHS.has(raw as AvatarGlyph) ? (raw as AvatarGlyph) : "diamond";
+}
+
+function mapPlayerRow(row: RawPlayerRow, currentPlayerId?: string): OnlinePlayerProfile {
+  const brain = sanitizeBrain(row.brain_json);
+  return {
+    id: row.id,
+    handle: row.handle,
+    avatarGlyph: cleanGlyph(row.avatar_glyph),
+    avatarHue: Math.max(0, Math.min(360, Number(row.avatar_hue) || 184)),
+    bio: row.bio ?? "",
+    archetype: (row.archetype as ArchetypeId) || brain.archetype,
+    ghostLevel: Math.max(1, Math.min(20, Number(row.ghost_level) || 1)),
+    brain,
+    runsCount: Math.max(0, Number(row.runs_count) || 0),
+    bestAdaptiveScore: Math.max(0, Number(row.best_adaptive_score) || 0),
+    bestDailyScore: Math.max(0, Number(row.best_daily_score) || 0),
+    ghostWins: Math.max(0, Number(row.ghost_wins) || 0),
+    ghostLosses: Math.max(0, Number(row.ghost_losses) || 0),
+    rivalWins: Math.max(0, Number(row.rival_wins) || 0),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    isCurrentUser: Boolean(currentPlayerId && row.id === currentPlayerId),
+  };
+}
+
+export function playerToRivalProfile(player: OnlinePlayerProfile): RivalProfile {
+  return {
+    playerId: player.id,
+    handle: player.handle,
+    avatarGlyph: player.avatarGlyph,
+    avatarHue: player.avatarHue,
+    bio: player.bio,
+    archetype: player.archetype,
+    ghostLevel: player.ghostLevel,
+    bestScore: player.bestAdaptiveScore,
+    targetScore: Math.max(120, player.bestAdaptiveScore),
+    ghostWins: player.ghostWins,
+    ghostLosses: player.ghostLosses,
+    brain: sanitizeBrain(player.brain),
+  };
+}
+
+function isAllowedDailySeed(seed: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(seed)) return false;
+  const now = Date.now();
+  const today = dailySeed(new Date(now));
+  const yesterday = dailySeed(new Date(now - 86_400_000));
+  const tomorrow = dailySeed(new Date(now + 86_400_000));
+  return seed === today || seed === yesterday || seed === tomorrow;
+}
+
+export async function checkOnlineHandleAvailable(
+  handle: string,
+  clientId?: string,
+): Promise<{ available: boolean; status: OnlineConnectionStatus }> {
+  const cleaned = handle.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 14);
+  if (cleaned.length < 2)
+    return { available: false, status: isSupabaseConfigured() ? "live" : "unconfigured" };
+
+  const res = await supabaseRpc<boolean>(
+    "check_handle_available",
+    {
+      p_handle: cleaned,
+      p_client_id: clientId ?? null,
+    },
+    true,
+  );
+  if (res.status !== "live") {
+    return { available: true, status: res.status };
+  }
+  return { available: Boolean(res.data), status: "live" };
+}
+
+export async function upsertOnlineProfile(input: UpsertProfileInput): Promise<UpsertProfileResult> {
+  const cleanHandle = input.handle.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 14);
+  if (cleanHandle.length < 2) {
+    return { ok: false, status: "live", error: "Handle must be 2–14 letters, numbers, - or _." };
+  }
+
+  const res = await supabaseRpc<RawPlayerRow>(
+    "upsert_player_profile",
+    {
+      p_client_id: input.clientId,
+      p_token_hash: input.tokenHash,
+      p_handle: cleanHandle,
+      p_avatar_glyph: cleanGlyph(input.avatarGlyph),
+      p_avatar_hue: Math.max(0, Math.min(360, Math.round(input.avatarHue))),
+      p_bio: input.bio.trim().slice(0, 48),
+      p_sync_code_hash: input.syncCodeHash ?? null,
+      p_brain_json: input.brain ?? {},
+      p_archetype: input.archetype ?? input.brain?.archetype ?? "uncalibrated",
+      p_ghost_level: input.ghostLevel ?? 1,
+    },
+    true,
+  );
+
+  if (res.status !== "live") {
+    return { ok: false, status: res.status, error: res.error ?? "Supabase not connected." };
+  }
+  if (res.error || !res.data) {
+    const friendly = res.error?.includes("HANDLE_TAKEN")
+      ? "That handle is already claimed — try another."
+      : res.error?.includes("UNAUTHORIZED_PROFILE")
+        ? "Profile credentials didn't match. Restore with your Sync Code."
+        : (res.error ?? "Could not save profile.");
+    return { ok: false, status: "live", error: friendly };
+  }
+
+  return {
+    ok: true,
+    status: "live",
+    profile: mapPlayerRow(res.data, res.data.id),
+  };
+}
+
+export async function restoreOnlineProfile(params: {
+  syncCodeHash: string;
+  newClientId: string;
+  newTokenHash: string;
+}): Promise<UpsertProfileResult> {
+  const res = await supabaseRpc<RawPlayerRow>(
+    "restore_profile_by_sync_code",
+    {
+      p_sync_code_hash: params.syncCodeHash,
+      p_new_client_id: params.newClientId,
+      p_new_token_hash: params.newTokenHash,
+    },
+    true,
+  );
+
+  if (res.status !== "live") {
+    return {
+      ok: false,
+      status: res.status,
+      error: "Connect Supabase to restore an online profile.",
+    };
+  }
+  if (res.error || !res.data) {
+    return {
+      ok: false,
+      status: "live",
+      error: res.error?.includes("PROFILE_NOT_FOUND")
+        ? "No profile matched that Sync Code."
+        : (res.error ?? "Could not restore profile."),
+    };
+  }
+
+  return {
+    ok: true,
+    status: "live",
+    profile: mapPlayerRow(res.data, res.data.id),
+  };
+}
+
+export async function syncOnlinePlayerBrain(params: {
+  clientId: string;
+  tokenHash: string;
+  brain: PlayerBrain;
+  ghostLevel: number;
+  runsCount: number;
+}): Promise<{ synced: boolean; status: OnlineConnectionStatus }> {
+  const res = await supabaseRpc<boolean>(
+    "sync_player_brain",
+    {
+      p_client_id: params.clientId,
+      p_token_hash: params.tokenHash,
+      p_brain_json: params.brain,
+      p_archetype: params.brain.archetype,
+      p_ghost_level: params.ghostLevel,
+      p_runs_count: params.runsCount,
+    },
+    true,
+  );
+  return { synced: Boolean(res.data), status: res.status };
+}
+
+export async function fetchOnlinePlayers(options?: {
+  search?: string;
+  limit?: number;
+  currentPlayerId?: string;
+}): Promise<OnlinePlayersResponse> {
+  const limit = Math.max(1, Math.min(100, options?.limit ?? 40));
+  const cleanSearch = (options?.search ?? "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 14);
+  const filter = cleanSearch ? `&handle=ilike.*${encodeURIComponent(cleanSearch)}*` : "";
+  const query = `public_players?select=*&order=best_adaptive_score.desc,ghost_wins.desc,updated_at.desc&limit=${limit}${filter}`;
+
+  const res = await supabaseSelect<RawPlayerRow[]>(query, true);
+  if (res.status !== "live" || !res.data) {
+    return { status: res.status, players: [] };
+  }
+  return {
+    status: "live",
+    players: res.data.map((r) => mapPlayerRow(r, options?.currentPlayerId)),
+  };
+}
+
+export async function fetchOnlinePlayerByHandle(
+  handle: string,
+  currentPlayerId?: string,
+): Promise<{ status: OnlineConnectionStatus; player: OnlinePlayerProfile | null }> {
+  const clean = handle.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 14);
+  if (!clean) return { status: isSupabaseConfigured() ? "live" : "unconfigured", player: null };
+
+  const query = `public_players?select=*&handle=ilike.${encodeURIComponent(clean)}&limit=1`;
+  const res = await supabaseSelect<RawPlayerRow[]>(query, true);
+  if (res.status !== "live" || !res.data || res.data.length === 0) {
+    return { status: res.status, player: null };
+  }
+  return {
+    status: "live",
+    player: mapPlayerRow(res.data[0]!, currentPlayerId),
+  };
+}
+
+export async function fetchPlayerRivalChallenges(
+  playerId: string,
+  limit = 20,
+): Promise<RivalChallengesResponse> {
+  if (!playerId)
+    return { status: isSupabaseConfigured() ? "live" : "unconfigured", challenges: [] };
+  const safeLimit = Math.max(1, Math.min(50, limit));
+  const query = `rival_challenges?select=*&or=(defender_id.eq.${encodeURIComponent(playerId)},challenger_id.eq.${encodeURIComponent(playerId)})&order=created_at.desc&limit=${safeLimit}`;
+
+  const res = await supabaseSelect<RawChallengeRow[]>(query, true);
+  if (res.status !== "live" || !res.data) {
+    return { status: res.status, challenges: [] };
+  }
+  return {
+    status: "live",
+    challenges: res.data.map((r) => ({
+      id: r.id,
+      challengerId: r.challenger_id,
+      challengerHandle: r.challenger_handle,
+      defenderId: r.defender_id,
+      defenderHandle: r.defender_handle,
+      seed: r.seed,
+      targetScore: r.target_score,
+      challengerScore: r.challenger_score,
+      signals: r.signals,
+      turns: r.turns,
+      won: r.won,
+      moves: r.moves,
+      createdAt: r.created_at,
+    })),
+  };
+}
+
+export async function fetchAdaptiveLeaderboard(
+  currentPlayerId?: string,
+  limit = 30,
+): Promise<AdaptiveLeaderboardResponse> {
+  const safeLimit = Math.max(1, Math.min(100, limit));
+  const query = `adaptive_runs?select=*&order=score.desc,turns.asc&limit=${safeLimit}`;
+  const res = await supabaseSelect<RawAdaptiveRow[]>(query, true);
+  if (res.status !== "live" || !res.data) {
+    return { status: res.status, runs: [] };
+  }
+  return {
+    status: "live",
+    runs: res.data.map((r) => ({
+      id: r.id,
+      playerId: r.player_id,
+      handle: r.handle,
+      avatarGlyph: cleanGlyph(r.avatar_glyph),
+      avatarHue: Math.max(0, Math.min(360, Number(r.avatar_hue) || 184)),
+      archetype: (r.archetype as ArchetypeId) || "architect",
+      seed: r.seed,
+      score: r.score,
+      signals: r.signals,
+      turns: r.turns,
+      peakFlow: r.peak_flow,
+      adaptationPeak: r.adaptation_peak,
+      moves: r.moves,
+      brainSnapshot: sanitizeBrain(r.brain_snapshot),
+      createdAt: r.created_at,
+      isCurrentUser: Boolean(currentPlayerId && r.player_id === currentPlayerId),
+    })),
+  };
+}
+
+export async function submitVerifiedAdaptiveRun(
+  input: SubmitAdaptiveInput,
+): Promise<SubmitAdaptiveResult> {
+  const brain = sanitizeBrain(input.brainSnapshot);
+  const verified = verifyRun(input.seed, input.moves, "flow", DEFAULT_MUTATORS, "adaptive", {
+    playerBrain: brain,
+  });
+
+  if (!verified.valid || verified.turns === 0) {
+    return {
+      accepted: false,
+      status: isSupabaseConfigured() ? "live" : "unconfigured",
+      reason: verified.reason ?? "Invalid move sequence.",
+      verifiedScore: verified.score,
+      verifiedSignals: verified.signals,
+      verifiedTurns: verified.turns,
+    };
+  }
+
+  const res = await supabaseRpc<boolean>(
+    "submit_adaptive_run_rpc",
+    {
+      p_client_id: input.clientId,
+      p_token_hash: input.tokenHash,
+      p_seed: input.seed,
+      p_score: verified.score,
+      p_signals: verified.signals,
+      p_turns: verified.turns,
+      p_peak_flow: verified.peakFlow,
+      p_adaptation_peak: verified.adaptationPeak,
+      p_moves: input.moves,
+      p_brain_snapshot: brain,
+    },
+    true,
+  );
+
+  if (res.status !== "live" || res.error) {
+    return {
+      accepted: false,
+      status: res.status,
+      reason: res.error ?? "Could not save run to Supabase.",
+      verifiedScore: verified.score,
+      verifiedSignals: verified.signals,
+      verifiedTurns: verified.turns,
+    };
+  }
+
+  return {
+    accepted: true,
+    status: "live",
+    verifiedScore: verified.score,
+    verifiedSignals: verified.signals,
+    verifiedTurns: verified.turns,
+  };
+}
+
+export async function submitVerifiedRivalChallenge(
+  input: SubmitRivalChallengeInput,
+): Promise<SubmitRivalChallengeResult> {
+  const playerBrain = sanitizeBrain(input.playerBrainSnapshot);
+  const cleanRival: RivalProfile = {
+    ...input.rival,
+    brain: sanitizeBrain(input.rival.brain),
+  };
+
+  const verified = verifyRun(input.seed, input.moves, "rival", DEFAULT_MUTATORS, "adaptive", {
+    playerBrain,
+    rival: cleanRival,
+  });
+
+  if (!verified.valid || verified.turns === 0) {
+    return {
+      accepted: false,
+      status: isSupabaseConfigured() ? "live" : "unconfigured",
+      reason: verified.reason ?? "Invalid challenge replay.",
+      won: false,
+      verifiedScore: verified.score,
+      verifiedSignals: verified.signals,
+      verifiedTurns: verified.turns,
+    };
+  }
+
+  const won = verified.score >= cleanRival.targetScore;
+  const res = await supabaseRpc<{ challenge_id?: string }>(
+    "submit_rival_challenge_rpc",
+    {
+      p_client_id: input.clientId,
+      p_token_hash: input.tokenHash,
+      p_defender_id: input.defenderId,
+      p_seed: input.seed,
+      p_target_score: cleanRival.targetScore,
+      p_challenger_score: verified.score,
+      p_signals: verified.signals,
+      p_turns: verified.turns,
+      p_won: won,
+      p_moves: input.moves,
+      p_defender_brain_snapshot: cleanRival.brain,
+    },
+    true,
+  );
+
+  if (res.status !== "live" || res.error) {
+    return {
+      accepted: false,
+      status: res.status,
+      reason: res.error ?? "Could not record rival challenge online.",
+      won,
+      verifiedScore: verified.score,
+      verifiedSignals: verified.signals,
+      verifiedTurns: verified.turns,
+    };
+  }
+
+  return {
+    accepted: true,
+    status: "live",
+    won,
+    verifiedScore: verified.score,
+    verifiedSignals: verified.signals,
+    verifiedTurns: verified.turns,
+  };
+}
+
+export async function queryOnlineDailyLeaderboard(
+  seed: string,
+  currentPlayerId?: string,
+): Promise<DailyLeaderboardResponse> {
+  const safeSeed = /^\d{4}-\d{2}-\d{2}$/.test(seed) ? seed : dailySeed();
+  const query = `daily_runs?seed=eq.${encodeURIComponent(safeSeed)}&select=id,seed,player_id,handle,avatar_glyph,avatar_hue,score,signals,turns,peak_flow,moves,created_at&order=score.desc,turns.asc&limit=100`;
+
+  const res = await supabaseSelect<RawDailyRow[]>(query, true);
+  if (res.status !== "live" || !res.data) {
+    return {
+      seed: safeSeed,
+      status: res.status,
+      totalRuns: 0,
+      topRuns: [],
+    };
+  }
+
+  const entries: DailyEntry[] = res.data.map((r) => ({
+    id: r.id,
+    seed: r.seed,
+    playerId: r.player_id,
+    handle: r.handle,
+    avatarGlyph: cleanGlyph(r.avatar_glyph),
+    avatarHue: Math.max(0, Math.min(360, Number(r.avatar_hue) || 184)),
+    score: r.score,
+    signals: r.signals,
+    turns: r.turns,
+    peakFlow: r.peak_flow,
+    moves: r.moves,
+    isCurrentUser: Boolean(currentPlayerId && r.player_id === currentPlayerId),
+    createdAt: r.created_at,
+  }));
+
+  const response: DailyLeaderboardResponse = {
+    seed: safeSeed,
+    status: "live",
+    totalRuns: entries.length,
+    topRuns: entries.slice(0, 25),
+  };
+
+  if (currentPlayerId) {
+    const myIdx = entries.findIndex((e) => e.playerId === currentPlayerId);
+    const mine = myIdx >= 0 ? entries[myIdx] : undefined;
+    if (mine) {
+      response.myBest = mine;
+      response.myRank = myIdx + 1;
+      response.myPercentile =
+        entries.length <= 1
+          ? 100
+          : Math.max(1, Math.round(((entries.length - (myIdx + 1)) / (entries.length - 1)) * 100));
+    }
+  }
+
+  return response;
+}
+
+export async function verifyAndSubmitOnlineDailyRun(
+  input: SubmitDailyInput,
+  currentPlayerId?: string,
+): Promise<SubmitDailyResult> {
+  const seed = input.seed.trim();
+  if (!isAllowedDailySeed(seed)) {
+    const leaderboard = await queryOnlineDailyLeaderboard(dailySeed(), currentPlayerId);
+    return {
+      accepted: false,
+      status: leaderboard.status,
+      reason: "Seed is outside today's UTC daily window.",
+      verifiedScore: 0,
+      verifiedSignals: 0,
+      verifiedTurns: 0,
+      totalRuns: leaderboard.totalRuns,
+      leaderboard,
+    };
+  }
+
+  const verified = verifyRun(seed, input.moves, "daily", DEFAULT_MUTATORS);
+  if (!verified.valid || verified.turns === 0) {
+    const leaderboard = await queryOnlineDailyLeaderboard(seed, currentPlayerId);
+    return {
+      accepted: false,
+      status: leaderboard.status,
+      reason: verified.reason ?? "Invalid move sequence.",
+      verifiedScore: verified.score,
+      verifiedSignals: verified.signals,
+      verifiedTurns: verified.turns,
+      totalRuns: leaderboard.totalRuns,
+      leaderboard,
+    };
+  }
+
+  if (!input.tokenHash) {
+    const leaderboard = await queryOnlineDailyLeaderboard(seed, currentPlayerId);
+    return {
+      accepted: false,
+      status: leaderboard.status,
+      reason: "Create a profile first to publish to the online leaderboard.",
+      verifiedScore: verified.score,
+      verifiedSignals: verified.signals,
+      verifiedTurns: verified.turns,
+      totalRuns: leaderboard.totalRuns,
+      leaderboard,
+    };
+  }
+
+  const saved = await supabaseRpc<boolean>(
+    "submit_daily_run_rpc",
+    {
+      p_client_id: input.clientId,
+      p_token_hash: input.tokenHash,
+      p_seed: seed,
+      p_score: verified.score,
+      p_signals: verified.signals,
+      p_turns: verified.turns,
+      p_peak_flow: verified.peakFlow,
+      p_moves: input.moves,
+    },
+    true,
+  );
+
+  const leaderboard = await queryOnlineDailyLeaderboard(seed, currentPlayerId);
+  if (saved.status !== "live" || saved.error) {
+    return {
+      accepted: false,
+      status: saved.status,
+      reason: saved.error ?? "Supabase is not configured yet.",
+      verifiedScore: verified.score,
+      verifiedSignals: verified.signals,
+      verifiedTurns: verified.turns,
+      totalRuns: leaderboard.totalRuns,
+      leaderboard,
+    };
+  }
+
+  return {
+    accepted: true,
+    status: "live",
+    verifiedScore: verified.score,
+    verifiedSignals: verified.signals,
+    verifiedTurns: verified.turns,
+    totalRuns: leaderboard.totalRuns,
+    ...(leaderboard.myRank !== undefined ? { rank: leaderboard.myRank } : {}),
+    ...(leaderboard.myPercentile !== undefined ? { percentile: leaderboard.myPercentile } : {}),
+    leaderboard,
+  };
+}

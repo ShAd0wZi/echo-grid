@@ -8,21 +8,25 @@ import { EchoGrid } from "../src/components/EchoGrid";
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 60_000,
-      retry: 0,
+      staleTime: 45_000,
+      retry: 1,
     },
   },
 });
 
 const params = new URLSearchParams(window.location.search);
 const initialReplayCode = params.get("r") ?? undefined;
+const initialRivalHandle = params.get("rival") ?? undefined;
 
 const container = document.getElementById("root");
 if (container) {
   createRoot(container).render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>
-        <EchoGrid {...(initialReplayCode ? { initialReplayCode } : {})} />
+        <EchoGrid
+          {...(initialReplayCode ? { initialReplayCode } : {})}
+          {...(initialRivalHandle ? { initialRivalHandle } : {})}
+        />
       </QueryClientProvider>
     </StrictMode>,
   );

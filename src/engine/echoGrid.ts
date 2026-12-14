@@ -1,3 +1,28 @@
+import { selectAdaptiveMonolithCandidate, selectAdaptiveSignalCandidate } from "./director";
+import {
+  computeAdaptationStatus,
+  computeSquadProfile,
+  getTopPredictedAction,
+  pickHunterSpawnTile,
+  planHunterSquadMoves,
+  selectNextHunterRole,
+  type AdaptationStage,
+  type HunterEchoInput,
+  type HunterIntent,
+  type HunterRole,
+} from "./ghostAI";
+import {
+  computeEffectiveBrain,
+  createDefaultBrain,
+  createLiveLearner,
+  recordLiveStep,
+  sanitizeBrain,
+  type DeathCause,
+  type LiveRunLearner,
+  type PlayerBrain,
+  type RivalProfile,
+} from "./playerModel";
+
 export const DEFAULT_GRID_SIZE = 6 as const;
 export const ECHO_INTERVAL = 9;
 export const PRISM_CADENCE = 5;
@@ -10,11 +35,12 @@ export const MONOLITH_LIFETIME = 14;
 export const OVERDRIVE_FLOW = 5;
 
 export type GridSize = 5 | 6 | 7;
-export type Mode = "flow" | "daily" | "zen" | "lab";
-export type Difficulty = "easy" | "medium" | "hard";
+export type Mode = "flow" | "daily" | "zen" | "lab" | "rival";
+export type Difficulty = "adaptive" | "easy" | "medium" | "hard";
 export type Direction = "U" | "D" | "L" | "R";
 export type Action = Direction | "P";
-export type EchoKind = "standard" | "inverse" | "swift";
+export type EchoKind =
+  "standard" | "inverse" | "swift" | "stalker" | "predictor" | "interceptor" | "herder";
 
 export type SecretId = "konami" | "stillness" | "compass" | "ghost_dancer" | "echo_whisper";
 
@@ -39,6 +65,25 @@ export type DifficultyConfig = {
 };
 
 export const DIFFICULTY_CONFIGS: Record<Difficulty, DifficultyConfig> = {
+  adaptive: {
+    id: "adaptive",
+    label: "Adaptive",
+    tagline: "Living hunter ghosts learn your habits and coordinate to stop you",
+    initialShields: 1,
+    maxShields: 2,
+    initialRewinds: 1,
+    baseEchoInterval: 8,
+    minEchoInterval: 5,
+    baseMaxEchoes: 6,
+    lateMaxEchoes: 8,
+    baseResonanceGoal: 4,
+    resonanceStep: 2,
+    prismCadence: 5,
+    parGrace: 1,
+    twistStartSignal: 3,
+    monolithMax: 2,
+    scoreMultiplier: 1.35,
+  },
   easy: {
     id: "easy",
     label: "Easy",
@@ -104,6 +149,7 @@ export type Mutators = {
   mirrorEcho: boolean;
   twinSignals: boolean;
   purist: boolean;
+  hunterAi?: boolean;
 };
 
 export const DEFAULT_MUTATORS: Mutators = {
@@ -112,6 +158,7 @@ export const DEFAULT_MUTATORS: Mutators = {
   mirrorEcho: false,
   twinSignals: false,
   purist: false,
+  hunterAi: false,
 };
 
 export const MAX_ECHOES_BY_SIZE: Record<GridSize, number> = {
@@ -137,13 +184,15 @@ export type Echo = {
   delay: number;
   historyIndex: number;
   stepDir: 1 | -1;
-  swiftCharge: number; // 0..2; on 2 -> next turn surges 2 steps!
+  swiftCharge: number; // 0..2/3; on surge -> takes 2 steps!
   position: Point;
   previous: Point | null;
   next: Point | null;
-  next2: Point | null; // telegraphed 2nd step for Swift surge turns
+  next2: Point | null; // telegraphed 2nd step for Swift / Interceptor surge turns
   bornTurn: number;
   mirrored: boolean;
+  intent?: HunterIntent;
+  trail?: Point[];
 };
 
 export type Monolith = {
@@ -176,6 +225,8 @@ export type StepEvent =
   | { type: "monolith_spawn"; at: Point }
   | { type: "monolith_fade"; at: Point }
   | { type: "phase_shift"; phase: number; name: string }
+  | { type: "adaptation_shift"; stage: AdaptationStage; pct: number }
+  | { type: "rival_cracked"; handle: string; targetScore: number }
   | { type: "shield_gain"; shields: number }
   | { type: "harmony_surge"; at: Point; points: number }
   | { type: "shield_break"; at: Point; echoId: number; shieldsLeft: number }
@@ -183,11 +234,24 @@ export type StepEvent =
   | { type: "secret"; id: SecretId; at: Point; title: string; points: number }
   | { type: "death"; at: Point; echoId: number; swap: boolean };
 
+export type CreateGameOptions = {
+  playerBrain?: PlayerBrain;
+  rival?: RivalProfile | null;
+};
+
 export type GameState = {
   seed: string;
   mode: Mode;
   difficulty: Difficulty;
   mutators: Mutators;
+  hunterActive: boolean;
+  playerBrainSnapshot: PlayerBrain;
+  rival: RivalProfile | null;
+  rivalCracked: boolean;
+  liveLearner: LiveRunLearner;
+  adaptationPct: number;
+  adaptationStage: AdaptationStage;
+  adaptationPeak: number;
   turn: number;
   player: Point;
   history: Point[];
@@ -226,6 +290,7 @@ export type GameState = {
   status: "playing" | "dead";
   fatalEchoId: number | null;
   fatalSwap: boolean;
+  deathCause: DeathCause | null;
   lastEvents: StepEvent[];
 };
 
@@ -256,6 +321,23 @@ const DELTAS: Record<Direction, Point> = {
 
 export const ALL_ACTIONS: readonly Action[] = ["U", "D", "L", "R", "P"];
 const KONAMI_SEQUENCE = "UUDDLRLR";
+
+export function isHunterEchoKind(kind: EchoKind): kind is HunterRole {
+  return kind === "stalker" || kind === "predictor" || kind === "interceptor" || kind === "herder";
+}
+
+export function isHunterModeActive(
+  mode: Mode,
+  difficulty: Difficulty,
+  mutators: Mutators,
+): boolean {
+  if (mode === "zen") return false;
+  if (mode === "rival") return true;
+  if (mode === "daily") return true;
+  if (difficulty === "adaptive") return true;
+  if (mode === "lab" && Boolean(mutators.hunterAi)) return true;
+  return false;
+}
 
 export function sameTile(a: Point, b: Point): boolean {
   return a.x === b.x && a.y === b.y;
@@ -298,7 +380,15 @@ export function mulberry32(seed: number): () => number {
 export function effectiveDifficulty(mode: Mode, requested?: Difficulty): Difficulty {
   if (mode === "zen") return "easy";
   if (mode === "daily") return "medium";
-  if (requested === "easy" || requested === "medium" || requested === "hard") return requested;
+  if (mode === "rival") return "adaptive";
+  if (
+    requested === "adaptive" ||
+    requested === "easy" ||
+    requested === "medium" ||
+    requested === "hard"
+  ) {
+    return requested;
+  }
   return "medium";
 }
 
@@ -313,6 +403,7 @@ export function normalizeMutators(mode: Mode, partial?: Partial<Mutators>): Muta
     mirrorEcho: Boolean(partial?.mirrorEcho),
     twinSignals: Boolean(partial?.twinSignals),
     purist: Boolean(partial?.purist),
+    hunterAi: Boolean(partial?.hunterAi),
   };
 }
 
@@ -322,7 +413,8 @@ export function isStandardMutators(mutators: Mutators): boolean {
     !mutators.wrapGrid &&
     !mutators.mirrorEcho &&
     !mutators.twinSignals &&
-    !mutators.purist
+    !mutators.purist &&
+    !mutators.hunterAi
   );
 }
 
@@ -354,13 +446,15 @@ export function currentEchoInterval(
   difficulty: Difficulty,
   signalsCollected: number,
   mode: Mode,
+  cadenceOffset = 0,
 ): number {
   if (mode === "zen") return 9;
   const cfg = DIFFICULTY_CONFIGS[difficulty];
   const phase = phaseForState(signalsCollected, difficulty, mode);
-  if (phase <= 1) return cfg.baseEchoInterval;
-  if (phase === 2) return Math.max(cfg.minEchoInterval, cfg.baseEchoInterval - 1);
-  return cfg.minEchoInterval;
+  let base = cfg.baseEchoInterval;
+  if (phase === 2) base = Math.max(cfg.minEchoInterval, cfg.baseEchoInterval - 1);
+  else if (phase >= 3) base = cfg.minEchoInterval;
+  return Math.max(cfg.minEchoInterval, Math.min(cfg.baseEchoInterval + 1, base + cadenceOffset));
 }
 
 export function currentMaxEchoes(
@@ -471,6 +565,12 @@ function projectedEchoTiles(
   const tiles: Point[] = [];
   const maxIndex = Math.max(0, history.length - 1);
   for (const echo of echoes) {
+    if (isHunterEchoKind(echo.kind)) {
+      if (stepsAhead === 1 && echo.next) tiles.push(echo.next);
+      else if (stepsAhead >= 2 && echo.next2) tiles.push(echo.next2);
+      else if (echo.next) tiles.push(echo.next);
+      continue;
+    }
     let idx = echo.historyIndex;
     let dir = echo.stepDir;
     for (let s = 0; s < stepsAhead; s++) {
@@ -542,6 +642,13 @@ function isTileSafeForSignal(
   return true;
 }
 
+type AdaptivePickContext = {
+  effectiveBrain: PlayerBrain;
+  rivalBrain?: PlayerBrain | null;
+  recentShieldBreak: boolean;
+  flow: number;
+};
+
 function pickFromStream(
   seed: string,
   streamIndex: number,
@@ -552,6 +659,7 @@ function pickFromStream(
   monolithTiles: Point[],
   upcomingTile: Point | null,
   mutators: Mutators,
+  adaptiveCtx?: AdaptivePickContext,
 ): Point | null {
   const order = seededGridOrder(seed, streamIndex, mutators.gridSize);
   const [minFair, maxFair] = fairDistanceBand(mutators.gridSize);
@@ -562,6 +670,7 @@ function pickFromStream(
   ];
   if (upcomingTile) blockedStrict.push(upcomingTile);
 
+  const strictCandidates: Point[] = [];
   for (const candidate of order) {
     if (
       isTileSafeForSignal(
@@ -576,8 +685,24 @@ function pickFromStream(
         maxFair,
       )
     ) {
-      return candidate;
+      if (!adaptiveCtx) return candidate;
+      strictCandidates.push(candidate);
     }
+  }
+
+  if (adaptiveCtx && strictCandidates.length > 0) {
+    const squadProfile = computeSquadProfile(adaptiveCtx.effectiveBrain, adaptiveCtx.rivalBrain);
+    const chosen = selectAdaptiveSignalCandidate({
+      candidates: strictCandidates,
+      player,
+      gridSize: mutators.gridSize,
+      wrapGrid: mutators.wrapGrid,
+      effectiveBrain: adaptiveCtx.effectiveBrain,
+      squadProfile,
+      recentShieldBreak: adaptiveCtx.recentShieldBreak,
+      flow: adaptiveCtx.flow,
+    });
+    if (chosen) return chosen;
   }
 
   const blockedArrival = projectedEchoTiles(echoes, history, mutators.gridSize, 2);
@@ -620,6 +745,11 @@ function pickMonolithTile(
   nextSignal: Point | null,
   existingMonoliths: Monolith[],
   mutators: Mutators,
+  adaptiveMonoCtx?: {
+    effectiveBrain: PlayerBrain;
+    rivalBrain?: PlayerBrain | null;
+    learner: LiveRunLearner;
+  },
 ): Point | null {
   const order = seededGridOrder(`${seed}:mono`, streamIndex, mutators.gridSize);
   const occupied = [
@@ -629,14 +759,30 @@ function pickMonolithTile(
     ...existingMonoliths.map((m) => m.position),
   ];
 
+  const valid: Point[] = [];
   for (const pt of order) {
     if (occupied.some((o) => sameTile(o, pt))) continue;
     // Keep at least distance 2 from the player so monolith never spawns right under their nose
     if (distance(pt, player, mutators.gridSize, mutators.wrapGrid) < 2) continue;
     const candidateBlocked = [...existingMonoliths.map((m) => m.position), pt];
     if (isGridConnectedWithout(candidateBlocked, mutators.gridSize, mutators.wrapGrid)) {
-      return pt;
+      if (!adaptiveMonoCtx) return pt;
+      valid.push(pt);
     }
+  }
+
+  if (adaptiveMonoCtx && valid.length > 0) {
+    const squadProfile = computeSquadProfile(
+      adaptiveMonoCtx.effectiveBrain,
+      adaptiveMonoCtx.rivalBrain,
+    );
+    return selectAdaptiveMonolithCandidate({
+      candidates: valid,
+      gridSize: mutators.gridSize,
+      effectiveBrain: adaptiveMonoCtx.effectiveBrain,
+      learner: adaptiveMonoCtx.learner,
+      squadProfile,
+    });
   }
   return null;
 }
@@ -687,7 +833,20 @@ function findNextDelaySlot(
 }
 
 export function upcomingEchoSpawn(state: GameState): UpcomingSpawn {
-  const interval = currentEchoInterval(state.difficulty, state.signalsCollected, state.mode);
+  const effectiveBrain = state.hunterActive
+    ? computeEffectiveBrain(state.playerBrainSnapshot, state.liveLearner)
+    : state.playerBrainSnapshot;
+  const squadProfile = state.hunterActive
+    ? computeSquadProfile(effectiveBrain, state.rival?.brain)
+    : null;
+  const cadenceOffset = state.mode === "rival" && squadProfile ? squadProfile.cadenceOffset : 0;
+
+  const interval = currentEchoInterval(
+    state.difficulty,
+    state.signalsCollected,
+    state.mode,
+    cadenceOffset,
+  );
   const turnsUntil = Math.max(1, state.nextEchoSpawnTurn - state.turn);
   const spawnTurn = state.nextEchoSpawnTurn;
   const maxEchoes = currentMaxEchoes(
@@ -697,6 +856,34 @@ export function upcomingEchoSpawn(state: GameState): UpcomingSpawn {
     state.mode,
   );
   const { delay } = findNextDelaySlot(state.echoes, spawnTurn, maxEchoes, interval);
+
+  if (state.hunterActive && squadProfile) {
+    const existingRoles = state.echoes.map((e) =>
+      isHunterEchoKind(e.kind) ? e.kind : ("stalker" as HunterRole),
+    );
+    const role = selectNextHunterRole({
+      spawnCount: state.echoSpawnCount + 1,
+      existingRoles,
+      squadProfile,
+      signalsCollected: state.signalsCollected,
+      isRivalMode: state.mode === "rival",
+    });
+    const tile = pickHunterSpawnTile({
+      seed: state.seed,
+      turn: spawnTurn,
+      delay,
+      gridSize: state.mutators.gridSize,
+      wrapGrid: state.mutators.wrapGrid,
+      player: state.player,
+      history: state.history,
+      echoPositions: state.echoes.map((e) => e.position),
+      monoliths: state.monoliths.map((m) => m.position),
+      signals: state.signals.map((s) => s.position),
+      mirrored: state.mutators.mirrorEcho,
+    });
+    return { turnsUntil, interval, tile, delay, kind: role };
+  }
+
   const kind = nextSpawnEchoKind(
     state.echoSpawnCount + 1,
     state.signalsCollected,
@@ -727,9 +914,20 @@ export function createGame(
   mode: Mode = "flow",
   mutatorOverrides?: Partial<Mutators>,
   difficultyOverride?: Difficulty,
+  options?: CreateGameOptions,
 ): GameState {
   const mutators = normalizeMutators(mode, mutatorOverrides);
   const difficulty = effectiveDifficulty(mode, difficultyOverride);
+  const hunterActive = isHunterModeActive(mode, difficulty, mutators);
+
+  // Daily ALWAYS uses a clean neutral prior so every human starts on the exact same board!
+  const playerBrainSnapshot =
+    mode === "daily" ? createDefaultBrain() : sanitizeBrain(options?.playerBrain);
+  const rival: RivalProfile | null =
+    mode === "rival" && options?.rival
+      ? { ...options.rival, brain: sanitizeBrain(options.rival.brain) }
+      : null;
+
   const cfg = DIFFICULTY_CONFIGS[difficulty];
   const player = startPosition(mutators.gridSize);
   const history = [player];
@@ -782,13 +980,34 @@ export function createGame(
   const shields = mutators.purist ? 0 : isZen ? MAX_SHIELDS : cfg.initialShields;
   const maxShields = mutators.purist ? 0 : isZen ? MAX_SHIELDS : cfg.maxShields;
   const rewindsLeft = mutators.purist ? 0 : isZen ? 999 : cfg.initialRewinds;
-  const initialCadence = currentEchoInterval(difficulty, 0, mode);
+  const squadProfile = hunterActive ? computeSquadProfile(playerBrainSnapshot, rival?.brain) : null;
+  const cadenceOffset = mode === "rival" && squadProfile ? squadProfile.cadenceOffset : 0;
+  const initialCadence = currentEchoInterval(difficulty, 0, mode, cadenceOffset);
+
+  const liveLearner = createLiveLearner();
+  const initialAdapt = hunterActive
+    ? computeAdaptationStatus({
+        turn: 0,
+        flow: 1,
+        learner: liveLearner,
+        playerBrain: playerBrainSnapshot,
+        ...(rival ? { rivalGhostLevel: rival.ghostLevel } : {}),
+      })
+    : { pct: 0, stage: "Observing" as AdaptationStage };
 
   return {
     seed,
     mode,
     difficulty,
     mutators,
+    hunterActive,
+    playerBrainSnapshot,
+    rival,
+    rivalCracked: false,
+    liveLearner,
+    adaptationPct: initialAdapt.pct,
+    adaptationStage: initialAdapt.stage,
+    adaptationPeak: initialAdapt.pct,
     turn: 0,
     player,
     history,
@@ -827,6 +1046,7 @@ export function createGame(
     status: "playing",
     fatalEchoId: null,
     fatalSwap: false,
+    deathCause: null,
     lastEvents: [],
   };
 }
@@ -879,9 +1099,68 @@ export function step(state: GameState, action: Action): GameState {
     events.push({ type: "move", from: state.player, to: nextPlayer, direction: action });
   }
 
-  // 1. Advance existing echoes (including Inverse backward echoes & Swift 2-step surges!)
+  // Pre-move nearest echo context & prediction check (for live player learning)
+  let nearestPreEchoPos: Point | null = null;
+  let nearestPreEchoDist = Infinity;
+  for (const e of state.echoes) {
+    const d = distance(state.player, e.position, gridSize, wrapGrid);
+    if (d < nearestPreEchoDist) {
+      nearestPreEchoDist = d;
+      nearestPreEchoPos = e.position;
+    }
+  }
+  const legalPreActions: Action[] = ALL_ACTIONS.filter(
+    (a) => resolveDestination(state.player, a, gridSize, wrapGrid, state.monoliths) !== null,
+  );
+  const preEffectiveBrain = computeEffectiveBrain(state.playerBrainSnapshot, state.liveLearner);
+  const predictedTopAction =
+    state.turn >= 2
+      ? getTopPredictedAction({
+          player: state.player,
+          gridSize,
+          wrapGrid,
+          prevAction: state.liveLearner.prevAction,
+          prevDir: state.liveLearner.prevDir,
+          signalPos: state.signals[0]?.position ?? null,
+          nearestEchoPos: nearestPreEchoPos,
+          nearestEchoDist: nearestPreEchoDist,
+          legalActions: legalPreActions,
+          brain: preEffectiveBrain,
+        })
+      : null;
+
+  // 1. Advance existing echoes (Classic tape echoes OR committed Living Hunter Ghosts!)
   const swiftMidpoints = new Map<number, Point>();
   let activeEchoes: Echo[] = state.echoes.map((echo) => {
+    if (isHunterEchoKind(echo.kind)) {
+      const prevTrail = echo.trail ?? [];
+      if (echo.next && echo.next2) {
+        // Charged Interceptor 2-step surge along its telegraphed path
+        swiftMidpoints.set(echo.id, echo.next);
+        return {
+          ...echo,
+          swiftCharge: 0,
+          previous: echo.position,
+          position: echo.next2,
+          next: null,
+          next2: null,
+          trail: [...prevTrail, echo.position, echo.next].slice(-4),
+        };
+      }
+      const nextPos = echo.next ?? echo.position;
+      const nextCharge = echo.kind === "interceptor" ? echo.swiftCharge + 1 : 0;
+      return {
+        ...echo,
+        swiftCharge: nextCharge,
+        previous: echo.position,
+        position: nextPos,
+        next: null,
+        next2: null,
+        trail: [...prevTrail, echo.position].slice(-4),
+      };
+    }
+
+    // Classic history-replaying echo
     const maxIndex = Math.max(0, nextHistory.length - 1);
     const s1 = advanceEchoHistory(echo.historyIndex, echo.stepDir, maxIndex);
     const pos1 = pointAtHistory(nextHistory, s1.index, echo.mirrored, gridSize) ?? nextPlayer;
@@ -893,7 +1172,6 @@ export function step(state: GameState, action: Action): GameState {
 
     if (echo.kind === "swift") {
       if (echo.swiftCharge === 2) {
-        // Surge turn! Takes 2 steps along history; store midpoint so player can't be skipped unfairly
         swiftMidpoints.set(echo.id, pos1);
         const s2 = advanceEchoHistory(s1.index, s1.stepDir, maxIndex);
         finalIdx = s2.index;
@@ -931,8 +1209,19 @@ export function step(state: GameState, action: Action): GameState {
   let nextEchoId = state.nextEchoId;
   let nextEchoSpawnTurn = state.nextEchoSpawnTurn;
   let echoSpawnCount = state.echoSpawnCount;
+  const squadProfilePre = state.hunterActive
+    ? computeSquadProfile(preEffectiveBrain, state.rival?.brain)
+    : null;
+  const cadenceOffset =
+    state.mode === "rival" && squadProfilePre ? squadProfilePre.cadenceOffset : 0;
+
   if (nextTurn >= state.nextEchoSpawnTurn) {
-    const interval = currentEchoInterval(state.difficulty, state.signalsCollected, state.mode);
+    const interval = currentEchoInterval(
+      state.difficulty,
+      state.signalsCollected,
+      state.mode,
+      cadenceOffset,
+    );
     const maxEchoes = currentMaxEchoes(
       state.difficulty,
       gridSize,
@@ -946,47 +1235,101 @@ export function step(state: GameState, action: Action): GameState {
     }
 
     echoSpawnCount += 1;
-    const kind = nextSpawnEchoKind(
-      echoSpawnCount,
-      state.signalsCollected,
-      state.difficulty,
-      state.mode,
-    );
-    const spawnIdx = Math.max(0, nextTurn - delay);
-    const initialDir: 1 | -1 = kind === "inverse" && spawnIdx > 0 ? -1 : 1;
-    const spawnPos =
-      pointAtHistory(nextHistory, spawnIdx, mirrorEcho, gridSize) ?? nextHistory[0] ?? nextPlayer;
-    const previews = computeEchoPreviews(
-      nextHistory,
-      spawnIdx,
-      initialDir,
-      kind,
-      0,
-      mirrorEcho,
-      gridSize,
-    );
 
-    const born: Echo = {
-      id: nextEchoId,
-      kind,
-      delay,
-      historyIndex: spawnIdx,
-      stepDir: initialDir,
-      swiftCharge: 0,
-      position: spawnPos,
-      previous: null,
-      next: previews.next,
-      next2: previews.next2,
-      bornTurn: nextTurn,
-      mirrored: mirrorEcho,
-    };
-    nextEchoId += 1;
-    activeEchoes.push(born);
-    nextEchoSpawnTurn = nextTurn + interval;
-    events.push({ type: "echo_spawn", at: spawnPos, echoId: born.id, kind });
+    if (state.hunterActive && squadProfilePre) {
+      const existingRoles = activeEchoes.map((e) =>
+        isHunterEchoKind(e.kind) ? e.kind : ("stalker" as HunterRole),
+      );
+      const role = selectNextHunterRole({
+        spawnCount: echoSpawnCount,
+        existingRoles,
+        squadProfile: squadProfilePre,
+        signalsCollected: state.signalsCollected,
+        isRivalMode: state.mode === "rival",
+      });
+      const spawnPos = pickHunterSpawnTile({
+        seed: state.seed,
+        turn: nextTurn,
+        delay,
+        gridSize,
+        wrapGrid,
+        player: nextPlayer,
+        history: nextHistory,
+        echoPositions: activeEchoes.map((e) => e.position),
+        monoliths: state.monoliths.map((m) => m.position),
+        signals: state.signals.map((s) => s.position),
+        mirrored: mirrorEcho,
+      });
+      const born: Echo = {
+        id: nextEchoId,
+        kind: role,
+        delay,
+        historyIndex: Math.max(0, nextTurn - delay),
+        stepDir: 1,
+        swiftCharge: 0,
+        position: spawnPos,
+        previous: null,
+        next: null,
+        next2: null,
+        bornTurn: nextTurn,
+        mirrored: mirrorEcho,
+        intent:
+          role === "predictor"
+            ? "predict"
+            : role === "interceptor"
+              ? "guard"
+              : role === "herder"
+                ? "flank"
+                : "trail",
+        trail: [],
+      };
+      nextEchoId += 1;
+      activeEchoes.push(born);
+      nextEchoSpawnTurn = nextTurn + interval;
+      events.push({ type: "echo_spawn", at: spawnPos, echoId: born.id, kind: role });
+    } else {
+      const kind = nextSpawnEchoKind(
+        echoSpawnCount,
+        state.signalsCollected,
+        state.difficulty,
+        state.mode,
+      );
+      const spawnIdx = Math.max(0, nextTurn - delay);
+      const initialDir: 1 | -1 = kind === "inverse" && spawnIdx > 0 ? -1 : 1;
+      const spawnPos =
+        pointAtHistory(nextHistory, spawnIdx, mirrorEcho, gridSize) ?? nextHistory[0] ?? nextPlayer;
+      const previews = computeEchoPreviews(
+        nextHistory,
+        spawnIdx,
+        initialDir,
+        kind,
+        0,
+        mirrorEcho,
+        gridSize,
+      );
+
+      const born: Echo = {
+        id: nextEchoId,
+        kind,
+        delay,
+        historyIndex: spawnIdx,
+        stepDir: initialDir,
+        swiftCharge: 0,
+        position: spawnPos,
+        previous: null,
+        next: previews.next,
+        next2: previews.next2,
+        bornTurn: nextTurn,
+        mirrored: mirrorEcho,
+      };
+      nextEchoId += 1;
+      activeEchoes.push(born);
+      nextEchoSpawnTurn = nextTurn + interval;
+      events.push({ type: "echo_spawn", at: spawnPos, echoId: born.id, kind });
+    }
   }
 
-  // 3. Evaluate collisions (direct hit, swift surge pass-through, or head-on swap)
+  // 3. Evaluate collisions (direct hit, surge pass-through, or head-on swap)
   const colliding: Array<{ echo: Echo; swap: boolean }> = [];
   for (const echo of activeEchoes) {
     const mid = swiftMidpoints.get(echo.id);
@@ -1014,6 +1357,8 @@ export function step(state: GameState, action: Action): GameState {
   let grazes = state.grazes;
   let grazeStreak = state.grazeStreak;
   let echoesCleared = state.echoesCleared;
+  let turnGrazes = 0;
+  let recentShieldBreak = false;
   const secretsTriggered: SecretId[] = [...state.secretsTriggered];
 
   const triggerSecret = (id: SecretId, title: string, bonus: number) => {
@@ -1036,6 +1381,7 @@ export function step(state: GameState, action: Action): GameState {
     } else if (shields > 0) {
       shields -= 1;
       flow = 1;
+      recentShieldBreak = true;
       const hitIds = new Set(colliding.map((c) => c.echo.id));
       activeEchoes = activeEchoes.filter((e) => !hitIds.has(e.id));
       echoesCleared += colliding.length;
@@ -1055,6 +1401,44 @@ export function step(state: GameState, action: Action): GameState {
         });
       }
     } else if (first) {
+      // Classify death cause accurately for player coaching & Ghost AI blind-spot learning
+      let deathCause: DeathCause = "direct";
+      if (first.swap) {
+        deathCause = "swap";
+      } else if (
+        first.echo.kind === "swift" ||
+        (first.echo.kind === "interceptor" && swiftMidpoints.has(first.echo.id))
+      ) {
+        deathCause = "swift";
+      } else if (first.echo.kind === "inverse") {
+        deathCause = "inverse";
+      } else {
+        // Check if player was cornered (at corner/edge with multiple adjacent threats)
+        const isCorner =
+          (state.player.x === 0 || state.player.x === gridSize - 1) &&
+          (state.player.y === 0 || state.player.y === gridSize - 1);
+        const adjacentThreats = activeEchoes.filter(
+          (e) => distance(nextPlayer, e.position, gridSize, wrapGrid) <= 1,
+        ).length;
+        if (isCorner || adjacentThreats >= 2) {
+          deathCause = "cornered";
+        } else if (isHunterEchoKind(first.echo.kind)) {
+          deathCause = "hunter";
+        }
+      }
+
+      const finalLearner = recordLiveStep(state.liveLearner, {
+        prevPlayer: state.player,
+        nextPlayer,
+        action,
+        gridSize,
+        nearestEchoPos: nearestPreEchoPos,
+        nearestEchoDist: nearestPreEchoDist,
+        grazedThisTurn: 0,
+        collectedSignalInPar: null,
+        predictedTopAction,
+      });
+
       events.push({
         type: "death",
         at: nextPlayer,
@@ -1063,6 +1447,7 @@ export function step(state: GameState, action: Action): GameState {
       });
       return {
         ...state,
+        liveLearner: finalLearner,
         turn: nextTurn,
         player: nextPlayer,
         history: nextHistory,
@@ -1074,12 +1459,12 @@ export function step(state: GameState, action: Action): GameState {
         status: "dead",
         fatalEchoId: first.echo.id,
         fatalSwap: first.swap,
+        deathCause,
         lastEvents: events,
       };
     }
   } else {
     // 4. Echo Graze detection (near-miss adjacency or clean slipstream)
-    let turnGrazes = 0;
     for (const echo of activeEchoes) {
       if (turnGrazes >= 2) break;
       const nowAdj = distance(nextPlayer, echo.position, gridSize, wrapGrid) === 1;
@@ -1103,7 +1488,6 @@ export function step(state: GameState, action: Action): GameState {
           if (!purist && state.mode !== "zen" && shields < state.maxShields) {
             shields += 1;
             shieldsEarned += 1;
-            // Anti-immortality escalation: each shield earned raises the next refill bar!
             resonanceGoal = cfg.baseResonanceGoal + shieldsEarned * cfg.resonanceStep;
             events.push({ type: "shield_gain", shields });
           } else {
@@ -1142,7 +1526,7 @@ export function step(state: GameState, action: Action): GameState {
     triggerSecret("compass", "FOUR CORNERS", 75);
   }
 
-  // 6. Shifting Monoliths lifecycle (Medium & Hard anti-camping twist!)
+  // 6. Shifting Monoliths lifecycle
   let monoliths: Monolith[] = [];
   for (const mono of state.monoliths) {
     if (mono.turnsLeft <= 1) {
@@ -1160,7 +1544,8 @@ export function step(state: GameState, action: Action): GameState {
       const targetPos = pendingMonolith.position;
       const blockedByEntity =
         sameTile(targetPos, nextPlayer) ||
-        state.signals.some((s) => sameTile(s.position, targetPos));
+        state.signals.some((s) => sameTile(s.position, targetPos)) ||
+        activeEchoes.some((e) => sameTile(e.position, targetPos));
       if (
         !blockedByEntity &&
         isGridConnectedWithout([...monoliths.map((m) => m.position), targetPos], gridSize, wrapGrid)
@@ -1188,6 +1573,7 @@ export function step(state: GameState, action: Action): GameState {
   let nextSignal = state.nextSignal;
   const remainingSignals: Signal[] = [];
   let collectedSignal: Signal | null = null;
+  let collectedInPar: boolean | null = null;
 
   for (const sig of state.signals) {
     const aged: Signal = { ...sig, turnsSpent: sig.turnsSpent + 1 };
@@ -1201,6 +1587,7 @@ export function step(state: GameState, action: Action): GameState {
   if (collectedSignal) {
     signalsCollected += 1;
     const inPar = collectedSignal.turnsSpent <= collectedSignal.parTurns;
+    collectedInPar = inPar;
     flow = inPar ? Math.min(MAX_FLOW, flow + 1) : 1;
     peakFlow = Math.max(peakFlow, flow);
     const overdrive = flow >= OVERDRIVE_FLOW;
@@ -1219,7 +1606,6 @@ export function step(state: GameState, action: Action): GameState {
       overdrive,
     });
 
-    // Prism Signal dissolves oldest echo AND trims shifting monoliths!
     if (collectedSignal.kind === "prism") {
       if (activeEchoes.length > 0) {
         const oldest = activeEchoes.reduce<Echo | null>(
@@ -1254,21 +1640,67 @@ export function step(state: GameState, action: Action): GameState {
     }
   }
 
+  // Check Rival Victory!
+  let rivalCracked = state.rivalCracked;
+  if (state.mode === "rival" && state.rival && !rivalCracked && score >= state.rival.targetScore) {
+    rivalCracked = true;
+    events.push({
+      type: "rival_cracked",
+      handle: state.rival.handle,
+      targetScore: state.rival.targetScore,
+    });
+  }
+
+  // 8. Update Live In-Run Learner & Adaptation Meter
+  const nextLearner = recordLiveStep(state.liveLearner, {
+    prevPlayer: state.player,
+    nextPlayer,
+    action,
+    gridSize,
+    nearestEchoPos: nearestPreEchoPos,
+    nearestEchoDist: nearestPreEchoDist,
+    grazedThisTurn: turnGrazes,
+    collectedSignalInPar: collectedInPar,
+    predictedTopAction,
+  });
+
+  const effectiveBrain = computeEffectiveBrain(state.playerBrainSnapshot, nextLearner);
+  const nextAdapt = state.hunterActive
+    ? computeAdaptationStatus({
+        turn: nextTurn,
+        flow,
+        learner: nextLearner,
+        playerBrain: state.playerBrainSnapshot,
+        ...(state.rival ? { rivalGhostLevel: state.rival.ghostLevel } : {}),
+      })
+    : { pct: 0, stage: "Observing" as AdaptationStage };
+
+  const adaptationPeak = Math.max(state.adaptationPeak, nextAdapt.pct);
+  if (state.hunterActive && nextAdapt.stage !== state.adaptationStage && nextTurn >= 8) {
+    events.push({
+      type: "adaptation_shift",
+      stage: nextAdapt.stage,
+      pct: nextAdapt.pct,
+    });
+  }
+
   // Check phase escalation (Drift -> Surge -> Fracture -> Crescendo)
   const nextPhase = phaseForState(signalsCollected, state.difficulty, state.mode);
   if (nextPhase > state.phase) {
     events.push({ type: "phase_shift", phase: nextPhase, name: phaseName(nextPhase) });
   }
 
-  // Schedule a new telegraphed Shifting Monolith when phase >= 2 on Medium/Hard
-  if (
+  // Schedule a new telegraphed Shifting Monolith
+  const monolithTriggerMod = state.hunterActive ? 5 : 6;
+  const monolithAllowed =
     state.mode !== "zen" &&
     cfg.monolithMax > 0 &&
-    nextPhase >= 2 &&
+    (nextPhase >= 2 || (state.mode === "rival" && nextTurn >= 15)) &&
     !pendingMonolith &&
     monoliths.length < cfg.monolithMax &&
-    nextTurn % 6 === 0
-  ) {
+    nextTurn % monolithTriggerMod === 0;
+
+  if (monolithAllowed) {
     const monoPos = pickMonolithTile(
       state.seed,
       monolithStreamIndex,
@@ -1277,6 +1709,13 @@ export function step(state: GameState, action: Action): GameState {
       nextSignal,
       monoliths,
       state.mutators,
+      state.hunterActive
+        ? {
+            effectiveBrain,
+            rivalBrain: state.rival?.brain ?? null,
+            learner: nextLearner,
+          }
+        : undefined,
     );
     monolithStreamIndex += 1;
     if (monoPos) {
@@ -1289,18 +1728,85 @@ export function step(state: GameState, action: Action): GameState {
     ...monoliths.map((m) => m.position),
     ...(pendingMonolith ? [pendingMonolith.position] : []),
   ];
+  const adaptiveSignalCtx: AdaptivePickContext | undefined = state.hunterActive
+    ? {
+        effectiveBrain,
+        rivalBrain: state.rival?.brain ?? null,
+        recentShieldBreak,
+        flow,
+      }
+    : undefined;
+
+  // Plan Hunter Ghost committed next moves AFTER monoliths & before signal placement
+  // (using provisional active signal list, then re-plan if signals changed cleanly)
+  const runHunterPlanning = (sigs: Signal[], previewSig: Point | null) => {
+    if (!state.hunterActive) return;
+    const hunterInputs: HunterEchoInput[] = [];
+    for (const e of activeEchoes) {
+      if (isHunterEchoKind(e.kind)) {
+        hunterInputs.push({
+          id: e.id,
+          role: e.kind,
+          position: e.position,
+          previous: e.previous,
+          swiftCharge: e.swiftCharge,
+          bornTurn: e.bornTurn,
+        });
+      }
+    }
+    if (hunterInputs.length === 0) return;
+
+    const squadProfile = computeSquadProfile(effectiveBrain, state.rival?.brain);
+    const planned = planHunterSquadMoves({
+      seed: state.seed,
+      turn: nextTurn,
+      gridSize,
+      wrapGrid,
+      player: nextPlayer,
+      history: nextHistory,
+      signals: sigs,
+      nextSignal: previewSig,
+      monoliths,
+      echoes: hunterInputs,
+      learner: nextLearner,
+      effectiveBrain,
+      squadProfile,
+      adaptationPct: nextAdapt.pct,
+      phase: nextPhase,
+      isRivalMode: state.mode === "rival",
+    });
+
+    activeEchoes = activeEchoes.map((e) => {
+      const plan = planned.get(e.id);
+      if (!plan) return e;
+      return {
+        ...e,
+        next: plan.next,
+        next2: plan.next2,
+        intent: plan.intent,
+      };
+    });
+  };
+
+  // Preliminary hunter projection so newly spawned signals stay fair & safe
+  runHunterPlanning(remainingSignals, nextSignal);
+
   const previewStateForUpcoming: GameState = {
     ...state,
+    liveLearner: nextLearner,
     turn: nextTurn,
     player: nextPlayer,
     history: nextHistory,
     echoes: activeEchoes,
+    monoliths,
+    signals: remainingSignals,
     nextEchoSpawnTurn,
     echoSpawnCount,
     signalsCollected,
   };
   const upcomingTile = upcomingEchoSpawn(previewStateForUpcoming).tile;
 
+  let signalsChanged = false;
   while (remainingSignals.length < desiredSignals) {
     const occupied = remainingSignals.map((s) => s.position);
     const blockedArrival = projectedEchoTiles(activeEchoes, nextHistory, gridSize, 2);
@@ -1326,6 +1832,7 @@ export function step(state: GameState, action: Action): GameState {
         monolithTiles,
         upcomingTile,
         state.mutators,
+        adaptiveSignalCtx,
       );
       signalStreamIndex += 1;
     }
@@ -1334,7 +1841,9 @@ export function step(state: GameState, action: Action): GameState {
 
     const totalIssued = signalsCollected + remainingSignals.length + 1;
     const makePrism =
-      pendingPrism || (totalIssued > 0 && totalIssued % cfg.prismCadence === 0 && !purist);
+      pendingPrism ||
+      (recentShieldBreak && state.hunterActive && !purist && signalsCollected >= 2) ||
+      (totalIssued > 0 && totalIssued % cfg.prismCadence === 0 && !purist);
     if (pendingPrism) pendingPrism = false;
 
     remainingSignals.push({
@@ -1345,6 +1854,7 @@ export function step(state: GameState, action: Action): GameState {
       turnsSpent: 0,
     });
     nextSignalId += 1;
+    signalsChanged = true;
   }
 
   if (
@@ -1363,12 +1873,23 @@ export function step(state: GameState, action: Action): GameState {
       monolithTiles,
       upcomingTile,
       state.mutators,
+      adaptiveSignalCtx,
     );
     signalStreamIndex += 1;
   }
 
+  // Finalize committed Hunter moves with the newly spawned active signal so Interceptors lock onto it!
+  if (signalsChanged && state.hunterActive) {
+    runHunterPlanning(remainingSignals, nextSignal);
+  }
+
   return {
     ...state,
+    rivalCracked,
+    liveLearner: nextLearner,
+    adaptationPct: nextAdapt.pct,
+    adaptationStage: nextAdapt.stage,
+    adaptationPeak,
     turn: nextTurn,
     player: nextPlayer,
     history: nextHistory,
@@ -1404,6 +1925,7 @@ export function step(state: GameState, action: Action): GameState {
     status: "playing",
     fatalEchoId: null,
     fatalSwap: false,
+    deathCause: null,
     lastEvents: events,
   };
 }
@@ -1457,6 +1979,10 @@ export function getDangerMap(state: GameState): Record<Action, DangerInfo> {
 }
 
 export function getEchoTrail(state: GameState, echo: Echo, length = 3): Point[] {
+  if (isHunterEchoKind(echo.kind)) {
+    const t = echo.trail ?? [];
+    return t.slice(Math.max(0, t.length - length));
+  }
   const trail: Point[] = [];
   for (let offset = length; offset >= 1; offset--) {
     const idx = echo.historyIndex - offset * echo.stepDir;

@@ -9,6 +9,7 @@ import {
   sameTile,
   step,
   type Action,
+  type CreateGameOptions,
   type Difficulty,
   type GameState,
   type GridSize,
@@ -23,6 +24,7 @@ export type ReplayPayload = {
   moves: string;
   mutators: Mutators;
   handle?: string;
+  options?: CreateGameOptions;
 };
 
 export type VerifiedRun = {
@@ -35,13 +37,27 @@ export type VerifiedRun = {
   peakFlow: number;
   grazes: number;
   echoesCleared: number;
+  adaptationPeak: number;
+  rivalCracked: boolean;
   finished: boolean;
 };
 
 const ACTION_TO_DIGIT: Record<Action, number> = { U: 0, D: 1, L: 2, R: 3, P: 4 };
 const DIGIT_TO_ACTION: readonly Action[] = ["U", "D", "L", "R", "P"];
-const MODE_TO_CODE: Record<Mode, string> = { flow: "f", daily: "d", zen: "z", lab: "l" };
-const CODE_TO_MODE: Record<string, Mode> = { f: "flow", d: "daily", z: "zen", l: "lab" };
+const MODE_TO_CODE: Record<Mode, string> = {
+  flow: "f",
+  daily: "d",
+  zen: "z",
+  lab: "l",
+  rival: "r",
+};
+const CODE_TO_MODE: Record<string, Mode> = {
+  f: "flow",
+  d: "daily",
+  z: "zen",
+  l: "lab",
+  r: "rival",
+};
 
 function bytesToBase64Url(bytes: Uint8Array): string {
   let binary = "";
@@ -110,14 +126,16 @@ export function unpackMoves(encoded: string): string | null {
 
 function packConfig(mutators: Mutators, difficulty: Difficulty): string {
   const sizeBits = mutators.gridSize === 5 ? 0 : mutators.gridSize === 7 ? 2 : 1;
-  const diffBits = difficulty === "easy" ? 1 : difficulty === "hard" ? 2 : 0;
+  const diffBits =
+    difficulty === "easy" ? 1 : difficulty === "hard" ? 2 : difficulty === "adaptive" ? 3 : 0;
   const flags =
     sizeBits |
     (mutators.wrapGrid ? 4 : 0) |
     (mutators.mirrorEcho ? 8 : 0) |
     (mutators.twinSignals ? 16 : 0) |
     (mutators.purist ? 32 : 0) |
-    (diffBits << 6);
+    (diffBits << 6) |
+    (mutators.hunterAi ? 256 : 0);
   return flags.toString(36);
 }
 
@@ -129,7 +147,8 @@ function unpackConfig(code: string, mode: Mode): { mutators: Mutators; difficult
   const sizeBits = flags & 3;
   const gridSize: GridSize = sizeBits === 0 ? 5 : sizeBits === 2 ? 7 : 6;
   const diffBits = (flags >> 6) & 3;
-  const rawDiff: Difficulty = diffBits === 1 ? "easy" : diffBits === 2 ? "hard" : "medium";
+  const rawDiff: Difficulty =
+    diffBits === 1 ? "easy" : diffBits === 2 ? "hard" : diffBits === 3 ? "adaptive" : "medium";
   return {
     mutators: normalizeMutators(mode, {
       gridSize,
@@ -137,6 +156,7 @@ function unpackConfig(code: string, mode: Mode): { mutators: Mutators; difficult
       mirrorEcho: Boolean(flags & 8),
       twinSignals: Boolean(flags & 16),
       purist: Boolean(flags & 32),
+      hunterAi: Boolean(flags & 256),
     }),
     difficulty: effectiveDifficulty(mode, rawDiff),
   };
@@ -147,7 +167,7 @@ export function encodeReplayCode(payload: ReplayPayload): string {
   const cfgCode = packConfig(payload.mutators, payload.difficulty);
   const packed = packMoves(payload.moves);
   const cleanHandle = payload.handle
-    ? payload.handle.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 12)
+    ? payload.handle.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 14)
     : "";
   const parts = ["v2", modeCode, payload.seed, cfgCode, packed];
   if (cleanHandle) parts.push(cleanHandle);
@@ -162,12 +182,12 @@ export function decodeReplayCode(code: string): ReplayPayload | null {
   const cfgCode = parts[3] ?? "";
   const packed = parts[4] ?? "";
   const handle = parts[5];
-  if (!mode || !seed || seed.length > 48) return null;
+  if (!mode || !seed || seed.length > 64) return null;
   const moves = unpackMoves(packed);
   if (moves === null) return null;
   const { mutators, difficulty } = unpackConfig(cfgCode, mode);
   const result: ReplayPayload = { mode, difficulty, seed, moves, mutators };
-  if (handle) result.handle = handle.slice(0, 12);
+  if (handle) result.handle = handle.slice(0, 14);
   return result;
 }
 
@@ -177,8 +197,9 @@ export function verifyRun(
   mode: Mode = "daily",
   mutators: Mutators = DEFAULT_MUTATORS,
   difficulty?: Difficulty,
+  options?: CreateGameOptions,
 ): VerifiedRun {
-  let state = createGame(seed, mode, mutators, difficulty);
+  let state = createGame(seed, mode, mutators, difficulty, options);
   if (moves.length > 4000) {
     return {
       valid: false,
@@ -190,6 +211,8 @@ export function verifyRun(
       peakFlow: 1,
       grazes: 0,
       echoesCleared: 0,
+      adaptationPeak: 0,
+      rivalCracked: false,
       finished: false,
     };
   }
@@ -207,6 +230,8 @@ export function verifyRun(
         peakFlow: state.peakFlow,
         grazes: state.grazes,
         echoesCleared: state.echoesCleared,
+        adaptationPeak: state.adaptationPeak,
+        rivalCracked: state.rivalCracked,
         finished: state.status === "dead",
       };
     }
@@ -221,6 +246,8 @@ export function verifyRun(
         peakFlow: state.peakFlow,
         grazes: state.grazes,
         echoesCleared: state.echoesCleared,
+        adaptationPeak: state.adaptationPeak,
+        rivalCracked: state.rivalCracked,
         finished: true,
       };
     }
@@ -236,6 +263,8 @@ export function verifyRun(
         peakFlow: state.peakFlow,
         grazes: state.grazes,
         echoesCleared: state.echoesCleared,
+        adaptationPeak: state.adaptationPeak,
+        rivalCracked: state.rivalCracked,
         finished: false,
       };
     }
@@ -251,6 +280,8 @@ export function verifyRun(
     peakFlow: state.peakFlow,
     grazes: state.grazes,
     echoesCleared: state.echoesCleared,
+    adaptationPeak: state.adaptationPeak,
+    rivalCracked: state.rivalCracked,
     finished: state.status === "dead",
   };
 }
@@ -261,9 +292,10 @@ export function buildReplayTimeline(
   mode: Mode,
   mutators: Mutators,
   difficulty?: Difficulty,
+  options?: CreateGameOptions,
 ): GameState[] {
   const frames: GameState[] = [];
-  let current = createGame(seed, mode, mutators, difficulty);
+  let current = createGame(seed, mode, mutators, difficulty, options);
   frames.push(current);
   for (let i = 0; i < moves.length; i++) {
     const ch = moves[i] ?? "";
@@ -283,19 +315,24 @@ export function buildShareCard(
   const size = state.mutators.gridSize;
   const diffLabel = DIFFICULTY_CONFIGS[state.difficulty].label;
   const header =
-    state.mode === "daily"
-      ? `ECHO GRID · Daily #${dailyNumber(state.seed)}`
-      : state.mode === "lab"
-        ? `ECHO GRID · Lab ${size}×${size} (${diffLabel})`
-        : state.mode === "zen"
-          ? `ECHO GRID · Zen`
-          : `ECHO GRID · Flow (${diffLabel})`;
+    state.mode === "rival" && state.rival
+      ? `ECHO GRID · ${state.rivalCracked ? "Cracked" : "Challenged"} @${state.rival.handle}'s Ghost`
+      : state.mode === "daily"
+        ? `ECHO GRID · Daily #${dailyNumber(state.seed)}`
+        : state.mode === "lab"
+          ? `ECHO GRID · Lab ${size}×${size} (${diffLabel})`
+          : state.mode === "zen"
+            ? `ECHO GRID · Zen`
+            : `ECHO GRID · Flow (${diffLabel})`;
 
   const statsParts = [
     `${state.score} pts`,
     `${state.signalsCollected} signals`,
     `×${state.peakFlow} peak`,
   ];
+  if (state.hunterActive && state.adaptationPeak > 0) {
+    statsParts.push(`${state.adaptationPeak}% adapt`);
+  }
   if (state.secretsTriggered.length > 0) {
     statsParts.push(`★ ${state.secretsTriggered.length} secret`);
   }
@@ -318,7 +355,14 @@ export function buildShareCard(
         row += "⬛";
       } else if (state.echoes.some((e) => sameTile(e.position, pt))) {
         const echo = state.echoes.find((e) => sameTile(e.position, pt));
-        row += echo?.kind === "swift" ? "⚡" : echo?.kind === "inverse" ? "🟣" : "🩷";
+        row +=
+          echo?.kind === "swift" || echo?.kind === "interceptor"
+            ? "⚡"
+            : echo?.kind === "inverse" || echo?.kind === "herder"
+              ? "🟣"
+              : echo?.kind === "predictor"
+                ? "🎯"
+                : "🩷";
       } else if (state.signals.some((s) => sameTile(s.position, pt))) {
         row += state.signals.some((s) => sameTile(s.position, pt) && s.kind === "prism")
           ? "✨"

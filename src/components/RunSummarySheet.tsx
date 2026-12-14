@@ -1,6 +1,18 @@
 import { useEffect, useState } from "react";
-import { Check, Film, Link2, RotateCcw, Share2, Sparkles, Trophy, X } from "lucide-react";
+import {
+  Brain,
+  Check,
+  Film,
+  Link2,
+  RotateCcw,
+  Share2,
+  Sparkles,
+  Swords,
+  Trophy,
+  X,
+} from "lucide-react";
 import { DIFFICULTY_CONFIGS, phaseName, type GameState } from "../engine/echoGrid";
+import type { RunInsight } from "../engine/playerModel";
 import { THEMES, type ThemeId } from "../engine/storage";
 
 type RunSummarySheetProps = {
@@ -8,6 +20,7 @@ type RunSummarySheetProps = {
   bestForMode: number;
   isNewBest: boolean;
   newlyUnlocked: ThemeId[];
+  insight?: RunInsight | null;
   dailyPercentile?: number;
   dailyRank?: number;
   dailyTotal?: number;
@@ -15,7 +28,8 @@ type RunSummarySheetProps = {
   onWatchReplay: () => void;
   onShareCard: () => Promise<boolean>;
   onCopyChallenge: () => Promise<boolean>;
-  onOpenDailyBoard: () => void;
+  onOpenOnlineHub: () => void;
+  onOpenProfile: () => void;
   onClose: () => void;
 };
 
@@ -24,6 +38,7 @@ export function RunSummarySheet({
   bestForMode,
   isNewBest,
   newlyUnlocked,
+  insight,
   dailyPercentile,
   dailyRank,
   dailyTotal,
@@ -31,7 +46,8 @@ export function RunSummarySheet({
   onWatchReplay,
   onShareCard,
   onCopyChallenge,
-  onOpenDailyBoard,
+  onOpenOnlineHub,
+  onOpenProfile,
   onClose,
 }: RunSummarySheetProps) {
   const [armed, setArmed] = useState(false);
@@ -46,6 +62,8 @@ export function RunSummarySheet({
   const unlockedNames = newlyUnlocked
     .map((id) => THEMES.find((t) => t.id === id)?.name)
     .filter(Boolean);
+
+  const isRival = game.mode === "rival" && Boolean(game.rival);
 
   return (
     <div
@@ -69,15 +87,24 @@ export function RunSummarySheet({
                 fontSize: 11,
                 fontWeight: 700,
                 letterSpacing: "0.08em",
-                color: isNewBest ? "var(--signal)" : "var(--echo)",
+                color:
+                  isRival && game.rivalCracked
+                    ? "var(--signal)"
+                    : isNewBest
+                      ? "var(--signal)"
+                      : "var(--echo)",
                 textTransform: "uppercase",
               }}
             >
-              {isNewBest
-                ? "New Personal Best"
-                : game.fatalSwap
-                  ? "Echo Swap Collision"
-                  : "Run Complete"}{" "}
+              {isRival && game.rival
+                ? game.rivalCracked
+                  ? `Cracked @${game.rival.handle}'s Ghost!`
+                  : `Stopped by @${game.rival.handle}'s Ghost`
+                : isNewBest
+                  ? "New Personal Best"
+                  : game.fatalSwap
+                    ? "Echo Swap Collision"
+                    : "Run Complete"}{" "}
               · {DIFFICULTY_CONFIGS[game.difficulty].label} · {phaseName(game.phase)}
             </div>
             <h2 id="summary-title" className="sheet-title" style={{ marginTop: 2 }}>
@@ -94,6 +121,43 @@ export function RunSummarySheet({
             <X size={18} />
           </button>
         </div>
+
+        {/* Rival Duel Verdict Banner */}
+        {isRival && game.rival && (
+          <div className={`rival-verdict-card ${game.rivalCracked ? "won" : "lost"}`}>
+            <Swords
+              size={18}
+              color={game.rivalCracked ? "var(--signal)" : "var(--echo)"}
+              style={{ flexShrink: 0 }}
+            />
+            <div style={{ flex: 1 }}>
+              <div style={{ fontWeight: 700, fontSize: 13 }}>
+                {game.rivalCracked
+                  ? `Victory! Beat @${game.rival.handle}'s ${game.rival.targetScore} pt target`
+                  : `${Math.max(0, game.rival.targetScore - game.score)} pts short of @${game.rival.handle}'s ${game.rival.targetScore} pt target`}
+              </div>
+              <div style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 2 }}>
+                {game.rivalCracked
+                  ? "Match verified & recorded on the online Rival feed."
+                  : `@${game.rival.handle}'s Ghost earned a defense win — rematch to adapt!`}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Adaptive Brain Insight Card */}
+        {insight && (
+          <button type="button" className="insight-card" onClick={onOpenProfile}>
+            <Brain size={17} color="var(--player)" style={{ flexShrink: 0, marginTop: 2 }} />
+            <div style={{ textAlign: "left", flex: 1 }}>
+              <div className="insight-head-row">
+                <strong>{insight.headline}</strong>
+                <span className="insight-tag">{insight.focusTag}</span>
+              </div>
+              <div className="insight-detail">{insight.detail}</div>
+            </div>
+          </button>
+        )}
 
         {unlockedNames.length > 0 && (
           <div
@@ -135,7 +199,7 @@ export function RunSummarySheet({
           <button
             type="button"
             className="option-row selected"
-            onClick={onOpenDailyBoard}
+            onClick={onOpenOnlineHub}
             style={{ cursor: "pointer" }}
           >
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -145,7 +209,7 @@ export function RunSummarySheet({
                   Better than {dailyPercentile}% today
                 </div>
                 <div style={{ fontSize: 12, color: "var(--muted)" }}>
-                  Rank #{dailyRank} of {dailyTotal} verified runs — view replays
+                  Rank #{dailyRank} of {dailyTotal} verified runs — open Online Arena
                 </div>
               </div>
             </div>
@@ -170,8 +234,8 @@ export function RunSummarySheet({
             <span>Grazes</span>
           </div>
           <div className="stat-box">
-            <strong>{game.echoesCleared}</strong>
-            <span>Cleared</span>
+            <strong>{game.hunterActive ? `${game.adaptationPeak}%` : game.echoesCleared}</strong>
+            <span>{game.hunterActive ? "Peak Adapt" : "Cleared"}</span>
           </div>
           <div className="stat-box">
             <strong>{bestForMode}</strong>
@@ -181,7 +245,7 @@ export function RunSummarySheet({
 
         <button type="button" className="primary-cta" disabled={!armed} onClick={onRestart}>
           <RotateCcw size={16} />
-          Play Again
+          {isRival && game.rival ? `Rematch @${game.rival.handle}'s Ghost` : "Play Again"}
         </button>
 
         <div className="cta-grid">
@@ -224,7 +288,7 @@ export function RunSummarySheet({
           }}
         >
           {copiedLink ? <Check size={15} /> : <Link2 size={15} />}
-          {copiedLink ? "Challenge Link Copied!" : "Copy Ghost Duel Link"}
+          {copiedLink ? "Challenge Link Copied!" : "Copy Ghost Challenge Link"}
         </button>
       </section>
     </div>

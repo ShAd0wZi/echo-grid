@@ -4,6 +4,7 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 const mobileDailyAdapter = path.resolve(__dirname, "src/functions/daily.mobile.ts");
+const mobileOnlineAdapter = path.resolve(__dirname, "src/functions/online.mobile.ts");
 
 export default defineConfig({
   root: path.resolve(__dirname, "mobile"),
@@ -14,6 +15,8 @@ export default defineConfig({
     alias: [
       { find: "../functions/daily", replacement: mobileDailyAdapter },
       { find: "@/functions/daily", replacement: mobileDailyAdapter },
+      { find: "../functions/online", replacement: mobileOnlineAdapter },
+      { find: "@/functions/online", replacement: mobileOnlineAdapter },
       { find: "@", replacement: path.resolve(__dirname, "src") },
     ],
   },

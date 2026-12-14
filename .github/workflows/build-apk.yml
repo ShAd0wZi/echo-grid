@@ -44,7 +44,10 @@ jobs:
       - name: Run unit and UI tests
         run: bun --bun run test
 
-      - name: Build standalone offline mobile bundle
+      - name: Build online-capable mobile bundle
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: bun --bun run build:mobile
 
       - name: Add and sync Capacitor Android wrapper

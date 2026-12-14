@@ -77,9 +77,17 @@ function echoLookClass(echo: Echo): string {
 
 function echoStrokeColor(echo: Echo, isLethalVector: boolean): string {
   if (isLethalVector) return "var(--danger)";
-  if (echo.kind === "swift") return "var(--prism)";
-  if (echo.kind === "inverse") return "oklch(0.74 0.22 292)";
+  if (echo.kind === "swift" || echo.kind === "interceptor") return "var(--prism)";
+  if (echo.kind === "predictor") return "oklch(0.76 0.2 252)";
+  if (echo.kind === "inverse" || echo.kind === "herder") return "oklch(0.72 0.22 296)";
   return "var(--echo)";
+}
+
+function riftBorderColor(kind: Echo["kind"]): string | undefined {
+  if (kind === "swift" || kind === "interceptor") return "var(--prism)";
+  if (kind === "predictor") return "oklch(0.76 0.2 252)";
+  if (kind === "inverse" || kind === "herder") return "oklch(0.72 0.22 296)";
+  return undefined;
 }
 
 export function BoardStage({
@@ -121,6 +129,7 @@ export function BoardStage({
   const isOverdrive = game.flow >= OVERDRIVE_FLOW;
 
   const boardStyle = { "--grid": size } as CSSProperties;
+  const rivalGlowHue = game.rival ? game.rival.avatarHue : null;
 
   return (
     <div
@@ -128,11 +137,17 @@ export function BoardStage({
         "board-shell",
         isOverdrive ? "overdrive-glow" : game.flow >= 3 ? "flow-glow" : "",
         hasPrism ? "prism-glow" : "",
+        game.mode === "rival" ? "rival-glow" : "",
         wrap ? "wrap-active" : "",
         shaking ? "shake" : "",
       ]
         .filter(Boolean)
         .join(" ")}
+      style={
+        rivalGlowHue !== null
+          ? ({ "--rival-accent": `oklch(0.76 0.18 ${rivalGlowHue})` } as CSSProperties)
+          : undefined
+      }
     >
       <div
         className="game-board"
@@ -186,7 +201,7 @@ export function BoardStage({
           })}
         </div>
 
-        {/* Living SVG Kinetic Path Ribbons & Echo Intent Vectors (including 2-step Swift surges!) */}
+        {/* Living SVG Kinetic Path Ribbons & Committed Hunter / Echo Intent Vectors */}
         <svg className="ribbon-layer" viewBox="0 0 100 100" aria-hidden="true">
           {playerPathD && (
             <path
@@ -234,20 +249,33 @@ export function BoardStage({
                     d={nextD}
                     fill="none"
                     stroke={color}
-                    strokeWidth={isLethalVector || echo.next2 ? "1.5" : "1.05"}
+                    strokeWidth={isLethalVector || echo.next2 ? "1.5" : "1.1"}
                     strokeDasharray={echo.next2 ? "2.4 1.4" : "1.8 1.8"}
                     strokeLinecap="round"
-                    strokeOpacity={isLethalVector || echo.next2 ? "0.94" : "0.62"}
+                    strokeOpacity={isLethalVector || echo.next2 ? "0.94" : "0.68"}
                   />
                 )}
                 {echo.next && (
-                  <circle
-                    cx={centerCoord(echo.next.x, size)}
-                    cy={centerCoord(echo.next.y, size)}
-                    r={isLethalVector ? "1.65" : "1.25"}
-                    fill={color}
-                    fillOpacity={isLethalVector ? "0.95" : "0.66"}
-                  />
+                  <>
+                    <circle
+                      cx={centerCoord(echo.next.x, size)}
+                      cy={centerCoord(echo.next.y, size)}
+                      r={isLethalVector ? "1.65" : "1.25"}
+                      fill={color}
+                      fillOpacity={isLethalVector ? "0.95" : "0.72"}
+                    />
+                    {echo.kind === "predictor" && (
+                      <circle
+                        cx={centerCoord(echo.next.x, size)}
+                        cy={centerCoord(echo.next.y, size)}
+                        r="3.2"
+                        fill="none"
+                        stroke={color}
+                        strokeWidth="0.55"
+                        strokeOpacity="0.58"
+                      />
+                    )}
+                  </>
                 )}
                 {echo.next2 && (
                   <circle
@@ -283,7 +311,7 @@ export function BoardStage({
             className="entity monolith-entity"
             style={entityStyle(mono.position)}
           >
-            <span className="monolith-body" title="Shifting Monolith — dissolves when counter ends">
+            <span className="monolith-body" title="Adaptive Monolith — blocks your favorite lane">
               {mono.turnsLeft}
             </span>
           </div>
@@ -295,11 +323,9 @@ export function BoardStage({
             <span
               className="rift-ring"
               style={
-                upcoming.kind === "swift"
-                  ? { borderColor: "var(--prism)" }
-                  : upcoming.kind === "inverse"
-                    ? { borderColor: "oklch(0.74 0.22 292)" }
-                    : undefined
+                riftBorderColor(upcoming.kind)
+                  ? { borderColor: riftBorderColor(upcoming.kind) }
+                  : undefined
               }
             />
             <span className="rift-count">{upcoming.turnsUntil}</span>
@@ -336,10 +362,13 @@ export function BoardStage({
           );
         })}
 
-        {/* Active Echoes (Standard, Inverse backward, and Swift 2-step surge!) */}
+        {/* Active Echoes & Living Hunter Ghosts */}
         {game.echoes.map((echo, idx) => {
-          const opacity = Math.max(0.78, 1 - idx * 0.03);
+          const opacity = Math.max(0.8, 1 - idx * 0.025);
           const isFatal = game.status === "dead" && game.fatalEchoId === echo.id;
+          const isCharged =
+            (echo.kind === "swift" && echo.swiftCharge === 2) ||
+            (echo.kind === "interceptor" && Boolean(echo.next2));
           return (
             <div
               key={`echo-${echo.id}`}
@@ -347,7 +376,7 @@ export function BoardStage({
                 "entity",
                 "echo-entity",
                 echo.kind !== "standard" ? echo.kind : "",
-                echo.kind === "swift" && echo.swiftCharge === 2 ? "charged" : "",
+                isCharged ? "charged" : "",
                 echo.mirrored ? "mirrored" : "",
                 isFatal ? "fatal" : "",
               ]
@@ -355,7 +384,20 @@ export function BoardStage({
                 .join(" ")}
               style={entityStyle(echo.position, { opacity })}
             >
-              <span className={`echo-body ${echoLookClass(echo)}`}>
+              <span
+                className={`echo-body ${echoLookClass(echo)}`}
+                title={
+                  echo.kind === "predictor"
+                    ? "Predictor Ghost — reads your movement habits"
+                    : echo.kind === "interceptor"
+                      ? "Interceptor Ghost — guards signals & surges"
+                      : echo.kind === "herder"
+                        ? "Herder Ghost — flanks your escape lanes"
+                        : echo.kind === "stalker"
+                          ? "Stalker Ghost — cuts across your orbit loop"
+                          : undefined
+                }
+              >
                 <i className="echo-eye" />
                 <i className="echo-eye" />
               </span>

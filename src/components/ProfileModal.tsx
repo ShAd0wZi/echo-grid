@@ -1,0 +1,414 @@
+import { useState, type CSSProperties } from "react";
+import {
+  Brain,
+  Check,
+  Copy,
+  Edit3,
+  Eye,
+  EyeOff,
+  Ghost,
+  KeyRound,
+  RotateCcw,
+  Share2,
+  ShieldAlert,
+  Swords,
+  X,
+} from "lucide-react";
+import {
+  ARCHETYPE_META,
+  ghostLevelForBrain,
+  topBlindSpot,
+  type BrainTraits,
+} from "../engine/playerModel";
+import type { OnlinePlayerProfile, OnlineRivalChallengeEntry } from "../engine/supabaseClient";
+import { AvatarSigil } from "./AvatarSigil";
+
+type ProfileModalProps = {
+  profile: OnlinePlayerProfile;
+  isOwnProfile: boolean;
+  syncCode?: string;
+  onlineSynced?: boolean;
+  challenges: OnlineRivalChallengeEntry[];
+  loadingChallenges?: boolean;
+  onChallengeGhost: (target: OnlinePlayerProfile) => void;
+  onShareGhostLink: (handle: string) => Promise<boolean>;
+  onEditProfile?: () => void;
+  onResetBrain?: () => void;
+  onClose: () => void;
+};
+
+const TRAIT_ROWS: readonly { key: keyof BrainTraits; label: string; low: string; high: string }[] =
+  [
+    { key: "aggression", label: "Aggression", low: "Steady", high: "Relentless" },
+    { key: "patience", label: "Pulse Patience", low: "Constant", high: "Calculated" },
+    { key: "risk", label: "Graze Appetite", low: "Safe", high: "Daredevil" },
+    { key: "centerBias", label: "Board Control", low: "Perimeter", high: "Center" },
+    { key: "unpredictability", label: "Unpredictability", low: "Patterned", high: "Chaotic" },
+    { key: "adaptation", label: "Hunter Mastery", low: "Rising", high: "Elite" },
+  ];
+
+export function ProfileModal({
+  profile,
+  isOwnProfile,
+  syncCode,
+  onlineSynced,
+  challenges,
+  loadingChallenges,
+  onChallengeGhost,
+  onShareGhostLink,
+  onEditProfile,
+  onResetBrain,
+  onClose,
+}: ProfileModalProps) {
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [showCode, setShowCode] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+
+  const arch = ARCHETYPE_META[profile.brain.archetype] ?? ARCHETYPE_META.uncalibrated;
+  const levelInfo = ghostLevelForBrain(profile.brain);
+  const blindSpot = topBlindSpot(profile.brain);
+  const totalDefenses = profile.ghostWins + profile.ghostLosses;
+  const defensePct =
+    totalDefenses > 0 ? Math.round((profile.ghostWins / totalDefenses) * 100) : null;
+
+  const orbitLabel =
+    profile.brain.orbitBias > 0.16
+      ? `${Math.round((0.5 + profile.brain.orbitBias / 2) * 100)}% Clockwise`
+      : profile.brain.orbitBias < -0.16
+        ? `${Math.round((0.5 + Math.abs(profile.brain.orbitBias) / 2) * 100)}% Counter-CW`
+        : "Balanced Orbit";
+
+  const copySyncCode = async () => {
+    if (!syncCode) return;
+    try {
+      await navigator.clipboard.writeText(syncCode);
+      setCopiedCode(true);
+      window.setTimeout(() => setCopiedCode(false), 1800);
+    } catch {
+      // ignore
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <section
+        className="sheet-card profile-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="profile-modal-title"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header Identity Card */}
+        <div className="sheet-header">
+          <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+            <AvatarSigil glyph={profile.avatarGlyph} hue={profile.avatarHue} size={52} />
+            <div style={{ minWidth: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                <h2 id="profile-modal-title" className="sheet-title" style={{ margin: 0 }}>
+                  @{profile.handle}
+                </h2>
+                <span className="ghost-lv-pill">
+                  Lv.{Math.max(profile.ghostLevel, levelInfo.level)} · {levelInfo.tier}
+                </span>
+              </div>
+              <p className="sheet-subtitle" style={{ marginTop: 3 }}>
+                {profile.bio || arch.tagline}
+              </p>
+            </div>
+          </div>
+          <button type="button" className="icon-btn" aria-label="Close profile" onClick={onClose}>
+            <X size={18} />
+          </button>
+        </div>
+
+        {/* Archetype & Ghost Tactics Banner */}
+        <div
+          className="archetype-banner"
+          style={
+            {
+              "--arch-color": `oklch(0.76 0.17 ${arch.accentHue})`,
+            } as CSSProperties
+          }
+        >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+            }}
+          >
+            <span className="archetype-title">
+              <Brain size={15} />
+              {arch.name}
+            </span>
+            <span className="orbit-chip">{orbitLabel}</span>
+          </div>
+          <div className="archetype-desc">
+            <strong>Ghost Squad Style:</strong> {arch.ghostStyle}
+          </div>
+        </div>
+
+        {/* Primary Action Row */}
+        {isOwnProfile ? (
+          <div className="cta-grid">
+            <button
+              type="button"
+              className="primary-cta"
+              onClick={async () => {
+                const ok = await onShareGhostLink(profile.handle);
+                if (ok) {
+                  setCopiedLink(true);
+                  window.setTimeout(() => setCopiedLink(false), 1800);
+                }
+              }}
+            >
+              {copiedLink ? <Check size={15} /> : <Share2 size={15} />}
+              {copiedLink ? "Ghost Link Copied!" : "Share My Ghost"}
+            </button>
+            <button
+              type="button"
+              className="secondary-cta"
+              onClick={() => {
+                onChallengeGhost(profile);
+                onClose();
+              }}
+            >
+              <Swords size={15} />
+              Spar My Ghost
+            </button>
+          </div>
+        ) : (
+          <div className="cta-grid">
+            <button
+              type="button"
+              className="primary-cta"
+              onClick={() => {
+                onChallengeGhost(profile);
+                onClose();
+              }}
+            >
+              <Swords size={15} />
+              Challenge @{profile.handle}
+            </button>
+            <button
+              type="button"
+              className="secondary-cta"
+              onClick={async () => {
+                const ok = await onShareGhostLink(profile.handle);
+                if (ok) {
+                  setCopiedLink(true);
+                  window.setTimeout(() => setCopiedLink(false), 1800);
+                }
+              }}
+            >
+              {copiedLink ? <Check size={15} /> : <Share2 size={15} />}
+              {copiedLink ? "Copied!" : "Share Rival"}
+            </button>
+          </div>
+        )}
+
+        {/* Stats Strip */}
+        <div className="stat-grid-4">
+          <div className="stat-box">
+            <strong>{profile.bestAdaptiveScore.toLocaleString()}</strong>
+            <span>Best Hunt</span>
+          </div>
+          <div className="stat-box">
+            <strong>
+              {profile.ghostWins}W–{profile.ghostLosses}L
+            </strong>
+            <span>{defensePct !== null ? `Ghost ${defensePct}%` : "Ghost Def."}</span>
+          </div>
+          <div className="stat-box">
+            <strong>{profile.rivalWins}</strong>
+            <span>Rivals Beat</span>
+          </div>
+          <div className="stat-box">
+            <strong>{profile.brain.runsAnalyzed}</strong>
+            <span>Runs Learned</span>
+          </div>
+        </div>
+
+        {/* Playstyle Brain Breakdown + 6x6 Movement Heatmap */}
+        <div className="brain-grid">
+          <div className="brain-panel">
+            <div className="field-label" style={{ marginBottom: 8 }}>
+              LEARNED PLAYSTYLE DNA
+            </div>
+            <div className="trait-list">
+              {TRAIT_ROWS.map((row) => {
+                const pct = Math.round((profile.brain.traits[row.key] ?? 0.5) * 100);
+                return (
+                  <div key={row.key} className="trait-row">
+                    <div className="trait-meta">
+                      <span>{row.label}</span>
+                      <strong>{pct}%</strong>
+                    </div>
+                    <div className="trait-track">
+                      <span
+                        className="trait-fill"
+                        style={{
+                          width: `${Math.max(6, pct)}%`,
+                          background: `oklch(0.75 0.16 ${profile.avatarHue})`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="brain-panel heatmap-panel">
+            <div className="field-label" style={{ marginBottom: 8 }}>
+              6×6 HABIT HEATMAP
+            </div>
+            <div className="mini-heatmap" aria-label="6 by 6 movement heatmap">
+              {profile.brain.heatmap.slice(0, 36).map((heat, idx) => {
+                const intensity = Math.max(0.08, Math.min(1, heat));
+                return (
+                  <span
+                    key={idx}
+                    className="heat-cell"
+                    style={{
+                      background: `oklch(0.74 0.18 ${profile.avatarHue} / ${Math.round(intensity * 85)}%)`,
+                    }}
+                  />
+                );
+              })}
+            </div>
+            <div className="heatmap-caption">
+              Brighter tiles = lanes your Ghost &amp; Monoliths expect you to use.
+            </div>
+          </div>
+        </div>
+
+        {/* Blind Spot Callout */}
+        {blindSpot && (
+          <div className="blindspot-card">
+            <ShieldAlert size={16} color="var(--echo)" style={{ flexShrink: 0, marginTop: 1 }} />
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 12.5 }}>
+                Detected Vulnerability: {blindSpot.label}
+              </div>
+              <div
+                style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 2, lineHeight: 1.45 }}
+              >
+                {blindSpot.tip}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Recent Online Rival Matches */}
+        <div className="option-list" style={{ gap: 6 }}>
+          <div className="field-label-row">
+            <span
+              className="field-label"
+              style={{ display: "inline-flex", alignItems: "center", gap: 5 }}
+            >
+              <Ghost size={13} color="var(--player)" />
+              RECENT GHOST DUELS
+            </span>
+            {loadingChallenges && (
+              <span style={{ fontSize: 11, color: "var(--muted)" }}>Loading…</span>
+            )}
+          </div>
+
+          {challenges.length > 0 ? (
+            challenges.slice(0, 5).map((ch) => {
+              const wasDefender = ch.defenderId === profile.id;
+              const outcomeText = wasDefender
+                ? ch.won
+                  ? `@${ch.challengerHandle} cracked your Ghost`
+                  : `Stopped @${ch.challengerHandle}`
+                : ch.won
+                  ? `Cracked @${ch.defenderHandle}'s Ghost`
+                  : `Stopped by @${ch.defenderHandle}'s Ghost`;
+              const positive = wasDefender ? !ch.won : ch.won;
+              return (
+                <div key={ch.id} className="duel-history-row">
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 12.5, fontWeight: 600 }}>{outcomeText}</div>
+                    <div style={{ fontSize: 11, color: "var(--muted)" }}>
+                      {ch.challengerScore} / {ch.targetScore} pts · {ch.turns} turns
+                    </div>
+                  </div>
+                  <span className={`duel-badge ${positive ? "win" : "loss"}`}>
+                    {wasDefender ? (ch.won ? "CRACKED" : "DEFENDED") : ch.won ? "WON" : "STOPPED"}
+                  </span>
+                </div>
+              );
+            })
+          ) : (
+            <div className="empty-mini-card">
+              No online Ghost duels recorded yet — share your Ghost link to invite friends!
+            </div>
+          )}
+        </div>
+
+        {/* Own Profile Controls: Edit, Cross-Device Sync Code & Brain Reset */}
+        {isOwnProfile && (
+          <div className="profile-footer-box">
+            {syncCode && (
+              <div className="sync-code-row">
+                <div style={{ minWidth: 0 }}>
+                  <div
+                    className="field-label"
+                    style={{ display: "inline-flex", alignItems: "center", gap: 5 }}
+                  >
+                    <KeyRound size={12} />
+                    CROSS-DEVICE SYNC CODE {onlineSynced ? "· LIVE" : "· LOCAL"}
+                  </div>
+                  <div className="sync-code-value">{showCode ? syncCode : "ECHO-••••••"}</div>
+                </div>
+                <div style={{ display: "inline-flex", gap: 6 }}>
+                  <button
+                    type="button"
+                    className="mini-pill-btn"
+                    aria-label={showCode ? "Hide sync code" : "Reveal sync code"}
+                    onClick={() => setShowCode((v) => !v)}
+                  >
+                    {showCode ? <EyeOff size={13} /> : <Eye size={13} />}
+                  </button>
+                  <button type="button" className="mini-pill-btn" onClick={copySyncCode}>
+                    {copiedCode ? <Check size={13} /> : <Copy size={13} />}
+                    {copiedCode ? "Copied" : "Copy"}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="cta-grid">
+              {onEditProfile && (
+                <button type="button" className="secondary-cta" onClick={onEditProfile}>
+                  <Edit3 size={14} />
+                  Edit Profile
+                </button>
+              )}
+              {onResetBrain && (
+                <button
+                  type="button"
+                  className="secondary-cta"
+                  onClick={() => {
+                    if (!confirmReset) {
+                      setConfirmReset(true);
+                      return;
+                    }
+                    onResetBrain();
+                    setConfirmReset(false);
+                  }}
+                >
+                  <RotateCcw size={14} />
+                  {confirmReset ? "Tap Again to Reset Brain" : "Reset Ghost Brain"}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

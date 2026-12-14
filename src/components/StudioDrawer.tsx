@@ -62,7 +62,6 @@ export function StudioDrawer({
     onUpdateLab({ ...labMutators, gridSize });
   };
 
-  // Show regular themes + any secret themes the player has unlocked
   const visibleThemes = THEMES.filter((t) => !t.secret || unlockedThemes.includes(t.id));
 
   return (
@@ -325,34 +324,6 @@ export function StudioDrawer({
                 onClick={() => onUpdatePrefs({ showDpad: !prefs.showDpad })}
               />
             </div>
-
-            <div>
-              <label
-                htmlFor="echo-handle-input"
-                style={{
-                  display: "block",
-                  fontSize: 12,
-                  fontWeight: 600,
-                  color: "var(--muted)",
-                  marginBottom: 6,
-                }}
-              >
-                DAILY TAG (OPTIONAL)
-              </label>
-              <input
-                id="echo-handle-input"
-                type="text"
-                maxLength={12}
-                placeholder="e.g. Nova"
-                className="handle-input"
-                value={prefs.handle}
-                onChange={(e) =>
-                  onUpdatePrefs({
-                    handle: e.target.value.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 12),
-                  })
-                }
-              />
-            </div>
           </div>
         )}
 
@@ -365,7 +336,7 @@ export function StudioDrawer({
                 DIFFICULTY
               </div>
               <div className="tab-bar">
-                {(["easy", "medium", "hard"] as const).map((diff) => (
+                {(["adaptive", "easy", "medium", "hard"] as const).map((diff) => (
                   <button
                     key={diff}
                     type="button"
@@ -403,6 +374,23 @@ export function StudioDrawer({
 
             <div className="option-row">
               <div>
+                <div style={{ fontWeight: 600, fontSize: 14 }}>Living Hunter AI</div>
+                <div style={{ fontSize: 12, color: "var(--muted)" }}>
+                  Force all ghosts to learn &amp; hunt even on fixed tiers
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(labMutators.hunterAi)}
+                aria-label="Toggle living hunter AI"
+                className={`toggle-pill ${labMutators.hunterAi ? "on" : ""}`}
+                onClick={() => toggleMutator("hunterAi")}
+              />
+            </div>
+
+            <div className="option-row">
+              <div>
                 <div style={{ fontWeight: 600, fontSize: 14 }}>Wrap Grid (Torus)</div>
                 <div style={{ fontSize: 12, color: "var(--muted)" }}>
                   Step off any edge to emerge on the opposite side
@@ -422,7 +410,7 @@ export function StudioDrawer({
               <div>
                 <div style={{ fontWeight: 600, fontSize: 14 }}>Mirror Echoes</div>
                 <div style={{ fontSize: 12, color: "var(--muted)" }}>
-                  Echoes replay symmetrically across the center
+                  Echoes spawn &amp; mirror symmetrically across the center
                 </div>
               </div>
               <button

@@ -8,7 +8,19 @@ import {
   type Mutators,
   type SecretId,
 } from "./echoGrid";
+import {
+  createDefaultBrain,
+  generateRunInsight,
+  ghostLevelForBrain,
+  sanitizeBrain,
+  updateBrainFromRun,
+  type AvatarGlyph,
+  type PlayerBrain,
+  type RivalProfile,
+  type RunInsight,
+} from "./playerModel";
 import { verifyRun } from "./replay";
+import type { OnlinePlayerProfile } from "./supabaseClient";
 
 export type ThemeId = "obsidian" | "paper" | "matcha" | "dusk" | "porcelain" | "matrix" | "eclipse";
 
@@ -103,8 +115,27 @@ export type Preferences = {
   handle: string;
 };
 
+export type LocalProfile = {
+  playerId: string | null;
+  clientId: string;
+  authToken: string;
+  syncCode: string;
+  handle: string;
+  avatarGlyph: AvatarGlyph;
+  avatarHue: number;
+  bio: string;
+  created: boolean;
+  guestSkipped: boolean;
+  onlineSynced: boolean;
+  ghostWins: number;
+  ghostLosses: number;
+  rivalWins: number;
+};
+
 export type PlayerProgress = {
   clientId: string;
+  profile: LocalProfile;
+  brain: PlayerBrain;
   bests: {
     flow: number;
     flowByDifficulty: Record<Difficulty, number>;
@@ -150,6 +181,8 @@ export type SavedActiveRun = {
   moves: string;
   mutators: Mutators;
   rewindsUsed: number;
+  playerBrainSnapshot?: PlayerBrain;
+  rival?: RivalProfile | null;
   savedAt: number;
 };
 
@@ -160,7 +193,7 @@ const ACTIVE_RUN_PREFIX = "echo-grid:v2:active:";
 const DEFAULT_PREFS: Preferences = {
   theme: "obsidian",
   soundscape: "kalimba",
-  difficulty: "medium",
+  difficulty: "adaptive",
   sfxEnabled: true,
   ambientEnabled: false,
   hapticsEnabled: true,
@@ -168,19 +201,84 @@ const DEFAULT_PREFS: Preferences = {
   handle: "",
 };
 
-function createClientId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID().slice(0, 16);
+function randomHex(bytesLen: number): string {
+  try {
+    if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+      const buf = new Uint8Array(bytesLen);
+      crypto.getRandomValues(buf);
+      return Array.from(buf)
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+    }
+  } catch {
+    // fallback below
   }
-  return `echo-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  let out = "";
+  for (let i = 0; i < bytesLen * 2; i++) {
+    out += Math.floor(Math.random() * 16).toString(16);
+  }
+  return out;
+}
+
+export function createClientId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID().replace(/-/g, "").slice(0, 20);
+  }
+  return `echo${Date.now().toString(36)}${randomHex(6)}`;
+}
+
+export function createAuthToken(): string {
+  return randomHex(24);
+}
+
+export function generateSyncCode(): string {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let part = "";
+  for (let i = 0; i < 6; i++) {
+    part += alphabet[Math.floor(Math.random() * alphabet.length)] ?? "X";
+  }
+  return `ECHO-${part}`;
+}
+
+export function normalizeSyncCode(raw: string): string {
+  const cleaned = raw.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (cleaned.startsWith("ECHO") && cleaned.length >= 10) {
+    return `ECHO-${cleaned.slice(4, 10)}`;
+  }
+  if (cleaned.length === 6) {
+    return `ECHO-${cleaned}`;
+  }
+  return raw.trim().toUpperCase();
+}
+
+function defaultProfile(clientId: string): LocalProfile {
+  return {
+    playerId: null,
+    clientId,
+    authToken: createAuthToken(),
+    syncCode: generateSyncCode(),
+    handle: "",
+    avatarGlyph: "diamond",
+    avatarHue: 184,
+    bio: "",
+    created: false,
+    guestSkipped: false,
+    onlineSynced: false,
+    ghostWins: 0,
+    ghostLosses: 0,
+    rivalWins: 0,
+  };
 }
 
 function defaultProgress(): PlayerProgress {
+  const clientId = createClientId();
   return {
-    clientId: createClientId(),
+    clientId,
+    profile: defaultProfile(clientId),
+    brain: createDefaultBrain(),
     bests: {
       flow: 0,
-      flowByDifficulty: { easy: 0, medium: 0, hard: 0 },
+      flowByDifficulty: { adaptive: 0, easy: 0, medium: 0, hard: 0 },
       dailyByDate: {},
       lab: 0,
     },
@@ -231,11 +329,20 @@ export function loadPreferences(): Preferences {
   } catch {
     // ignore
   }
-  return {
+  const merged = {
     ...DEFAULT_PREFS,
     sfxEnabled: !legacyMuted,
     ...stored,
   };
+  if (
+    merged.difficulty !== "adaptive" &&
+    merged.difficulty !== "easy" &&
+    merged.difficulty !== "medium" &&
+    merged.difficulty !== "hard"
+  ) {
+    merged.difficulty = "adaptive";
+  }
+  return merged;
 }
 
 export function savePreferences(prefs: Preferences): void {
@@ -260,13 +367,26 @@ export function loadProgress(): PlayerProgress {
     return base;
   }
 
+  const clientId = stored.clientId || base.clientId;
+  const storedProfile = stored.profile;
+  const profile: LocalProfile = {
+    ...defaultProfile(clientId),
+    ...storedProfile,
+    clientId,
+    authToken: storedProfile?.authToken || createAuthToken(),
+    syncCode: storedProfile?.syncCode || generateSyncCode(),
+  };
+
   return {
     ...base,
     ...stored,
-    clientId: stored.clientId || base.clientId,
+    clientId,
+    profile,
+    brain: sanitizeBrain(stored.brain),
     bests: {
       flow: stored.bests?.flow ?? 0,
       flowByDifficulty: {
+        adaptive: stored.bests?.flowByDifficulty?.adaptive ?? 0,
         easy: stored.bests?.flowByDifficulty?.easy ?? stored.bests?.flow ?? 0,
         medium: stored.bests?.flowByDifficulty?.medium ?? 0,
         hard: stored.bests?.flowByDifficulty?.hard ?? 0,
@@ -336,6 +456,78 @@ export function saveProgress(progress: PlayerProgress): void {
   safeWriteJson(PROGRESS_KEY, cleaned);
 }
 
+export function applyOnlineProfileToProgress(
+  current: PlayerProgress,
+  online: OnlinePlayerProfile,
+  overrides?: { clientId?: string; authToken?: string; syncCode?: string },
+): PlayerProgress {
+  const nextClientId = overrides?.clientId ?? current.clientId;
+  const mergedBrain =
+    online.brain.runsAnalyzed >= current.brain.runsAnalyzed
+      ? sanitizeBrain(online.brain)
+      : current.brain;
+
+  const updated: PlayerProgress = {
+    ...current,
+    clientId: nextClientId,
+    brain: mergedBrain,
+    profile: {
+      ...current.profile,
+      playerId: online.id,
+      clientId: nextClientId,
+      authToken: overrides?.authToken ?? current.profile.authToken,
+      syncCode: overrides?.syncCode ?? current.profile.syncCode,
+      handle: online.handle,
+      avatarGlyph: online.avatarGlyph,
+      avatarHue: online.avatarHue,
+      bio: online.bio,
+      created: true,
+      guestSkipped: false,
+      onlineSynced: true,
+      ghostWins: online.ghostWins,
+      ghostLosses: online.ghostLosses,
+      rivalWins: online.rivalWins,
+    },
+    bests: {
+      ...current.bests,
+      flow: Math.max(current.bests.flow, online.bestAdaptiveScore),
+      flowByDifficulty: {
+        ...current.bests.flowByDifficulty,
+        adaptive: Math.max(current.bests.flowByDifficulty.adaptive, online.bestAdaptiveScore),
+      },
+    },
+    stats: {
+      ...current.stats,
+      runsPlayed: Math.max(current.stats.runsPlayed, online.runsCount),
+    },
+  };
+  saveProgress(updated);
+  return updated;
+}
+
+export function buildLocalSelfAsOnlineProfile(progress: PlayerProgress): OnlinePlayerProfile {
+  const { level } = ghostLevelForBrain(progress.brain);
+  return {
+    id: progress.profile.playerId ?? `local-${progress.clientId}`,
+    handle: progress.profile.handle || "Wanderer",
+    avatarGlyph: progress.profile.avatarGlyph,
+    avatarHue: progress.profile.avatarHue,
+    bio: progress.profile.bio,
+    archetype: progress.brain.archetype,
+    ghostLevel: level,
+    brain: progress.brain,
+    runsCount: Math.max(progress.stats.runsPlayed, progress.brain.runsAnalyzed),
+    bestAdaptiveScore: Math.max(progress.bests.flowByDifficulty.adaptive, progress.bests.flow),
+    bestDailyScore: Math.max(0, ...Object.values(progress.bests.dailyByDate)),
+    ghostWins: progress.profile.ghostWins,
+    ghostLosses: progress.profile.ghostLosses,
+    rivalWins: progress.profile.rivalWins,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    isCurrentUser: true,
+  };
+}
+
 function daysBetweenUtc(a: string, b: string): number {
   const msA = Date.parse(`${a}T00:00:00Z`);
   const msB = Date.parse(`${b}T00:00:00Z`);
@@ -384,9 +576,12 @@ export function recordRunProgress(
   newlyUnlocked: ThemeId[];
   newSecrets: SecretId[];
   isNewBest: boolean;
+  insight: RunInsight | null;
 } {
   const next: PlayerProgress = {
     ...current,
+    profile: { ...current.profile },
+    brain: current.brain,
     bests: {
       ...current.bests,
       flowByDifficulty: { ...current.bests.flowByDifficulty },
@@ -463,6 +658,10 @@ export function recordRunProgress(
       next.bests.lab = state.score;
       isNewBest = state.score > 0;
     }
+  } else if (state.mode === "rival") {
+    if (state.score > next.bests.flow) {
+      isNewBest = state.score > 0;
+    }
   }
 
   if (state.peakFlow > next.stats.bestFlowEver) {
@@ -471,10 +670,28 @@ export function recordRunProgress(
   if (state.turn >= 10) {
     next.stats.onboardingCompleted = true;
   }
+
+  let insight: RunInsight | null = null;
   if (finished) {
     next.stats.runsPlayed += 1;
     next.stats.totalSignals += state.signalsCollected;
     next.stats.totalEchoesCleared += state.echoesCleared;
+
+    // Evolve the player's Playstyle Brain from every finished non-Zen run!
+    if (state.mode !== "zen" && state.turn >= 4) {
+      const telemetry = {
+        score: state.score,
+        turns: state.turn,
+        signalsCollected: state.signalsCollected,
+        peakFlow: state.peakFlow,
+        grazes: state.grazes,
+        learner: state.liveLearner,
+        deathCause: state.deathCause,
+        adaptationPeak: state.adaptationPeak,
+      };
+      next.brain = updateBrainFromRun(current.brain, telemetry);
+      insight = generateRunInsight(telemetry, next.brain);
+    }
   }
 
   const newlyUnlocked: ThemeId[] = [];
@@ -502,12 +719,11 @@ export function recordRunProgress(
       next.stats.totalEchoesCleared >= 1 ||
       (state.mode === "daily" && state.turn >= 12),
   );
-  // Secret theme unlocks!
   tryUnlock("matrix", next.discoveredSecrets.includes("konami"));
   tryUnlock("eclipse", next.discoveredSecrets.includes("stillness"));
 
   saveProgress(next);
-  return { progress: next, newlyUnlocked, newSecrets, isNewBest };
+  return { progress: next, newlyUnlocked, newSecrets, isNewBest, insight };
 }
 
 function runStorageKey(mode: Mode, difficulty?: Difficulty): string {
@@ -530,6 +746,8 @@ export function saveActiveRun(state: GameState): void {
     moves: state.moves,
     mutators: state.mutators,
     rewindsUsed: state.rewindsUsed,
+    playerBrainSnapshot: state.playerBrainSnapshot,
+    rival: state.rival,
     savedAt: Date.now(),
   };
   safeWriteJson(key, payload);
@@ -551,10 +769,21 @@ export function loadActiveRun(mode: Mode, difficulty?: Difficulty): GameState | 
     clearActiveRun("daily");
     return null;
   }
+  const options = {
+    ...(saved.playerBrainSnapshot ? { playerBrain: saved.playerBrainSnapshot } : {}),
+    ...(saved.rival ? { rival: saved.rival } : {}),
+  };
   if (!saved.moves) {
-    return createGame(saved.seed, mode, saved.mutators, saved.difficulty);
+    return createGame(saved.seed, mode, saved.mutators, saved.difficulty, options);
   }
-  const verified = verifyRun(saved.seed, saved.moves, mode, saved.mutators, saved.difficulty);
+  const verified = verifyRun(
+    saved.seed,
+    saved.moves,
+    mode,
+    saved.mutators,
+    saved.difficulty,
+    options,
+  );
   if (!verified.valid || verified.finished) {
     clearActiveRun(mode, difficulty);
     return null;

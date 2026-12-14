@@ -13,6 +13,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Brain,
   CircleHelp,
   Download,
   Film,
@@ -23,8 +24,10 @@ import {
   Play,
   RotateCcw,
   Sparkles,
+  Swords,
   Trophy,
   Undo2,
+  UserPlus,
   Volume2,
   VolumeX,
   X,
@@ -43,6 +46,7 @@ import {
   swipeDirection,
   upcomingEchoSpawn,
   type Action,
+  type CreateGameOptions,
   type Difficulty,
   type Direction,
   type GameState,
@@ -52,13 +56,21 @@ import {
   type StepEvent,
 } from "../engine/echoGrid";
 import {
+  ARCHETYPE_META,
+  createDefaultBrain,
+  ghostLevelForBrain,
+  type AvatarGlyph,
+  type RivalProfile,
+  type RunInsight,
+} from "../engine/playerModel";
+import { isStandalonePwa, registerOfflineApp, type InstallPromptEvent } from "../engine/pwa";
+import {
   buildReplayTimeline,
   buildShareCard,
   decodeReplayCode,
   encodeReplayCode,
   type ReplayPayload,
 } from "../engine/replay";
-import { isStandalonePwa, registerOfflineApp, type InstallPromptEvent } from "../engine/pwa";
 import {
   playRewindAudio,
   playSecretFanfare,
@@ -68,7 +80,11 @@ import {
   unlockAudio,
 } from "../engine/sound";
 import {
+  applyOnlineProfileToProgress,
+  buildLocalSelfAsOnlineProfile,
   clearActiveRun,
+  createAuthToken,
+  createClientId,
   loadActiveRun,
   loadPreferences,
   loadProgress,
@@ -83,14 +99,34 @@ import {
   type ThemeId,
 } from "../engine/storage";
 import {
+  sha256Hex,
+  type OnlineAdaptiveEntry,
+  type OnlinePlayerProfile,
+} from "../engine/supabaseClient";
+import {
   getDailyLeaderboard,
   submitDailyRun,
   type DailyEntry,
   type SubmitDailyResult,
 } from "../functions/daily";
+import {
+  getAdaptiveLeaderboard,
+  getOnlinePlayers,
+  getPlayerByHandle,
+  getPlayerChallenges,
+  restoreProfileWithCode,
+  saveOnlineProfile,
+  submitAdaptiveRun,
+  submitRivalChallenge,
+  syncPlayerBrainOnline,
+} from "../functions/online";
+import { playerToRivalProfile } from "../server/onlineService";
+import { AvatarSigil } from "./AvatarSigil";
 import { BoardStage, type VisualBurst } from "./BoardStage";
-import { DailyBoardModal } from "./DailyBoardModal";
 import { GuideModal } from "./GuideModal";
+import { OnlineHubModal } from "./OnlineHubModal";
+import { ProfileModal } from "./ProfileModal";
+import { ProfileSetupModal } from "./ProfileSetupModal";
 import { RunSummarySheet } from "./RunSummarySheet";
 import { StudioDrawer } from "./StudioDrawer";
 
@@ -110,14 +146,14 @@ const KEY_ACTION: Record<string, Action> = {
   " ": "P",
 };
 
-const MODES: readonly { id: Mode; label: string }[] = [
+const MODES: readonly { id: Exclude<Mode, "rival">; label: string }[] = [
   { id: "flow", label: "Flow" },
   { id: "daily", label: "Daily" },
   { id: "zen", label: "Zen" },
   { id: "lab", label: "Lab" },
 ];
 
-const DIFFICULTIES: readonly Difficulty[] = ["easy", "medium", "hard"];
+const DIFFICULTIES: readonly Difficulty[] = ["adaptive", "easy", "medium", "hard"];
 
 const SECRET_HANDLE_REACTIONS: Record<string, string> = {
   echo: "The grid echoes back at you.",
@@ -207,20 +243,26 @@ function EchoCadenceRing({ turnsUntil, interval }: { turnsUntil: number; interva
   );
 }
 
-export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) {
+export function EchoGrid({
+  initialReplayCode,
+  initialRivalHandle,
+}: {
+  initialReplayCode?: string;
+  initialRivalHandle?: string;
+}) {
   const queryClient = useQueryClient();
 
   const [today, setToday] = useState("2026-12-13");
   const [mode, setMode] = useState<Mode>("flow");
-  const [difficulty, setDifficulty] = useState<Difficulty>("medium");
+  const [difficulty, setDifficulty] = useState<Difficulty>("adaptive");
   const [game, setGame] = useState<GameState>(() =>
-    createGame("initial-flow", "flow", undefined, "medium"),
+    createGame("initial-flow", "flow", undefined, "adaptive"),
   );
   const [undoStack, setUndoStack] = useState<GameState[]>([]);
   const [prefs, setPrefs] = useState<Preferences>({
     theme: "obsidian",
     soundscape: "kalimba",
-    difficulty: "medium",
+    difficulty: "adaptive",
     sfxEnabled: true,
     ambientEnabled: false,
     hapticsEnabled: true,
@@ -237,13 +279,21 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
   const [bursts, setBursts] = useState<VisualBurst[]>([]);
   const [toast, setToast] = useState<string | null>(null);
 
+  // Modals & Drawers
   const [studioTab, setStudioTab] = useState<"themes" | "sound" | "lab" | null>(null);
   const [showGuide, setShowGuide] = useState(false);
-  const [showDailyBoard, setShowDailyBoard] = useState(false);
+  const [onlineHubTab, setOnlineHubTab] = useState<"rivals" | "global" | "daily" | null>(null);
+  const [profileSetupMode, setProfileSetupMode] = useState<"onboarding" | "edit" | null>(null);
+  const [inspectedProfile, setInspectedProfile] = useState<OnlinePlayerProfile | null>(null);
+  const [pendingRivalHandle, setPendingRivalHandle] = useState<string | null>(
+    initialRivalHandle ?? null,
+  );
+  const [rivalSearch, setRivalSearch] = useState("");
   const [showSummary, setShowSummary] = useState(false);
   const [summaryMeta, setSummaryMeta] = useState<{
     isNewBest: boolean;
     newlyUnlocked: ThemeId[];
+    insight?: RunInsight | null;
     dailyResult?: SubmitDailyResult;
   }>({ isNewBest: false, newlyUnlocked: [] });
 
@@ -260,6 +310,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
   const summaryTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const logoTapsRef = useRef<{ count: number; lastAt: number }>({ count: 0, lastAt: 0 });
+  const rivalDeepLinkHandledRef = useRef(false);
 
   useEffect(() => {
     gameRef.current = game;
@@ -274,7 +325,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
   const showToast = useCallback((message: string) => {
     setToast(message);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 3000);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
   }, []);
 
   const pushBurstsFromEvents = useCallback((events: StepEvent[]) => {
@@ -344,50 +395,222 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
     });
   }, []);
 
+  const myPlayerId = progress?.profile.playerId ?? undefined;
+
+  // Live Supabase Queries (zero mock data)
   const dailyQuery = useQuery({
-    queryKey: ["daily-leaderboard", today, progress?.clientId ?? "guest"],
+    queryKey: ["daily-leaderboard", today, myPlayerId ?? "guest"],
     queryFn: () =>
       getDailyLeaderboard({
-        data: { seed: today, ...(progress?.clientId ? { clientId: progress.clientId } : {}) },
+        data: { seed: today, ...(myPlayerId ? { playerId: myPlayerId } : {}) },
       }),
     enabled: Boolean(progress),
-    staleTime: 60_000,
+    staleTime: 45_000,
     retry: 1,
   });
 
-  const flushOfflineDailyQueue = useCallback(
-    async (currentProgress: PlayerProgress) => {
-      if (currentProgress.pendingDailySubmissions.length === 0) return;
-      if (typeof navigator !== "undefined" && !navigator.onLine) return;
+  const playersQuery = useQuery({
+    queryKey: ["online-players", rivalSearch, myPlayerId ?? "guest"],
+    queryFn: () =>
+      getOnlinePlayers({
+        data: {
+          ...(rivalSearch ? { search: rivalSearch } : {}),
+          limit: 40,
+          ...(myPlayerId ? { currentPlayerId: myPlayerId } : {}),
+        },
+      }),
+    enabled: Boolean(onlineHubTab === "rivals"),
+    staleTime: 25_000,
+    retry: 1,
+  });
 
-      const remaining: PlayerProgress["pendingDailySubmissions"] = [];
-      for (const item of currentProgress.pendingDailySubmissions) {
-        try {
-          await submitDailyRun({
-            data: {
-              seed: item.seed,
-              moves: item.moves,
-              handle: item.handle,
-              clientId: currentProgress.clientId,
-            },
-          });
-        } catch {
-          remaining.push(item);
-        }
+  const adaptiveBoardQuery = useQuery({
+    queryKey: ["adaptive-leaderboard", myPlayerId ?? "guest"],
+    queryFn: () =>
+      getAdaptiveLeaderboard({
+        data: {
+          limit: 30,
+          ...(myPlayerId ? { currentPlayerId: myPlayerId } : {}),
+        },
+      }),
+    enabled: Boolean(onlineHubTab === "global"),
+    staleTime: 30_000,
+    retry: 1,
+  });
+
+  const inspectedPlayerId =
+    inspectedProfile && !inspectedProfile.id.startsWith("local-") ? inspectedProfile.id : null;
+
+  const challengesQuery = useQuery({
+    queryKey: ["player-challenges", inspectedPlayerId ?? "none"],
+    queryFn: () =>
+      getPlayerChallenges({
+        data: { playerId: inspectedPlayerId!, limit: 15 },
+      }),
+    enabled: Boolean(inspectedPlayerId),
+    staleTime: 25_000,
+    retry: 1,
+  });
+
+  const startFreshRun = useCallback(
+    (
+      targetMode: Mode,
+      options?: {
+        seed?: string;
+        mutators?: Mutators;
+        difficulty?: Difficulty;
+        keepGhost?: boolean;
+        rival?: RivalProfile | null;
+      },
+    ) => {
+      if (summaryTimerRef.current) window.clearTimeout(summaryTimerRef.current);
+      setShowSummary(false);
+      setReplay(null);
+      if (!options?.keepGhost) setGhostRace(null);
+
+      runCounter.current += 1;
+      const utcDay = dailySeed();
+      setToday(utcDay);
+
+      const targetDiff =
+        targetMode === "rival" ? "adaptive" : (options?.difficulty ?? prefsRef.current.difficulty);
+      const seed =
+        options?.seed ??
+        (targetMode === "daily" ? utcDay : `${targetMode}-${Date.now()}-${runCounter.current}`);
+      const mutators =
+        targetMode === "lab"
+          ? (options?.mutators ?? progressRef.current?.labMutators ?? DEFAULT_MUTATORS)
+          : DEFAULT_MUTATORS;
+
+      const activeRival = options?.rival ?? (targetMode === "rival" ? gameRef.current.rival : null);
+      const gameOpts: CreateGameOptions = {
+        ...(progressRef.current?.brain ? { playerBrain: progressRef.current.brain } : {}),
+        ...(activeRival ? { rival: activeRival } : {}),
+      };
+
+      const fresh = createGame(seed, targetMode, mutators, targetDiff, gameOpts);
+      setMode(targetMode);
+      setDifficulty(fresh.difficulty);
+      setGame(fresh);
+      setUndoStack([]);
+      setBursts([]);
+      saveActiveRun(fresh);
+    },
+    [],
+  );
+
+  const startRivalChallenge = useCallback(
+    (target: OnlinePlayerProfile) => {
+      const rivalProfile = playerToRivalProfile(target);
+      startFreshRun("rival", {
+        rival: rivalProfile,
+        difficulty: "adaptive",
+      });
+      const archName = ARCHETYPE_META[rivalProfile.archetype]?.name ?? "Living Ghost";
+      showToast(
+        `Facing @${rivalProfile.handle}'s Ghost (${archName}) · Target ${rivalProfile.targetScore} pts`,
+      );
+    },
+    [startFreshRun, showToast],
+  );
+
+  // Sync local profile up to Supabase when configured
+  const syncProfileToSupabase = useCallback(
+    async (
+      currentProgress: PlayerProgress,
+      draft: { handle: string; avatarGlyph: AvatarGlyph; avatarHue: number; bio: string },
+    ): Promise<{ ok: boolean; error?: string; updatedProgress?: PlayerProgress }> => {
+      const tokenHash = await sha256Hex(currentProgress.profile.authToken);
+      const syncCodeHash = await sha256Hex(currentProgress.profile.syncCode);
+      const { level } = ghostLevelForBrain(currentProgress.brain);
+
+      const res = await saveOnlineProfile({
+        data: {
+          clientId: currentProgress.clientId,
+          tokenHash,
+          handle: draft.handle,
+          avatarGlyph: draft.avatarGlyph,
+          avatarHue: draft.avatarHue,
+          bio: draft.bio,
+          syncCodeHash,
+          brain: currentProgress.brain,
+          archetype: currentProgress.brain.archetype,
+          ghostLevel: level,
+        },
+      });
+
+      if (res.status === "live" && !res.ok) {
+        return { ok: false, error: res.error ?? "Could not save online profile." };
       }
-      if (remaining.length !== currentProgress.pendingDailySubmissions.length) {
-        const updated: PlayerProgress = {
-          ...currentProgress,
-          pendingDailySubmissions: remaining,
-        };
-        setProgress(updated);
-        saveProgress(updated);
-        void queryClient.invalidateQueries({ queryKey: ["daily-leaderboard"] });
+
+      if (res.ok && res.profile) {
+        const synced = applyOnlineProfileToProgress(currentProgress, res.profile);
+        setProgress(synced);
+        setPrefs((prev) => {
+          const next = { ...prev, handle: synced.profile.handle };
+          savePreferences(next);
+          return next;
+        });
+        void queryClient.invalidateQueries({ queryKey: ["online-players"] });
+        return { ok: true, updatedProgress: synced };
       }
+
+      // Supabase unconfigured or offline: save cleanly locally and mark pending sync
+      const localOnly: PlayerProgress = {
+        ...currentProgress,
+        profile: {
+          ...currentProgress.profile,
+          handle: draft.handle,
+          avatarGlyph: draft.avatarGlyph,
+          avatarHue: draft.avatarHue,
+          bio: draft.bio,
+          created: true,
+          guestSkipped: false,
+          onlineSynced: false,
+        },
+      };
+      saveProgress(localOnly);
+      setProgress(localOnly);
+      setPrefs((prev) => {
+        const next = { ...prev, handle: draft.handle };
+        savePreferences(next);
+        return next;
+      });
+      return { ok: true, updatedProgress: localOnly };
     },
     [queryClient],
   );
 
+  const launchPendingRivalIfAny = useCallback(
+    async (rivalHandle: string | null, activeProgress: PlayerProgress) => {
+      if (!rivalHandle) return;
+      setPendingRivalHandle(null);
+      try {
+        const res = await getPlayerByHandle({
+          data: {
+            handle: rivalHandle,
+            ...(activeProgress.profile.playerId
+              ? { currentPlayerId: activeProgress.profile.playerId }
+              : {}),
+          },
+        });
+        if (res.player) {
+          startRivalChallenge(res.player);
+        } else {
+          showToast(
+            res.status === "live"
+              ? `Could not find @${rivalHandle} online yet.`
+              : `Connect Supabase to load @${rivalHandle}'s live Ghost.`,
+          );
+        }
+      } catch {
+        showToast(`Could not load @${rivalHandle}'s Ghost right now.`);
+      }
+    },
+    [showToast, startRivalChallenge],
+  );
+
+  // Initial hydration, onboarding trigger, & deep-link handling (?r=... and ?rival=...)
   useEffect(() => {
     const utcDay = dailySeed();
     setToday(utcDay);
@@ -400,7 +623,12 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
 
     const params = new URLSearchParams(window.location.search);
     const code = initialReplayCode ?? params.get("r");
+    const rivalParam = initialRivalHandle ?? params.get("rival");
     const decoded = code ? decodeReplayCode(code) : null;
+
+    if (rivalParam) {
+      setPendingRivalHandle(rivalParam.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 14));
+    }
 
     if (decoded) {
       const timeline = buildReplayTimeline(
@@ -437,12 +665,33 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
       if (resumed) {
         setGame(resumed);
       } else {
-        setGame(createGame(`flow-${Date.now()}`, "flow", undefined, loadedPrefs.difficulty));
+        setGame(
+          createGame(`flow-${Date.now()}`, "flow", undefined, loadedPrefs.difficulty, {
+            playerBrain: loadedProgress.brain,
+          }),
+        );
       }
     }
 
+    // Show first-launch Profile Creator for brand-new users (unless watching a replay link)
+    if (!loadedProgress.profile.created && !loadedProgress.profile.guestSkipped && !decoded) {
+      setProfileSetupMode("onboarding");
+    } else if (rivalParam && !rivalDeepLinkHandledRef.current) {
+      rivalDeepLinkHandledRef.current = true;
+      void launchPendingRivalIfAny(rivalParam, loadedProgress);
+    }
+
+    // Background sync if user created a profile locally earlier and Supabase is now available
+    if (loadedProgress.profile.created && !loadedProgress.profile.onlineSynced) {
+      void syncProfileToSupabase(loadedProgress, {
+        handle: loadedProgress.profile.handle,
+        avatarGlyph: loadedProgress.profile.avatarGlyph,
+        avatarHue: loadedProgress.profile.avatarHue,
+        bio: loadedProgress.profile.bio,
+      });
+    }
+
     void registerOfflineApp();
-    void flushOfflineDailyQueue(loadedProgress);
 
     const onBeforeInstall = (event: Event) => {
       event.preventDefault();
@@ -450,19 +699,12 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
         setInstallPrompt(event as InstallPromptEvent);
       }
     };
-    const onOnline = () => {
-      if (progressRef.current) {
-        void flushOfflineDailyQueue(progressRef.current);
-      }
-    };
 
     window.addEventListener("beforeinstallprompt", onBeforeInstall);
-    window.addEventListener("online", onOnline);
     return () => {
       window.removeEventListener("beforeinstallprompt", onBeforeInstall);
-      window.removeEventListener("online", onOnline);
     };
-  }, [initialReplayCode, flushOfflineDailyQueue]);
+  }, [initialReplayCode, initialRivalHandle, launchPendingRivalIfAny, syncProfileToSupabase]);
 
   useEffect(() => {
     document.documentElement.dataset["theme"] = prefs.theme;
@@ -525,7 +767,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
     [showToast],
   );
 
-  // Easter Egg #5: Tap the top-left ECHO emblem 7 times cleanly to awaken the Secrets Tracker!
+  // Easter Egg #5: Tap top-left ECHO emblem 7 times
   const handleBrandTap = useCallback(() => {
     unlockAudio();
     const now = Date.now();
@@ -550,47 +792,8 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
     }
   }, [showToast]);
 
-  const startFreshRun = useCallback(
-    (
-      targetMode: Mode,
-      options?: {
-        seed?: string;
-        mutators?: Mutators;
-        difficulty?: Difficulty;
-        keepGhost?: boolean;
-      },
-    ) => {
-      if (summaryTimerRef.current) window.clearTimeout(summaryTimerRef.current);
-      setShowSummary(false);
-      setReplay(null);
-      if (!options?.keepGhost) setGhostRace(null);
-
-      runCounter.current += 1;
-      const utcDay = dailySeed();
-      setToday(utcDay);
-
-      const targetDiff = options?.difficulty ?? prefsRef.current.difficulty;
-      const seed =
-        options?.seed ??
-        (targetMode === "daily" ? utcDay : `${targetMode}-${Date.now()}-${runCounter.current}`);
-      const mutators =
-        targetMode === "lab"
-          ? (options?.mutators ?? progressRef.current?.labMutators ?? DEFAULT_MUTATORS)
-          : DEFAULT_MUTATORS;
-
-      const fresh = createGame(seed, targetMode, mutators, targetDiff);
-      setMode(targetMode);
-      setDifficulty(fresh.difficulty);
-      setGame(fresh);
-      setUndoStack([]);
-      setBursts([]);
-      saveActiveRun(fresh);
-    },
-    [],
-  );
-
   const switchMode = useCallback(
-    (nextMode: Mode) => {
+    (nextMode: Exclude<Mode, "rival">) => {
       if (nextMode === mode && !replay) {
         if (nextMode === "lab") setStudioTab("lab");
         return;
@@ -636,43 +839,112 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
     [mode, startFreshRun, updatePrefs],
   );
 
-  const submitVerifiedDaily = useCallback(
-    async (finishedGame: GameState, currentProgress: PlayerProgress) => {
-      const payload = {
-        seed: finishedGame.seed,
-        moves: finishedGame.moves,
-        handle: prefsRef.current.handle || "Wanderer",
-        clientId: currentProgress.clientId,
-      };
+  // Sync finished run + evolved Playstyle Brain to Supabase
+  const syncFinishedRunOnline = useCallback(
+    async (finishedGame: GameState, updatedProgress: PlayerProgress) => {
+      if (!updatedProgress.profile.created || finishedGame.turn === 0) return;
+
       try {
-        const res = await submitDailyRun({ data: payload });
-        if (res.accepted) {
-          setSummaryMeta((prev) => ({ ...prev, dailyResult: res }));
-          void queryClient.invalidateQueries({ queryKey: ["daily-leaderboard"] });
+        let activeProgress = updatedProgress;
+        if (!activeProgress.profile.playerId) {
+          const ensured = await syncProfileToSupabase(activeProgress, {
+            handle: activeProgress.profile.handle,
+            avatarGlyph: activeProgress.profile.avatarGlyph,
+            avatarHue: activeProgress.profile.avatarHue,
+            bio: activeProgress.profile.bio,
+          });
+          if (ensured.updatedProgress) {
+            activeProgress = ensured.updatedProgress;
+          }
         }
-      } catch {
-        const queued: PlayerProgress = {
-          ...currentProgress,
-          pendingDailySubmissions: [
-            ...currentProgress.pendingDailySubmissions.filter((p) => p.seed !== finishedGame.seed),
-            {
+
+        const tokenHash = await sha256Hex(activeProgress.profile.authToken);
+        const { level } = ghostLevelForBrain(activeProgress.brain);
+
+        // 1. Always push evolved Playstyle Brain so friends fight your latest habits
+        await syncPlayerBrainOnline({
+          data: {
+            clientId: activeProgress.clientId,
+            tokenHash,
+            brain: activeProgress.brain,
+            ghostLevel: level,
+            runsCount: Math.max(activeProgress.stats.runsPlayed, activeProgress.brain.runsAnalyzed),
+          },
+        });
+
+        // 2. Submit mode-specific verified leaderboard / rival record
+        if (finishedGame.mode === "daily") {
+          const res = await submitDailyRun({
+            data: {
               seed: finishedGame.seed,
               moves: finishedGame.moves,
-              handle: payload.handle,
-              score: finishedGame.score,
+              handle: activeProgress.profile.handle,
+              clientId: activeProgress.clientId,
+              tokenHash,
+              ...(activeProgress.profile.playerId
+                ? { playerId: activeProgress.profile.playerId }
+                : {}),
             },
-          ],
-        };
-        setProgress(queued);
-        saveProgress(queued);
+          });
+          if (res.accepted) {
+            setSummaryMeta((prev) => ({ ...prev, dailyResult: res }));
+            void queryClient.invalidateQueries({ queryKey: ["daily-leaderboard"] });
+          }
+        } else if (finishedGame.mode === "flow" && finishedGame.difficulty === "adaptive") {
+          const res = await submitAdaptiveRun({
+            data: {
+              clientId: activeProgress.clientId,
+              tokenHash,
+              seed: finishedGame.seed,
+              moves: finishedGame.moves,
+              brainSnapshot: finishedGame.playerBrainSnapshot,
+            },
+          });
+          if (res.accepted) {
+            void queryClient.invalidateQueries({ queryKey: ["adaptive-leaderboard"] });
+            void queryClient.invalidateQueries({ queryKey: ["online-players"] });
+          }
+        } else if (
+          finishedGame.mode === "rival" &&
+          finishedGame.rival &&
+          !finishedGame.rival.playerId.startsWith("local-")
+        ) {
+          const res = await submitRivalChallenge({
+            data: {
+              clientId: activeProgress.clientId,
+              tokenHash,
+              defenderId: finishedGame.rival.playerId,
+              seed: finishedGame.seed,
+              moves: finishedGame.moves,
+              playerBrainSnapshot: finishedGame.playerBrainSnapshot,
+              rival: finishedGame.rival,
+            },
+          });
+          if (res.accepted) {
+            void queryClient.invalidateQueries({ queryKey: ["online-players"] });
+            void queryClient.invalidateQueries({ queryKey: ["player-challenges"] });
+          }
+        }
+      } catch {
+        // Offline or Supabase unconfigured — local progress is already safely saved
       }
     },
-    [queryClient],
+    [queryClient, syncProfileToSupabase],
+  );
+
+  const anyModalOpen = Boolean(
+    studioTab ||
+    showGuide ||
+    onlineHubTab ||
+    profileSetupMode ||
+    inspectedProfile ||
+    showSummary ||
+    replay,
   );
 
   const performAction = useCallback(
     (action: Action) => {
-      if (studioTab || showGuide || showDailyBoard || showSummary || replay) return;
+      if (anyModalOpen) return;
       unlockAudio();
 
       const current = gameRef.current;
@@ -721,9 +993,17 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
         triggerShake();
       }
 
-      // Surface Phase Escalations & Secret Easter Eggs cleanly!
       const phaseEvt = next.lastEvents.find((e) => e.type === "phase_shift");
+      const adaptEvt = next.lastEvents.find((e) => e.type === "adaptation_shift");
+      const rivalEvt = next.lastEvents.find((e) => e.type === "rival_cracked");
       const secretEvt = next.lastEvents.find((e) => e.type === "secret");
+
+      if (rivalEvt && rivalEvt.type === "rival_cracked") {
+        playSecretFanfare(prefsRef.current.soundscape, prefsRef.current.sfxEnabled);
+        showToast(
+          `★ Cracked @${rivalEvt.handle}'s Ghost (${rivalEvt.targetScore} pts)! Keep pushing!`,
+        );
+      }
 
       if (progressRef.current) {
         const finished = next.status === "dead";
@@ -731,6 +1011,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
           progress: updated,
           newlyUnlocked,
           isNewBest,
+          insight,
         } = recordRunProgress(progressRef.current, next, finished);
         setProgress(updated);
 
@@ -746,9 +1027,14 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
         } else if (newlyUnlocked.length > 0 && !finished) {
           const themeName = THEMES.find((t) => t.id === newlyUnlocked[0])?.name ?? "New Theme";
           showToast(`Unlocked ${themeName} theme in Studio!`);
-        } else if (phaseEvt && phaseEvt.type === "phase_shift" && !finished) {
-          const desc =
-            phaseEvt.phase === 2
+        } else if (adaptEvt && adaptEvt.type === "adaptation_shift" && !finished && !rivalEvt) {
+          showToast(`Ghosts adapting · ${adaptEvt.stage} (${adaptEvt.pct}%)`);
+        } else if (phaseEvt && phaseEvt.type === "phase_shift" && !finished && !rivalEvt) {
+          const desc = next.hunterActive
+            ? phaseEvt.phase === 2
+              ? "Interceptor surges & lane-breaking monoliths active"
+              : "Full hunter squad coordinated pressure!"
+            : phaseEvt.phase === 2
               ? "Inverse echoes & monoliths awaken"
               : phaseEvt.phase === 3
                 ? "Swift surges & tighter cadence"
@@ -758,27 +1044,15 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
 
         if (finished) {
           clearActiveRun(next.mode, next.difficulty);
-          setSummaryMeta({ isNewBest, newlyUnlocked });
-          if (next.mode === "daily" && next.turn > 0) {
-            void submitVerifiedDaily(next, updated);
-          }
+          setSummaryMeta({ isNewBest, newlyUnlocked, insight });
+          void syncFinishedRunOnline(next, updated);
           summaryTimerRef.current = window.setTimeout(() => {
             setShowSummary(true);
           }, 450);
         }
       }
     },
-    [
-      studioTab,
-      showGuide,
-      showDailyBoard,
-      showSummary,
-      replay,
-      pushBurstsFromEvents,
-      triggerShake,
-      showToast,
-      submitVerifiedDaily,
-    ],
+    [anyModalOpen, pushBurstsFromEvents, triggerShake, showToast, syncFinishedRunOnline],
   );
 
   const handleRewind = useCallback(() => {
@@ -812,7 +1086,9 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
       if (event.key === "Escape") {
         setStudioTab(null);
         setShowGuide(false);
-        setShowDailyBoard(false);
+        setOnlineHubTab(null);
+        setInspectedProfile(null);
+        if (profileSetupMode === "edit") setProfileSetupMode(null);
         setShowSummary(false);
         setReplay(null);
         return;
@@ -827,10 +1103,10 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
 
       if (showSummary && (event.key === " " || event.key === "Enter")) {
         event.preventDefault();
-        startFreshRun(mode, { difficulty });
+        startFreshRun(mode, { difficulty, rival: gameRef.current.rival });
         return;
       }
-      if (studioTab || showGuide || showDailyBoard || replay) return;
+      if (anyModalOpen) return;
 
       if (event.key === "z" || event.key === "Z" || event.key === "Backspace") {
         event.preventDefault();
@@ -839,7 +1115,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
       }
       if (event.key === "r" || event.key === "R") {
         event.preventDefault();
-        startFreshRun(mode, { difficulty });
+        startFreshRun(mode, { difficulty, rival: gameRef.current.rival });
         return;
       }
 
@@ -855,10 +1131,8 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
     mode,
     difficulty,
     showSummary,
-    studioTab,
-    showGuide,
-    showDailyBoard,
-    replay,
+    anyModalOpen,
+    profileSetupMode,
     performAction,
     handleRewind,
     startFreshRun,
@@ -887,13 +1161,20 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
   };
 
   const startWatchReplay = useCallback((stateToWatch: GameState, label = "Your Run") => {
+    const opts: CreateGameOptions = {
+      playerBrain: stateToWatch.playerBrainSnapshot,
+      ...(stateToWatch.rival ? { rival: stateToWatch.rival } : {}),
+    };
     const payload: ReplayPayload = {
       mode: stateToWatch.mode,
       difficulty: stateToWatch.difficulty,
       seed: stateToWatch.seed,
       moves: stateToWatch.moves,
       mutators: stateToWatch.mutators,
-      ...(prefsRef.current.handle ? { handle: prefsRef.current.handle } : {}),
+      options: opts,
+      ...(progressRef.current?.profile.handle
+        ? { handle: progressRef.current.profile.handle }
+        : {}),
     };
     const frames = buildReplayTimeline(
       payload.seed,
@@ -901,10 +1182,40 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
       payload.mode,
       payload.mutators,
       payload.difficulty,
+      opts,
     );
     setShowSummary(false);
     setReplay({
       label,
+      frames,
+      index: 0,
+      playing: true,
+      sourcePayload: payload,
+    });
+  }, []);
+
+  const watchAdaptiveEntry = useCallback((entry: OnlineAdaptiveEntry) => {
+    const opts: CreateGameOptions = { playerBrain: entry.brainSnapshot };
+    const payload: ReplayPayload = {
+      mode: "flow",
+      difficulty: "adaptive",
+      seed: entry.seed,
+      moves: entry.moves,
+      mutators: DEFAULT_MUTATORS,
+      handle: entry.handle,
+      options: opts,
+    };
+    const frames = buildReplayTimeline(
+      entry.seed,
+      entry.moves,
+      "flow",
+      DEFAULT_MUTATORS,
+      "adaptive",
+      opts,
+    );
+    setMode("flow");
+    setReplay({
+      label: `@${entry.handle} · ${entry.score} pts`,
       frames,
       index: 0,
       playing: true,
@@ -930,7 +1241,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
     );
     setMode("daily");
     setReplay({
-      label: `${entry.handle} · ${entry.score} pts`,
+      label: `@${entry.handle} · ${entry.score} pts`,
       frames,
       index: 0,
       playing: true,
@@ -957,22 +1268,31 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
         mutators: DEFAULT_MUTATORS,
       });
       startFreshRun("daily", { seed: entry.seed, difficulty: "medium", keepGhost: true });
-      showToast(`Racing ${entry.handle}'s ghost (${entry.score} pts)`);
+      showToast(`Racing @${entry.handle}'s ghost (${entry.score} pts)`);
     },
     [startFreshRun, showToast],
   );
 
   const buildChallengeUrl = useCallback((stateToShare: GameState): string => {
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    const myHandle = progressRef.current?.profile.handle;
+    if (myHandle && (stateToShare.mode === "rival" || stateToShare.difficulty === "adaptive")) {
+      return `${origin}/?rival=${encodeURIComponent(myHandle)}`;
+    }
     const code = encodeReplayCode({
       mode: stateToShare.mode,
       difficulty: stateToShare.difficulty,
       seed: stateToShare.seed,
       moves: stateToShare.moves,
       mutators: stateToShare.mutators,
-      ...(prefsRef.current.handle ? { handle: prefsRef.current.handle } : {}),
+      ...(myHandle ? { handle: myHandle } : {}),
     });
-    const origin = typeof window !== "undefined" ? window.location.origin : "";
     return `${origin}/?r=${encodeURIComponent(code)}`;
+  }, []);
+
+  const buildRivalInviteUrl = useCallback((handle: string): string => {
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    return `${origin}/?rival=${encodeURIComponent(handle)}`;
   }, []);
 
   const copyText = async (text: string): Promise<boolean> => {
@@ -991,6 +1311,11 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
       return false;
     }
   };
+
+  const mySelfProfile = useMemo<OnlinePlayerProfile | null>(() => {
+    if (!progress) return null;
+    return buildLocalSelfAsOnlineProfile(progress);
+  }, [progress]);
 
   const displayedGame = replay ? (replay.frames[replay.index] ?? game) : game;
   const upcoming = upcomingEchoSpawn(displayedGame);
@@ -1013,13 +1338,19 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
     if (!progress) return 0;
     if (mode === "daily") return progress.bests.dailyByDate[today] ?? 0;
     if (mode === "lab") return progress.bests.lab;
+    if (mode === "rival") return displayedGame.rival?.targetScore ?? progress.bests.flow;
     return progress.bests.flowByDifficulty[difficulty] ?? progress.bests.flow;
-  }, [progress, mode, today, difficulty]);
+  }, [progress, mode, today, difficulty, displayedGame.rival]);
 
   const whisper = useMemo(() => {
     if (replay) return null;
     if (displayedGame.status === "dead") {
       return "Inspect the final board — tap Summary or Again anytime.";
+    }
+    if (displayedGame.mode === "rival" && displayedGame.rival) {
+      return displayedGame.rivalCracked
+        ? `You beat @${displayedGame.rival.handle}'s Ghost! Keep climbing!`
+        : `Break your habits to outplay @${displayedGame.rival.handle}'s Ghost Squad.`;
     }
     if (progress?.stats.onboardingCompleted) return null;
     if (displayedGame.turn === 0) {
@@ -1029,15 +1360,14 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
       return "Faint diamond = next signal. Tap your piece (or Space) to Pulse in place.";
     }
     if (displayedGame.turn < displayedGame.nextEchoSpawnTurn) {
-      return `Your first echo wakes in ${upcoming.turnsUntil} turn${upcoming.turnsUntil === 1 ? "" : "s"} at the dashed ring.`;
+      return `First Hunter Ghost wakes in ${upcoming.turnsUntil} turn${upcoming.turnsUntil === 1 ? "" : "s"} at the dashed ring.`;
     }
     if (displayedGame.turn < 15) {
-      return "Graze close past echoes to charge shields. Higher phases add swift echoes & monoliths.";
+      return "Ghosts learn your patterns & telegraph their next tile. Break your loop to juke them!";
     }
     return null;
   }, [replay, displayedGame, progress, upcoming.turnsUntil]);
 
-  // Show at most 7 resonance bars visually (scales smoothly for Hard's 7+ goal)
   const visibleResDots = Math.min(7, displayedGame.resonanceGoal);
   const filledResDots = Math.min(
     visibleResDots,
@@ -1045,6 +1375,14 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
       (displayedGame.resonance / Math.max(1, displayedGame.resonanceGoal)) * visibleResDots,
     ),
   );
+
+  const rivalProgressPct =
+    displayedGame.mode === "rival" && displayedGame.rival
+      ? Math.min(
+          100,
+          Math.round((displayedGame.score / Math.max(1, displayedGame.rival.targetScore)) * 100),
+        )
+      : 0;
 
   return (
     <div className="echo-shell" style={shellStyle}>
@@ -1099,10 +1437,48 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
           )}
           <button
             type="button"
+            className="profile-nav-btn"
+            aria-label={
+              progress?.profile.created
+                ? `Open @${progress.profile.handle}'s profile`
+                : "Create player profile"
+            }
+            title={
+              progress?.profile.created
+                ? `@${progress.profile.handle} · Ghost Brain & Profile`
+                : "Create your Echo Profile"
+            }
+            onClick={() => {
+              if (!progress) return;
+              if (progress.profile.created && mySelfProfile) {
+                setInspectedProfile(mySelfProfile);
+              } else {
+                setProfileSetupMode("onboarding");
+              }
+            }}
+          >
+            {progress?.profile.created ? (
+              <>
+                <AvatarSigil
+                  glyph={progress.profile.avatarGlyph}
+                  hue={progress.profile.avatarHue}
+                  size={24}
+                />
+                <span className="profile-nav-handle">@{progress.profile.handle}</span>
+              </>
+            ) : (
+              <>
+                <UserPlus size={16} color="var(--player)" />
+                <span className="profile-nav-handle">Profile</span>
+              </>
+            )}
+          </button>
+          <button
+            type="button"
             className="icon-btn"
-            aria-label="Daily board and streaks"
-            title="Daily board & streaks"
-            onClick={() => setShowDailyBoard(true)}
+            aria-label="Online Arena, Rivals, and Daily Leaderboard"
+            title="Online Arena & Rivals"
+            onClick={() => setOnlineHubTab("rivals")}
           >
             <Trophy size={18} />
           </button>
@@ -1212,49 +1588,105 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
           </div>
         )}
 
-        {/* Inline Difficulty Switcher (Flow) & Dynamic Wave Phase Badge */}
-        {!replay && (mode === "flow" || displayedGame.phase >= 2) && (
-          <div className="sub-strip">
-            {mode === "flow" ? (
-              <div className="diff-pills" role="group" aria-label="Difficulty">
-                {DIFFICULTIES.map((diff) => (
-                  <button
-                    key={diff}
-                    type="button"
-                    className={`diff-pill ${difficulty === diff ? `active ${diff}` : ""}`}
-                    aria-pressed={difficulty === diff}
-                    onClick={() => switchDifficulty(diff)}
-                  >
-                    {DIFFICULTY_CONFIGS[diff].label}
-                  </button>
-                ))}
+        {/* Rival Duel Active Banner */}
+        {!replay && displayedGame.mode === "rival" && displayedGame.rival && (
+          <div className={`rival-arena-bar ${displayedGame.rivalCracked ? "cracked" : ""}`}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+              <AvatarSigil
+                glyph={displayedGame.rival.avatarGlyph}
+                hue={displayedGame.rival.avatarHue}
+                size={28}
+              />
+              <div style={{ minWidth: 0 }}>
+                <div className="rival-bar-title">
+                  <Swords size={12} />
+                  vs @{displayedGame.rival.handle}&apos;s Ghost
+                  <span className="ghost-lv-pill sm">
+                    {ARCHETYPE_META[displayedGame.rival.archetype]?.shortName ?? "Rival"}
+                  </span>
+                </div>
+                <div className="rival-progress-track">
+                  <span style={{ width: `${rivalProgressPct}%` }} />
+                </div>
               </div>
-            ) : (
-              <span className="status-chip">
-                {DIFFICULTY_CONFIGS[displayedGame.difficulty].label}
+            </div>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+              <span className="rival-target-num">
+                {displayedGame.rivalCracked
+                  ? "★ CRACKED"
+                  : `${displayedGame.score}/${displayedGame.rival.targetScore}`}
               </span>
-            )}
-
-            {displayedGame.phase >= 2 && (
-              <span className="phase-badge">
-                <Zap size={12} />
-                Phase {displayedGame.phase} · {phaseName(displayedGame.phase)}
-              </span>
-            )}
+              <button
+                type="button"
+                className="mini-pill-btn"
+                aria-label="Exit rival challenge"
+                onClick={() => switchMode("flow")}
+              >
+                <X size={12} />
+              </button>
+            </div>
           </div>
         )}
+
+        {/* Inline Difficulty Switcher (Flow) & Live Adaptation Meter */}
+        {!replay &&
+          displayedGame.mode !== "rival" &&
+          (mode === "flow" || displayedGame.hunterActive || displayedGame.phase >= 2) && (
+            <div className="sub-strip">
+              {mode === "flow" ? (
+                <div className="diff-pills" role="group" aria-label="Difficulty">
+                  {DIFFICULTIES.map((diff) => (
+                    <button
+                      key={diff}
+                      type="button"
+                      className={`diff-pill ${difficulty === diff ? `active ${diff}` : ""}`}
+                      aria-pressed={difficulty === diff}
+                      onClick={() => switchDifficulty(diff)}
+                    >
+                      {DIFFICULTY_CONFIGS[diff].label}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <span className="status-chip">
+                  {displayedGame.hunterActive
+                    ? "Living Ghosts"
+                    : DIFFICULTY_CONFIGS[displayedGame.difficulty].label}
+                </span>
+              )}
+
+              <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                {displayedGame.hunterActive && (
+                  <span
+                    className={`adapt-badge ${displayedGame.adaptationPct >= 55 ? "hot" : ""}`}
+                    title="Live Ghost Adaptation — ghosts learn your habits as you play"
+                  >
+                    <Brain size={11} />
+                    {displayedGame.adaptationStage} · {displayedGame.adaptationPct}%
+                  </span>
+                )}
+                {displayedGame.phase >= 2 && (
+                  <span className="phase-badge">
+                    <Zap size={11} />P{displayedGame.phase} · {phaseName(displayedGame.phase)}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
 
         {/* Compact HUD Strip */}
         <div className="hud-strip">
           <div className="hud-score-block">
             <span className="hud-label">
-              {mode === "daily"
-                ? `Daily #${dailyNumber(today)}`
-                : mode === "zen"
-                  ? "Zen Flow"
-                  : mode === "lab"
-                    ? `Lab ${displayedGame.mutators.gridSize}×${displayedGame.mutators.gridSize}`
-                    : "Score"}
+              {mode === "rival" && displayedGame.rival
+                ? `Target ${displayedGame.rival.targetScore}`
+                : mode === "daily"
+                  ? `Daily #${dailyNumber(today)}`
+                  : mode === "zen"
+                    ? "Zen Flow"
+                    : mode === "lab"
+                      ? `Lab ${displayedGame.mutators.gridSize}×${displayedGame.mutators.gridSize}`
+                      : "Score"}
             </span>
             <div className="hud-score-row">
               <strong data-testid="game-score" className={`hud-score ${scorePop ? "pop" : ""}`}>
@@ -1347,7 +1779,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
             )}
             <div className="cadence-wrap">
               <div className="cadence-meta">
-                <span className="hud-label">Echo</span>
+                <span className="hud-label">{displayedGame.hunterActive ? "Hunter" : "Echo"}</span>
                 <span className="cadence-count">
                   {displayedGame.echoes.length}/{maxEchoes}
                 </span>
@@ -1376,7 +1808,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
           ) : (
             <div className="status-pills">
               <span className="status-chip">
-                Best <strong>{bestForMode}</strong>
+                {mode === "rival" ? "Target" : "Best"} <strong>{bestForMode}</strong>
               </span>
               <span className="status-chip" data-testid="game-turn">
                 Turn <strong>{displayedGame.turn}</strong>
@@ -1409,7 +1841,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
                 <button
                   type="button"
                   className="quick-action-btn"
-                  onClick={() => startFreshRun(mode, { difficulty })}
+                  onClick={() => startFreshRun(mode, { difficulty, rival: game.rival })}
                 >
                   <RotateCcw size={14} />
                   Again
@@ -1421,7 +1853,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
                   type="button"
                   className="quick-action-btn"
                   title="Restart run (R)"
-                  onClick={() => startFreshRun(mode, { difficulty })}
+                  onClick={() => startFreshRun(mode, { difficulty, rival: game.rival })}
                 >
                   <RotateCcw size={14} />
                   Reset
@@ -1482,7 +1914,154 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
         )}
       </main>
 
-      {/* Modals & Drawers */}
+      {/* First-Launch Profile Creation & Edit Modal */}
+      {profileSetupMode && progress && (
+        <ProfileSetupModal
+          mode={profileSetupMode}
+          initialProfile={progress.profile}
+          pendingRivalHandle={pendingRivalHandle}
+          onSaveProfile={async (draft) => {
+            const res = await syncProfileToSupabase(progress, draft);
+            if (!res.ok) {
+              return res.error ? { ok: false, error: res.error } : { ok: false };
+            }
+
+            const reaction = SECRET_HANDLE_REACTIONS[draft.handle.toLowerCase()];
+            setProfileSetupMode(null);
+            showToast(
+              reaction
+                ? `★ ${reaction}`
+                : profileSetupMode === "edit"
+                  ? `Profile updated as @${draft.handle}`
+                  : `Welcome @${draft.handle} — your Ghost is awake!`,
+            );
+            if (pendingRivalHandle && res.updatedProgress) {
+              rivalDeepLinkHandledRef.current = true;
+              void launchPendingRivalIfAny(pendingRivalHandle, res.updatedProgress);
+            }
+            return { ok: true };
+          }}
+          onRestoreSyncCode={async (syncCode) => {
+            const newClientId = createClientId();
+            const newAuthToken = createAuthToken();
+            const syncCodeHash = await sha256Hex(syncCode);
+            const newTokenHash = await sha256Hex(newAuthToken);
+
+            const res = await restoreProfileWithCode({
+              data: { syncCodeHash, newClientId, newTokenHash },
+            });
+            if (!res.ok || !res.profile) {
+              return { ok: false, error: res.error ?? "No profile matched that Sync Code." };
+            }
+            const restored = applyOnlineProfileToProgress(progress, res.profile, {
+              clientId: newClientId,
+              authToken: newAuthToken,
+              syncCode,
+            });
+            setProgress(restored);
+            updatePrefs({ handle: restored.profile.handle });
+            setProfileSetupMode(null);
+            showToast(`Restored @${restored.profile.handle} · Lv.${res.profile.ghostLevel} Ghost!`);
+            if (pendingRivalHandle) {
+              rivalDeepLinkHandledRef.current = true;
+              void launchPendingRivalIfAny(pendingRivalHandle, restored);
+            }
+            return { ok: true };
+          }}
+          onSkipGuest={() => {
+            const skipped: PlayerProgress = {
+              ...progress,
+              profile: { ...progress.profile, guestSkipped: true },
+            };
+            saveProgress(skipped);
+            setProgress(skipped);
+            setProfileSetupMode(null);
+            if (pendingRivalHandle) {
+              rivalDeepLinkHandledRef.current = true;
+              void launchPendingRivalIfAny(pendingRivalHandle, skipped);
+            }
+          }}
+          onClose={() => setProfileSetupMode(null)}
+        />
+      )}
+
+      {/* Full Player Profile & Ghost Brain Modal (Self or Any Rival) */}
+      {inspectedProfile && progress && (
+        <ProfileModal
+          profile={inspectedProfile}
+          isOwnProfile={
+            inspectedProfile.id === progress.profile.playerId ||
+            inspectedProfile.id.startsWith("local-")
+          }
+          syncCode={progress.profile.syncCode}
+          onlineSynced={progress.profile.onlineSynced}
+          challenges={challengesQuery.data?.challenges ?? []}
+          loadingChallenges={challengesQuery.isLoading}
+          onChallengeGhost={startRivalChallenge}
+          onShareGhostLink={(handle) => copyText(buildRivalInviteUrl(handle))}
+          onEditProfile={() => {
+            setInspectedProfile(null);
+            setProfileSetupMode("edit");
+          }}
+          onResetBrain={() => {
+            const resetProgress: PlayerProgress = {
+              ...progress,
+              brain: createDefaultBrain(),
+            };
+            saveProgress(resetProgress);
+            setProgress(resetProgress);
+            setInspectedProfile(buildLocalSelfAsOnlineProfile(resetProgress));
+            showToast("Ghost Brain reset — play fresh runs to re-train it!");
+          }}
+          onClose={() => setInspectedProfile(null)}
+        />
+      )}
+
+      {/* Online Arena Hub (Rivals, Global Hunt, Human-Only Daily) */}
+      {onlineHubTab && progress && mySelfProfile && (
+        <OnlineHubModal
+          initialTab={onlineHubTab}
+          seed={today}
+          myProfile={mySelfProfile}
+          hasCreatedProfile={progress.profile.created}
+          streakCurrent={progress.dailyStreak.current}
+          streakBest={progress.dailyStreak.best}
+          streakHistory={progress.dailyStreak.history}
+          myDailyBest={progress.bests.dailyByDate[today] ?? 0}
+          players={playersQuery.data?.players ?? []}
+          playersStatus={playersQuery.data?.status ?? dailyQuery.data?.status ?? "unconfigured"}
+          loadingPlayers={playersQuery.isLoading}
+          adaptiveRuns={adaptiveBoardQuery.data?.runs ?? []}
+          adaptiveStatus={
+            adaptiveBoardQuery.data?.status ?? dailyQuery.data?.status ?? "unconfigured"
+          }
+          loadingAdaptive={adaptiveBoardQuery.isLoading}
+          dailyLeaderboard={dailyQuery.data}
+          loadingDaily={dailyQuery.isLoading}
+          searchQuery={rivalSearch}
+          onSearchChange={setRivalSearch}
+          onInspectPlayer={(player) => {
+            setOnlineHubTab(null);
+            setInspectedProfile(player);
+          }}
+          onChallengePlayer={startRivalChallenge}
+          onWatchAdaptiveRun={watchAdaptiveEntry}
+          onWatchDailyEntry={watchDailyEntry}
+          onRaceDailyEntry={raceDailyEntry}
+          onShareInviteLink={() =>
+            copyText(
+              progress.profile.handle
+                ? buildRivalInviteUrl(progress.profile.handle)
+                : window.location.origin,
+            )
+          }
+          onOpenProfileSetup={() => setProfileSetupMode("onboarding")}
+          onPlayDaily={() => switchMode("daily")}
+          onClose={() => setOnlineHubTab(null)}
+        />
+      )}
+
+      {/* Studio Drawer */}
       {studioTab && progress && (
         <StudioDrawer
           initialTab={studioTab}
@@ -1508,31 +2087,14 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
 
       {showGuide && <GuideModal onClose={() => setShowGuide(false)} />}
 
-      {showDailyBoard && progress && (
-        <DailyBoardModal
-          seed={today}
-          streakCurrent={progress.dailyStreak.current}
-          streakBest={progress.dailyStreak.best}
-          streakHistory={progress.dailyStreak.history}
-          myBest={progress.bests.dailyByDate[today] ?? 0}
-          leaderboard={dailyQuery.data}
-          loading={dailyQuery.isLoading}
-          onWatchEntry={watchDailyEntry}
-          onRaceEntry={raceDailyEntry}
-          onPlayDaily={() => {
-            setShowDailyBoard(false);
-            switchMode("daily");
-          }}
-          onClose={() => setShowDailyBoard(false)}
-        />
-      )}
-
+      {/* Run Summary Sheet with Rival Verdict & AI Coach Insight */}
       {showSummary && game.status === "dead" && (
         <RunSummarySheet
           game={game}
           bestForMode={bestForMode}
           isNewBest={summaryMeta.isNewBest}
           newlyUnlocked={summaryMeta.newlyUnlocked}
+          insight={summaryMeta.insight ?? null}
           {...(summaryMeta.dailyResult?.percentile !== undefined
             ? { dailyPercentile: summaryMeta.dailyResult.percentile }
             : {})}
@@ -1542,7 +2104,7 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
           {...(summaryMeta.dailyResult?.totalRuns !== undefined
             ? { dailyTotal: summaryMeta.dailyResult.totalRuns }
             : {})}
-          onRestart={() => startFreshRun(mode, { difficulty })}
+          onRestart={() => startFreshRun(mode, { difficulty, rival: game.rival })}
           onWatchReplay={() => startWatchReplay(game)}
           onShareCard={() => {
             const card = buildShareCard(game, {
@@ -1557,9 +2119,17 @@ export function EchoGrid({ initialReplayCode }: { initialReplayCode?: string }) 
             return copyText(card);
           }}
           onCopyChallenge={() => copyText(buildChallengeUrl(game))}
-          onOpenDailyBoard={() => {
+          onOpenOnlineHub={() => {
             setShowSummary(false);
-            setShowDailyBoard(true);
+            setOnlineHubTab(game.mode === "daily" ? "daily" : "rivals");
+          }}
+          onOpenProfile={() => {
+            setShowSummary(false);
+            if (mySelfProfile) {
+              setInspectedProfile(mySelfProfile);
+            } else {
+              setProfileSetupMode("onboarding");
+            }
           }}
           onClose={() => setShowSummary(false)}
         />
