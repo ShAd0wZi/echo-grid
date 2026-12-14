@@ -164,18 +164,16 @@ describe("EchoGrid v2 — Profile Onboarding, Adaptive Hunter UI & Online Rivals
     expect(screen.getByText(/6×6 HABIT HEATMAP/i)).toBeInTheDocument();
   });
 
-  it("opens on Adaptive by default, switches Adaptive/Easy/Medium/Hard, and rewinds cleanly", async () => {
+  it("opens on Medium with no separate Adaptive mode or meter, switches Easy/Medium/Hard, and rewinds cleanly", async () => {
     renderApp();
     await skipOnboarding();
 
     expect(screen.getByRole("grid")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Adaptive" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    expect(screen.getByText(/Observing ·/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Medium" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: "Adaptive" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Observing ·/i)).not.toBeInTheDocument();
 
-    // Adaptive starts with 1 rewind
+    // Medium starts with 1 rewind
     fireEvent.keyDown(window, { key: " " });
     const rewindBtn = screen.getByRole("button", { name: /Rewind one turn \(1 left\)/i });
     expect(rewindBtn).not.toBeDisabled();

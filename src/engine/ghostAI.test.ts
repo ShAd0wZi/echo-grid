@@ -9,8 +9,13 @@ import {
   step,
   type Action,
 } from "./echoGrid";
-import { computeSquadProfile } from "./ghostAI";
-import { createDefaultBrain, type PlayerBrain, type RivalProfile } from "./playerModel";
+import { computeBackgroundPressure, computeSquadProfile } from "./ghostAI";
+import {
+  createDefaultBrain,
+  createLiveLearner,
+  type PlayerBrain,
+  type RivalProfile,
+} from "./playerModel";
 import { verifyRun } from "./replay";
 
 function makeCustomBrain(overrides: Partial<PlayerBrain["traits"]>): PlayerBrain {
@@ -42,13 +47,58 @@ function makeRival(handle: string, brain: PlayerBrain, targetScore = 40): RivalP
   };
 }
 
-describe("Living Hunter Ghost AI & Rival Playstyle Challenges", () => {
-  it("spawns coordinated telegraphed Hunter Ghosts that ramp adaptation and never clump", () => {
-    let state = createGame("hunter-coord", "flow", undefined, "adaptive");
-    expect(state.hunterActive).toBe(true);
-    expect(state.adaptationStage).toBe("Observing");
+describe("Background Learning Hunter Ghosts & Rival Challenges", () => {
+  it("silently scales difficulty pressure across Easy, Medium, and Hard according to play", () => {
+    const freshBrain = createDefaultBrain();
+    const learner = createLiveLearner();
 
-    // Play 30 safe greedy turns so multiple Living Hunter Ghosts spawn
+    const easyStart = computeBackgroundPressure({
+      difficulty: "easy",
+      turn: 5,
+      flow: 1,
+      signalsCollected: 1,
+      recentShieldBreak: false,
+      learner,
+      playerBrain: freshBrain,
+    });
+    const easyHot = computeBackgroundPressure({
+      difficulty: "easy",
+      turn: 30,
+      flow: 6,
+      signalsCollected: 8,
+      recentShieldBreak: false,
+      learner: { ...learner, predictability: 0.8 },
+      playerBrain: freshBrain,
+    });
+    const afterShieldHit = computeBackgroundPressure({
+      difficulty: "medium",
+      turn: 20,
+      flow: 1,
+      signalsCollected: 4,
+      recentShieldBreak: true,
+      learner,
+      playerBrain: freshBrain,
+    });
+    const hardStart = computeBackgroundPressure({
+      difficulty: "hard",
+      turn: 5,
+      flow: 1,
+      signalsCollected: 1,
+      recentShieldBreak: false,
+      learner,
+      playerBrain: freshBrain,
+    });
+
+    expect(easyHot.intensity).toBeGreaterThan(easyStart.intensity);
+    expect(easyHot.cadenceShift).toBe(-1); // silently tightens when cruising at ×6 Flow
+    expect(afterShieldHit.cadenceShift).toBe(1); // silently gives breathing room after shield break
+    expect(hardStart.intensity).toBeGreaterThan(easyStart.intensity);
+  });
+
+  it("spawns coordinated telegraphed Hunter Ghosts in standard Flow levels without clumping", () => {
+    let state = createGame("hunter-coord", "flow", undefined, "medium");
+    expect(state.hunterActive).toBe(true);
+
     for (let t = 0; t < 30 && state.status === "playing"; t++) {
       const dangers = getDangerMap(state);
       const target = state.signals[0]?.position;
@@ -73,7 +123,6 @@ describe("Living Hunter Ghost AI & Rival Playstyle Challenges", () => {
       const prevEchoes = state.echoes;
       state = step(state, chosen);
 
-      // Every surviving pre-existing hunter must have moved to its committed telegraphed tile
       for (const prev of prevEchoes) {
         const after = state.echoes.find((e) => e.id === prev.id);
         if (after && prev.next) {
@@ -81,30 +130,25 @@ describe("Living Hunter Ghost AI & Rival Playstyle Challenges", () => {
         }
       }
 
-      // Active hunter ghosts should commit distinct non-clumping next tiles
       if (state.echoes.length >= 2) {
         const nextKeys = state.echoes
           .map((e) => e.next2 ?? e.next)
           .filter(Boolean)
           .map((p) => `${p!.x},${p!.y}`);
-        const uniqueNext = new Set(nextKeys);
-        expect(uniqueNext.size).toBe(nextKeys.length);
+        expect(new Set(nextKeys).size).toBe(nextKeys.length);
       }
     }
 
     expect(state.echoes.length).toBeGreaterThanOrEqual(2);
     expect(state.echoes.every((e) => isHunterEchoKind(e.kind))).toBe(true);
     expect(state.echoes.every((e) => e.next !== null)).toBe(true);
-    expect(state.adaptationPeak).toBeGreaterThan(30);
 
-    // Deterministic replay verification must reproduce the exact same Adaptive score & moves!
-    const verified = verifyRun(state.seed, state.moves, "flow", DEFAULT_MUTATORS, "adaptive", {
+    const verified = verifyRun(state.seed, state.moves, "flow", DEFAULT_MUTATORS, "medium", {
       playerBrain: state.playerBrainSnapshot,
     });
     expect(verified.valid).toBe(true);
     expect(verified.score).toBe(state.score);
     expect(verified.turns).toBe(state.turn);
-    expect(verified.adaptationPeak).toBe(state.adaptationPeak);
   });
 
   it("maps distinct friend playstyles to distinct Rival Ghost Squad tactics and tracks Rival Victory", () => {
@@ -121,9 +165,8 @@ describe("Living Hunter Ghost AI & Rival Playstyle Challenges", () => {
     expect(sprinterSquad.cadenceOffset).toBeLessThan(tacticianSquad.cadenceOffset);
     expect(tacticianSquad.roleWeights.herder).toBeGreaterThan(sprinterSquad.roleWeights.herder);
 
-    // Launch Rival mode against Sprinter friend with an achievable target score
     const rival = makeRival("Maya", sprinterBrain, 25);
-    let state = createGame("rival-duel-1", "rival", undefined, "adaptive", { rival });
+    let state = createGame("rival-duel-1", "rival", undefined, "medium", { rival });
     expect(state.mode).toBe("rival");
     expect(state.rival?.handle).toBe("Maya");
     expect(state.rivalCracked).toBe(false);
@@ -147,8 +190,7 @@ describe("Living Hunter Ghost AI & Rival Playstyle Challenges", () => {
 
     expect(state.rivalCracked).toBe(true);
 
-    // Verify Rival challenge run deterministically
-    const verified = verifyRun(state.seed, state.moves, "rival", DEFAULT_MUTATORS, "adaptive", {
+    const verified = verifyRun(state.seed, state.moves, "rival", DEFAULT_MUTATORS, "medium", {
       playerBrain: state.playerBrainSnapshot,
       rival,
     });

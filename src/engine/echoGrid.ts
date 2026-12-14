@@ -1,12 +1,11 @@
 import { selectAdaptiveMonolithCandidate, selectAdaptiveSignalCandidate } from "./director";
 import {
-  computeAdaptationStatus,
+  computeBackgroundPressure,
   computeSquadProfile,
   getTopPredictedAction,
   pickHunterSpawnTile,
   planHunterSquadMoves,
   selectNextHunterRole,
-  type AdaptationStage,
   type HunterEchoInput,
   type HunterIntent,
   type HunterRole,
@@ -36,7 +35,7 @@ export const OVERDRIVE_FLOW = 5;
 
 export type GridSize = 5 | 6 | 7;
 export type Mode = "flow" | "daily" | "zen" | "lab" | "rival";
-export type Difficulty = "adaptive" | "easy" | "medium" | "hard";
+export type Difficulty = "easy" | "medium" | "hard";
 export type Direction = "U" | "D" | "L" | "R";
 export type Action = Direction | "P";
 export type EchoKind =
@@ -65,10 +64,29 @@ export type DifficultyConfig = {
 };
 
 export const DIFFICULTY_CONFIGS: Record<Difficulty, DifficultyConfig> = {
-  adaptive: {
-    id: "adaptive",
-    label: "Adaptive",
-    tagline: "Living hunter ghosts learn your habits and coordinate to stop you",
+  easy: {
+    id: "easy",
+    label: "Easy",
+    tagline: "Gentle start, generous shields — ghosts learn and warm up as you flow",
+    initialShields: 2,
+    maxShields: 3,
+    initialRewinds: 3,
+    baseEchoInterval: 9,
+    minEchoInterval: 7,
+    baseMaxEchoes: 5,
+    lateMaxEchoes: 7,
+    baseResonanceGoal: 3,
+    resonanceStep: 1,
+    prismCadence: 5,
+    parGrace: 2,
+    twistStartSignal: 8,
+    monolithMax: 1,
+    scoreMultiplier: 1,
+  },
+  medium: {
+    id: "medium",
+    label: "Medium",
+    tagline: "Balanced hunting pace, lane-breaking monoliths & dynamic tension",
     initialShields: 1,
     maxShields: 2,
     initialRewinds: 1,
@@ -78,66 +96,28 @@ export const DIFFICULTY_CONFIGS: Record<Difficulty, DifficultyConfig> = {
     lateMaxEchoes: 8,
     baseResonanceGoal: 4,
     resonanceStep: 2,
-    prismCadence: 5,
-    parGrace: 1,
-    twistStartSignal: 3,
-    monolithMax: 2,
-    scoreMultiplier: 1.35,
-  },
-  easy: {
-    id: "easy",
-    label: "Easy",
-    tagline: "Chill rhythm, generous shields & gentle late twists",
-    initialShields: 2,
-    maxShields: 3,
-    initialRewinds: 3,
-    baseEchoInterval: 9,
-    minEchoInterval: 8,
-    baseMaxEchoes: 6,
-    lateMaxEchoes: 7,
-    baseResonanceGoal: 3,
-    resonanceStep: 1,
-    prismCadence: 5,
-    parGrace: 2,
-    twistStartSignal: 12,
-    monolithMax: 0,
-    scoreMultiplier: 1,
-  },
-  medium: {
-    id: "medium",
-    label: "Medium",
-    tagline: "Escalating echoes, shifting monoliths & real tension",
-    initialShields: 1,
-    maxShields: 2,
-    initialRewinds: 1,
-    baseEchoInterval: 8,
-    minEchoInterval: 6,
-    baseMaxEchoes: 7,
-    lateMaxEchoes: 9,
-    baseResonanceGoal: 5,
-    resonanceStep: 2,
     prismCadence: 6,
     parGrace: 1,
-    twistStartSignal: 5,
+    twistStartSignal: 4,
     monolithMax: 1,
     scoreMultiplier: 1.25,
   },
   hard: {
     id: "hard",
     label: "Hard",
-    tagline: "Zero starting shields, swift & inverse echoes, dual monoliths",
+    tagline: "Zero starting shields, relentless habit hunters & dual monoliths",
     initialShields: 0,
     maxShields: 1,
     initialRewinds: 0,
     baseEchoInterval: 7,
     minEchoInterval: 5,
-    baseMaxEchoes: 8,
-    lateMaxEchoes: 11,
-    baseResonanceGoal: 7,
+    baseMaxEchoes: 7,
+    lateMaxEchoes: 10,
+    baseResonanceGoal: 6,
     resonanceStep: 3,
-    prismCadence: 8,
+    prismCadence: 7,
     parGrace: 1,
-    twistStartSignal: 3,
+    twistStartSignal: 2,
     monolithMax: 2,
     scoreMultiplier: 1.6,
   },
@@ -149,7 +129,6 @@ export type Mutators = {
   mirrorEcho: boolean;
   twinSignals: boolean;
   purist: boolean;
-  hunterAi?: boolean;
 };
 
 export const DEFAULT_MUTATORS: Mutators = {
@@ -158,7 +137,6 @@ export const DEFAULT_MUTATORS: Mutators = {
   mirrorEcho: false,
   twinSignals: false,
   purist: false,
-  hunterAi: false,
 };
 
 export const MAX_ECHOES_BY_SIZE: Record<GridSize, number> = {
@@ -184,11 +162,11 @@ export type Echo = {
   delay: number;
   historyIndex: number;
   stepDir: 1 | -1;
-  swiftCharge: number; // 0..2/3; on surge -> takes 2 steps!
+  swiftCharge: number;
   position: Point;
   previous: Point | null;
   next: Point | null;
-  next2: Point | null; // telegraphed 2nd step for Swift / Interceptor surge turns
+  next2: Point | null;
   bornTurn: number;
   mirrored: boolean;
   intent?: HunterIntent;
@@ -225,7 +203,6 @@ export type StepEvent =
   | { type: "monolith_spawn"; at: Point }
   | { type: "monolith_fade"; at: Point }
   | { type: "phase_shift"; phase: number; name: string }
-  | { type: "adaptation_shift"; stage: AdaptationStage; pct: number }
   | { type: "rival_cracked"; handle: string; targetScore: number }
   | { type: "shield_gain"; shields: number }
   | { type: "harmony_surge"; at: Point; points: number }
@@ -249,8 +226,7 @@ export type GameState = {
   rival: RivalProfile | null;
   rivalCracked: boolean;
   liveLearner: LiveRunLearner;
-  adaptationPct: number;
-  adaptationStage: AdaptationStage;
+  /** Internal background intensity peak (0..100) for player analytics & brain training */
   adaptationPeak: number;
   turn: number;
   player: Point;
@@ -326,17 +302,13 @@ export function isHunterEchoKind(kind: EchoKind): kind is HunterRole {
   return kind === "stalker" || kind === "predictor" || kind === "interceptor" || kind === "herder";
 }
 
-export function isHunterModeActive(
-  mode: Mode,
-  difficulty: Difficulty,
-  mutators: Mutators,
-): boolean {
-  if (mode === "zen") return false;
-  if (mode === "rival") return true;
-  if (mode === "daily") return true;
-  if (difficulty === "adaptive") return true;
-  if (mode === "lab" && Boolean(mutators.hunterAi)) return true;
-  return false;
+/**
+ * In ALL competitive levels and modes (Easy, Medium, Hard, Daily, Lab, Rival),
+ * every ghost silently learns from the player and adapts in the background.
+ * Only Zen stays purely calm/passive.
+ */
+export function isHunterModeActive(mode: Mode): boolean {
+  return mode !== "zen";
 }
 
 export function sameTile(a: Point, b: Point): boolean {
@@ -379,14 +351,8 @@ export function mulberry32(seed: number): () => number {
 
 export function effectiveDifficulty(mode: Mode, requested?: Difficulty): Difficulty {
   if (mode === "zen") return "easy";
-  if (mode === "daily") return "medium";
-  if (mode === "rival") return "adaptive";
-  if (
-    requested === "adaptive" ||
-    requested === "easy" ||
-    requested === "medium" ||
-    requested === "hard"
-  ) {
+  if (mode === "daily" || mode === "rival") return "medium";
+  if (requested === "easy" || requested === "medium" || requested === "hard") {
     return requested;
   }
   return "medium";
@@ -403,7 +369,6 @@ export function normalizeMutators(mode: Mode, partial?: Partial<Mutators>): Muta
     mirrorEcho: Boolean(partial?.mirrorEcho),
     twinSignals: Boolean(partial?.twinSignals),
     purist: Boolean(partial?.purist),
-    hunterAi: Boolean(partial?.hunterAi),
   };
 }
 
@@ -413,8 +378,7 @@ export function isStandardMutators(mutators: Mutators): boolean {
     !mutators.wrapGrid &&
     !mutators.mirrorEcho &&
     !mutators.twinSignals &&
-    !mutators.purist &&
-    !mutators.hunterAi
+    !mutators.purist
   );
 }
 
@@ -469,22 +433,6 @@ export function currentMaxEchoes(
   const phase = phaseForState(signalsCollected, difficulty, mode);
   const base = phase >= 3 ? cfg.lateMaxEchoes : cfg.baseMaxEchoes;
   return Math.max(3, base + sizeOffset);
-}
-
-function nextSpawnEchoKind(
-  spawnCount: number,
-  signalsCollected: number,
-  difficulty: Difficulty,
-  mode: Mode,
-): EchoKind {
-  if (mode === "zen") return "standard";
-  const cfg = DIFFICULTY_CONFIGS[difficulty];
-  if (signalsCollected < cfg.twistStartSignal) return "standard";
-  const mod = difficulty === "hard" ? 3 : 4;
-  const slot = spawnCount % mod;
-  if (slot === 1) return "inverse";
-  if (slot === 2 && signalsCollected >= cfg.twistStartSignal + 2) return "swift";
-  return "standard";
 }
 
 function seededGridOrder(seed: string, streamIndex: number, gridSize: GridSize): Point[] {
@@ -762,7 +710,6 @@ function pickMonolithTile(
   const valid: Point[] = [];
   for (const pt of order) {
     if (occupied.some((o) => sameTile(o, pt))) continue;
-    // Keep at least distance 2 from the player so monolith never spawns right under their nose
     if (distance(pt, player, mutators.gridSize, mutators.wrapGrid) < 2) continue;
     const candidateBlocked = [...existingMonoliths.map((m) => m.position), pt];
     if (isGridConnectedWithout(candidateBlocked, mutators.gridSize, mutators.wrapGrid)) {
@@ -823,7 +770,6 @@ function findNextDelaySlot(
       return { delay, fadeEcho };
     }
   }
-  // Fallback: odd/fresh offset inside history
   for (let delay = 5; delay <= nextTurn; delay += 2) {
     if (!usedDelays.has(delay)) {
       return { delay, fadeEcho };
@@ -839,7 +785,21 @@ export function upcomingEchoSpawn(state: GameState): UpcomingSpawn {
   const squadProfile = state.hunterActive
     ? computeSquadProfile(effectiveBrain, state.rival?.brain)
     : null;
-  const cadenceOffset = state.mode === "rival" && squadProfile ? squadProfile.cadenceOffset : 0;
+  const pressure = state.hunterActive
+    ? computeBackgroundPressure({
+        difficulty: state.difficulty,
+        turn: state.turn,
+        flow: state.flow,
+        signalsCollected: state.signalsCollected,
+        recentShieldBreak: false,
+        learner: state.liveLearner,
+        playerBrain: state.playerBrainSnapshot,
+        ...(state.rival ? { rivalGhostLevel: state.rival.ghostLevel } : {}),
+      })
+    : null;
+  const cadenceOffset =
+    (state.mode === "rival" && squadProfile ? squadProfile.cadenceOffset : 0) +
+    (pressure ? pressure.cadenceShift : 0);
 
   const interval = currentEchoInterval(
     state.difficulty,
@@ -866,6 +826,7 @@ export function upcomingEchoSpawn(state: GameState): UpcomingSpawn {
       existingRoles,
       squadProfile,
       signalsCollected: state.signalsCollected,
+      difficulty: state.difficulty,
       isRivalMode: state.mode === "rival",
     });
     const tile = pickHunterSpawnTile({
@@ -884,12 +845,6 @@ export function upcomingEchoSpawn(state: GameState): UpcomingSpawn {
     return { turnsUntil, interval, tile, delay, kind: role };
   }
 
-  const kind = nextSpawnEchoKind(
-    state.echoSpawnCount + 1,
-    state.signalsCollected,
-    state.difficulty,
-    state.mode,
-  );
   const spawnHistoryIndex = Math.max(0, spawnTurn - delay);
   const rawTile = state.history[spawnHistoryIndex];
   const tile = rawTile
@@ -897,7 +852,7 @@ export function upcomingEchoSpawn(state: GameState): UpcomingSpawn {
       ? mirrorPoint(rawTile, state.mutators.gridSize)
       : rawTile
     : null;
-  return { turnsUntil, interval, tile, delay, kind };
+  return { turnsUntil, interval, tile, delay, kind: "standard" };
 }
 
 function cornerBit(point: Point, gridSize: GridSize): number {
@@ -918,9 +873,9 @@ export function createGame(
 ): GameState {
   const mutators = normalizeMutators(mode, mutatorOverrides);
   const difficulty = effectiveDifficulty(mode, difficultyOverride);
-  const hunterActive = isHunterModeActive(mode, difficulty, mutators);
+  const hunterActive = isHunterModeActive(mode);
 
-  // Daily ALWAYS uses a clean neutral prior so every human starts on the exact same board!
+  // Daily starts from a clean neutral prior so every player starts on the exact same fair board
   const playerBrainSnapshot =
     mode === "daily" ? createDefaultBrain() : sanitizeBrain(options?.playerBrain);
   const rival: RivalProfile | null =
@@ -985,15 +940,18 @@ export function createGame(
   const initialCadence = currentEchoInterval(difficulty, 0, mode, cadenceOffset);
 
   const liveLearner = createLiveLearner();
-  const initialAdapt = hunterActive
-    ? computeAdaptationStatus({
+  const initialPressure = hunterActive
+    ? computeBackgroundPressure({
+        difficulty,
         turn: 0,
         flow: 1,
+        signalsCollected: 0,
+        recentShieldBreak: false,
         learner: liveLearner,
         playerBrain: playerBrainSnapshot,
         ...(rival ? { rivalGhostLevel: rival.ghostLevel } : {}),
       })
-    : { pct: 0, stage: "Observing" as AdaptationStage };
+    : null;
 
   return {
     seed,
@@ -1005,9 +963,7 @@ export function createGame(
     rival,
     rivalCracked: false,
     liveLearner,
-    adaptationPct: initialAdapt.pct,
-    adaptationStage: initialAdapt.stage,
-    adaptationPeak: initialAdapt.pct,
+    adaptationPeak: initialPressure ? Math.round(initialPressure.intensity * 100) : 0,
     turn: 0,
     player,
     history,
@@ -1099,7 +1055,6 @@ export function step(state: GameState, action: Action): GameState {
     events.push({ type: "move", from: state.player, to: nextPlayer, direction: action });
   }
 
-  // Pre-move nearest echo context & prediction check (for live player learning)
   let nearestPreEchoPos: Point | null = null;
   let nearestPreEchoDist = Infinity;
   for (const e of state.echoes) {
@@ -1129,13 +1084,12 @@ export function step(state: GameState, action: Action): GameState {
         })
       : null;
 
-  // 1. Advance existing echoes (Classic tape echoes OR committed Living Hunter Ghosts!)
+  // 1. Advance existing ghosts (committed Living Hunter Ghosts in all levels; calm trails in Zen)
   const swiftMidpoints = new Map<number, Point>();
   let activeEchoes: Echo[] = state.echoes.map((echo) => {
     if (isHunterEchoKind(echo.kind)) {
       const prevTrail = echo.trail ?? [];
       if (echo.next && echo.next2) {
-        // Charged Interceptor 2-step surge along its telegraphed path
         swiftMidpoints.set(echo.id, echo.next);
         return {
           ...echo,
@@ -1160,60 +1114,51 @@ export function step(state: GameState, action: Action): GameState {
       };
     }
 
-    // Classic history-replaying echo
     const maxIndex = Math.max(0, nextHistory.length - 1);
     const s1 = advanceEchoHistory(echo.historyIndex, echo.stepDir, maxIndex);
     const pos1 = pointAtHistory(nextHistory, s1.index, echo.mirrored, gridSize) ?? nextPlayer;
-
-    let finalIdx = s1.index;
-    let finalDir = s1.stepDir;
-    let finalPos = pos1;
-    let nextCharge = echo.swiftCharge;
-
-    if (echo.kind === "swift") {
-      if (echo.swiftCharge === 2) {
-        swiftMidpoints.set(echo.id, pos1);
-        const s2 = advanceEchoHistory(s1.index, s1.stepDir, maxIndex);
-        finalIdx = s2.index;
-        finalDir = s2.stepDir;
-        finalPos = pointAtHistory(nextHistory, s2.index, echo.mirrored, gridSize) ?? pos1;
-        nextCharge = 0;
-      } else {
-        nextCharge = echo.swiftCharge + 1;
-      }
-    }
-
     const previews = computeEchoPreviews(
       nextHistory,
-      finalIdx,
-      finalDir,
+      s1.index,
+      s1.stepDir,
       echo.kind,
-      nextCharge,
+      0,
       echo.mirrored,
       gridSize,
     );
-
     return {
       ...echo,
-      historyIndex: finalIdx,
-      stepDir: finalDir,
-      swiftCharge: nextCharge,
+      historyIndex: s1.index,
+      stepDir: s1.stepDir,
       previous: echo.position,
-      position: finalPos,
+      position: pos1,
       next: previews.next,
       next2: previews.next2,
     };
   });
 
-  // 2. Spawn a new echo on dynamic cadence beats
+  // 2. Spawn a new ghost on dynamically scaled cadence beats
   let nextEchoId = state.nextEchoId;
   let nextEchoSpawnTurn = state.nextEchoSpawnTurn;
   let echoSpawnCount = state.echoSpawnCount;
   const squadProfilePre = state.hunterActive
     ? computeSquadProfile(preEffectiveBrain, state.rival?.brain)
     : null;
+  const prePressure = state.hunterActive
+    ? computeBackgroundPressure({
+        difficulty: state.difficulty,
+        turn: nextTurn,
+        flow: state.flow,
+        signalsCollected: state.signalsCollected,
+        recentShieldBreak: false,
+        learner: state.liveLearner,
+        playerBrain: state.playerBrainSnapshot,
+        ...(state.rival ? { rivalGhostLevel: state.rival.ghostLevel } : {}),
+      })
+    : null;
   const cadenceOffset =
-    state.mode === "rival" && squadProfilePre ? squadProfilePre.cadenceOffset : 0;
+    (state.mode === "rival" && squadProfilePre ? squadProfilePre.cadenceOffset : 0) +
+    (prePressure ? prePressure.cadenceShift : 0);
 
   if (nextTurn >= state.nextEchoSpawnTurn) {
     const interval = currentEchoInterval(
@@ -1245,6 +1190,7 @@ export function step(state: GameState, action: Action): GameState {
         existingRoles,
         squadProfile: squadProfilePre,
         signalsCollected: state.signalsCollected,
+        difficulty: state.difficulty,
         isRivalMode: state.mode === "rival",
       });
       const spawnPos = pickHunterSpawnTile({
@@ -1288,32 +1234,24 @@ export function step(state: GameState, action: Action): GameState {
       nextEchoSpawnTurn = nextTurn + interval;
       events.push({ type: "echo_spawn", at: spawnPos, echoId: born.id, kind: role });
     } else {
-      const kind = nextSpawnEchoKind(
-        echoSpawnCount,
-        state.signalsCollected,
-        state.difficulty,
-        state.mode,
-      );
       const spawnIdx = Math.max(0, nextTurn - delay);
-      const initialDir: 1 | -1 = kind === "inverse" && spawnIdx > 0 ? -1 : 1;
       const spawnPos =
         pointAtHistory(nextHistory, spawnIdx, mirrorEcho, gridSize) ?? nextHistory[0] ?? nextPlayer;
       const previews = computeEchoPreviews(
         nextHistory,
         spawnIdx,
-        initialDir,
-        kind,
+        1,
+        "standard",
         0,
         mirrorEcho,
         gridSize,
       );
-
       const born: Echo = {
         id: nextEchoId,
-        kind,
+        kind: "standard",
         delay,
         historyIndex: spawnIdx,
-        stepDir: initialDir,
+        stepDir: 1,
         swiftCharge: 0,
         position: spawnPos,
         previous: null,
@@ -1325,7 +1263,7 @@ export function step(state: GameState, action: Action): GameState {
       nextEchoId += 1;
       activeEchoes.push(born);
       nextEchoSpawnTurn = nextTurn + interval;
-      events.push({ type: "echo_spawn", at: spawnPos, echoId: born.id, kind });
+      events.push({ type: "echo_spawn", at: spawnPos, echoId: born.id, kind: "standard" });
     }
   }
 
@@ -1401,7 +1339,6 @@ export function step(state: GameState, action: Action): GameState {
         });
       }
     } else if (first) {
-      // Classify death cause accurately for player coaching & Ghost AI blind-spot learning
       let deathCause: DeathCause = "direct";
       if (first.swap) {
         deathCause = "swap";
@@ -1413,7 +1350,6 @@ export function step(state: GameState, action: Action): GameState {
       } else if (first.echo.kind === "inverse") {
         deathCause = "inverse";
       } else {
-        // Check if player was cornered (at corner/edge with multiple adjacent threats)
         const isCorner =
           (state.player.x === 0 || state.player.x === gridSize - 1) &&
           (state.player.y === 0 || state.player.y === gridSize - 1);
@@ -1464,7 +1400,7 @@ export function step(state: GameState, action: Action): GameState {
       };
     }
   } else {
-    // 4. Echo Graze detection (near-miss adjacency or clean slipstream)
+    // 4. Echo Graze detection
     for (const echo of activeEchoes) {
       if (turnGrazes >= 2) break;
       const nowAdj = distance(nextPlayer, echo.position, gridSize, wrapGrid) === 1;
@@ -1510,7 +1446,7 @@ export function step(state: GameState, action: Action): GameState {
     }
   }
 
-  // 5. Secret Easter Eggs: Konami moves, Zen Stillness (5 Pulses), & Four Corners Tour
+  // 5. Secret Easter Eggs
   const pulseStreak = action === "P" ? state.pulseStreak + 1 : 0;
   if (pulseStreak >= 5 && !secretsTriggered.includes("stillness")) {
     resonance = Math.min(resonanceGoal - 1, resonance + 1);
@@ -1640,7 +1576,6 @@ export function step(state: GameState, action: Action): GameState {
     }
   }
 
-  // Check Rival Victory!
   let rivalCracked = state.rivalCracked;
   if (state.mode === "rival" && state.rival && !rivalCracked && score >= state.rival.targetScore) {
     rivalCracked = true;
@@ -1651,7 +1586,7 @@ export function step(state: GameState, action: Action): GameState {
     });
   }
 
-  // 8. Update Live In-Run Learner & Adaptation Meter
+  // 8. Silent background learning & dynamic difficulty pressure update
   const nextLearner = recordLiveStep(state.liveLearner, {
     prevPlayer: state.player,
     nextPlayer,
@@ -1665,33 +1600,27 @@ export function step(state: GameState, action: Action): GameState {
   });
 
   const effectiveBrain = computeEffectiveBrain(state.playerBrainSnapshot, nextLearner);
-  const nextAdapt = state.hunterActive
-    ? computeAdaptationStatus({
+  const nextPressure = state.hunterActive
+    ? computeBackgroundPressure({
+        difficulty: state.difficulty,
         turn: nextTurn,
         flow,
+        signalsCollected,
+        recentShieldBreak,
         learner: nextLearner,
         playerBrain: state.playerBrainSnapshot,
         ...(state.rival ? { rivalGhostLevel: state.rival.ghostLevel } : {}),
       })
-    : { pct: 0, stage: "Observing" as AdaptationStage };
+    : { intensity: 0, cadenceShift: 0, predictionWeight: 0 };
 
-  const adaptationPeak = Math.max(state.adaptationPeak, nextAdapt.pct);
-  if (state.hunterActive && nextAdapt.stage !== state.adaptationStage && nextTurn >= 8) {
-    events.push({
-      type: "adaptation_shift",
-      stage: nextAdapt.stage,
-      pct: nextAdapt.pct,
-    });
-  }
+  const adaptationPeak = Math.max(state.adaptationPeak, Math.round(nextPressure.intensity * 100));
 
-  // Check phase escalation (Drift -> Surge -> Fracture -> Crescendo)
   const nextPhase = phaseForState(signalsCollected, state.difficulty, state.mode);
   if (nextPhase > state.phase) {
     events.push({ type: "phase_shift", phase: nextPhase, name: phaseName(nextPhase) });
   }
 
-  // Schedule a new telegraphed Shifting Monolith
-  const monolithTriggerMod = state.hunterActive ? 5 : 6;
+  const monolithTriggerMod = state.difficulty === "hard" ? 5 : 6;
   const monolithAllowed =
     state.mode !== "zen" &&
     cfg.monolithMax > 0 &&
@@ -1737,8 +1666,6 @@ export function step(state: GameState, action: Action): GameState {
       }
     : undefined;
 
-  // Plan Hunter Ghost committed next moves AFTER monoliths & before signal placement
-  // (using provisional active signal list, then re-plan if signals changed cleanly)
   const runHunterPlanning = (sigs: Signal[], previewSig: Point | null) => {
     if (!state.hunterActive) return;
     const hunterInputs: HunterEchoInput[] = [];
@@ -1771,8 +1698,9 @@ export function step(state: GameState, action: Action): GameState {
       learner: nextLearner,
       effectiveBrain,
       squadProfile,
-      adaptationPct: nextAdapt.pct,
+      pressure: nextPressure,
       phase: nextPhase,
+      difficulty: state.difficulty,
       isRivalMode: state.mode === "rival",
     });
 
@@ -1788,7 +1716,6 @@ export function step(state: GameState, action: Action): GameState {
     });
   };
 
-  // Preliminary hunter projection so newly spawned signals stay fair & safe
   runHunterPlanning(remainingSignals, nextSignal);
 
   const previewStateForUpcoming: GameState = {
@@ -1878,7 +1805,6 @@ export function step(state: GameState, action: Action): GameState {
     signalStreamIndex += 1;
   }
 
-  // Finalize committed Hunter moves with the newly spawned active signal so Interceptors lock onto it!
   if (signalsChanged && state.hunterActive) {
     runHunterPlanning(remainingSignals, nextSignal);
   }
@@ -1887,8 +1813,6 @@ export function step(state: GameState, action: Action): GameState {
     ...state,
     rivalCracked,
     liveLearner: nextLearner,
-    adaptationPct: nextAdapt.pct,
-    adaptationStage: nextAdapt.stage,
     adaptationPeak,
     turn: nextTurn,
     player: nextPlayer,

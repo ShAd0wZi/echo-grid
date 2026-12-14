@@ -193,7 +193,7 @@ const ACTIVE_RUN_PREFIX = "echo-grid:v2:active:";
 const DEFAULT_PREFS: Preferences = {
   theme: "obsidian",
   soundscape: "kalimba",
-  difficulty: "adaptive",
+  difficulty: "medium",
   sfxEnabled: true,
   ambientEnabled: false,
   hapticsEnabled: true,
@@ -278,7 +278,7 @@ function defaultProgress(): PlayerProgress {
     brain: createDefaultBrain(),
     bests: {
       flow: 0,
-      flowByDifficulty: { adaptive: 0, easy: 0, medium: 0, hard: 0 },
+      flowByDifficulty: { easy: 0, medium: 0, hard: 0 },
       dailyByDate: {},
       lab: 0,
     },
@@ -335,12 +335,11 @@ export function loadPreferences(): Preferences {
     ...stored,
   };
   if (
-    merged.difficulty !== "adaptive" &&
     merged.difficulty !== "easy" &&
     merged.difficulty !== "medium" &&
     merged.difficulty !== "hard"
   ) {
-    merged.difficulty = "adaptive";
+    merged.difficulty = "medium";
   }
   return merged;
 }
@@ -386,7 +385,6 @@ export function loadProgress(): PlayerProgress {
     bests: {
       flow: stored.bests?.flow ?? 0,
       flowByDifficulty: {
-        adaptive: stored.bests?.flowByDifficulty?.adaptive ?? 0,
         easy: stored.bests?.flowByDifficulty?.easy ?? stored.bests?.flow ?? 0,
         medium: stored.bests?.flowByDifficulty?.medium ?? 0,
         hard: stored.bests?.flowByDifficulty?.hard ?? 0,
@@ -493,7 +491,7 @@ export function applyOnlineProfileToProgress(
       flow: Math.max(current.bests.flow, online.bestAdaptiveScore),
       flowByDifficulty: {
         ...current.bests.flowByDifficulty,
-        adaptive: Math.max(current.bests.flowByDifficulty.adaptive, online.bestAdaptiveScore),
+        medium: Math.max(current.bests.flowByDifficulty.medium, online.bestAdaptiveScore),
       },
     },
     stats: {
@@ -517,7 +515,12 @@ export function buildLocalSelfAsOnlineProfile(progress: PlayerProgress): OnlineP
     ghostLevel: level,
     brain: progress.brain,
     runsCount: Math.max(progress.stats.runsPlayed, progress.brain.runsAnalyzed),
-    bestAdaptiveScore: Math.max(progress.bests.flowByDifficulty.adaptive, progress.bests.flow),
+    bestAdaptiveScore: Math.max(
+      progress.bests.flow,
+      progress.bests.flowByDifficulty.easy,
+      progress.bests.flowByDifficulty.medium,
+      progress.bests.flowByDifficulty.hard,
+    ),
     bestDailyScore: Math.max(0, ...Object.values(progress.bests.dailyByDate)),
     ghostWins: progress.profile.ghostWins,
     ghostLosses: progress.profile.ghostLosses,

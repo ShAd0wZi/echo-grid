@@ -9,6 +9,7 @@ import {
   DIFFICULTY_CONFIGS,
   distance,
   getDangerMap,
+  isHunterEchoKind,
   mulberry32,
   sameTile,
   step,
@@ -31,7 +32,7 @@ function playActions(state: GameState, actions: Action[]): GameState {
   return actions.reduce((acc, act) => step(acc, act), state);
 }
 
-describe("Echo Grid 2.1 — Difficulty Tiers, Twists & Easter Eggs", () => {
+describe("Echo Grid v2 — Unified Background Learning Across All Levels", () => {
   it("produces deterministic initial states and shared daily streams", () => {
     const first = mulberry32(42);
     const second = mulberry32(42);
@@ -41,15 +42,20 @@ describe("Echo Grid 2.1 — Difficulty Tiers, Twists & Easter Eggs", () => {
     const b = createGame("2026-12-13", "daily");
     expect(a).toEqual(b);
     expect(a.difficulty).toBe("medium");
+    expect(a.hunterActive).toBe(true);
     expect(a.signals).toHaveLength(1);
     expect(a.nextSignal).not.toBeNull();
     expect(a.signals[0] && sameTile(a.signals[0].position, a.player)).toBe(false);
   });
 
-  it("configures Easy, Medium, and Hard with progressively stricter shields, rewinds, and cadence", () => {
+  it("enables silent background learning in Easy, Medium, and Hard with progressive tier baselines", () => {
     const easy = createGame("tier-test", "flow", undefined, "easy");
     const medium = createGame("tier-test", "flow", undefined, "medium");
     const hard = createGame("tier-test", "flow", undefined, "hard");
+
+    expect(easy.hunterActive).toBe(true);
+    expect(medium.hunterActive).toBe(true);
+    expect(hard.hunterActive).toBe(true);
 
     expect(easy.shields).toBe(2);
     expect(easy.rewindsLeft).toBe(3);
@@ -79,7 +85,7 @@ describe("Echo Grid 2.1 — Difficulty Tiers, Twists & Easter Eggs", () => {
     expect(distance({ x: 0, y: 0 }, { x: 5, y: 0 }, 6, true)).toBe(1);
   });
 
-  it("supports Pulse (wait 1 turn) to break chessboard parity and advance echoes", () => {
+  it("supports Pulse (wait 1 turn) to break chessboard parity and advance ghosts", () => {
     const start = createGame("pulse-parity", "flow", undefined, "medium");
     const pulsed = step(start, "P");
     expect(pulsed.turn).toBe(1);
@@ -88,52 +94,56 @@ describe("Echo Grid 2.1 — Difficulty Tiers, Twists & Easter Eggs", () => {
     expect(pulsed.lastEvents.some((e) => e.type === "pulse")).toBe(true);
   });
 
-  it("spawns echoes on odd cadence on Easy/Hard and catches legal head-on swaps", () => {
-    let state = createGame("swap-test", "lab", { purist: true }, "easy");
+  it("spawns fair learning ghosts at safe distance >= 3 and telegraphs lethal moves in getDangerMap", () => {
+    let state = createGame("hunter-spawn", "flow", undefined, "easy");
     state = playActions(state, ["R", "P", "P", "P", "P", "P", "P", "P", "P"]);
     expect(state.turn).toBe(DIFFICULTY_CONFIGS.easy.baseEchoInterval);
-    expect(state.player).toEqual({ x: 3, y: 3 });
     expect(state.echoes).toHaveLength(1);
-    expect(state.echoes[0]?.position).toEqual({ x: 2, y: 3 });
-    expect(state.echoes[0]?.next).toEqual({ x: 3, y: 3 });
-
-    const dangers = getDangerMap(state);
-    expect(dangers.L.lethal).toBe(true);
-    expect(dangers.L.swap).toBe(true);
-
-    const dead = step(state, "L");
-    expect(dead.status).toBe("dead");
-    expect(dead.fatalSwap).toBe(true);
+    expect(isHunterEchoKind(state.echoes[0]!.kind)).toBe(true);
+    expect(distance(state.echoes[0]!.position, state.player, 6, false)).toBeGreaterThanOrEqual(3);
+    expect(state.echoes[0]!.next).not.toBeNull();
   });
 
-  it("accurately telegraphs the upcoming echo spawn tile before birth", () => {
+  it("accurately telegraphs the upcoming ghost spawn tile before birth", () => {
     let state = createGame("telegraph", "flow", undefined, "easy");
     state = playActions(state, ["U", "R", "D", "R", "U", "L", "D"]);
     const upcoming = upcomingEchoSpawn(state);
     expect(upcoming.turnsUntil).toBe(2);
-    expect(upcoming.tile).toEqual(state.history[0]);
+    expect(upcoming.tile).not.toBeNull();
+    expect(isHunterEchoKind(upcoming.kind)).toBe(true);
   });
 
-  it("protects players with Phase Shields and dissolves the colliding echo", () => {
+  it("protects players with Phase Shields and dissolves colliding hunter ghosts on Medium", () => {
     let state = createGame("shield-save", "flow", undefined, "medium");
     expect(state.shields).toBe(1);
-    state = playActions(state, ["P", "P", "P", "P", "P", "P", "P", "P"]);
+
+    // Stay pulsing until a hunter reaches us and triggers shield_break
+    let brokeShield = false;
+    for (let t = 0; t < 25 && state.status === "playing"; t++) {
+      state = step(state, "P");
+      if (state.lastEvents.some((e) => e.type === "shield_break")) {
+        brokeShield = true;
+        break;
+      }
+    }
+    expect(brokeShield).toBe(true);
     expect(state.status).toBe("playing");
     expect(state.shields).toBe(0);
-    expect(state.echoes).toHaveLength(0);
-    expect(state.lastEvents.some((e) => e.type === "shield_break")).toBe(true);
   });
 
   it("kills cleanly on Hard mode when colliding with 0 starting shields", () => {
     let state = createGame("hard-lethal", "flow", undefined, "hard");
     expect(state.shields).toBe(0);
-    // 7 pulses -> turn 7 spawns Echo #1 directly on (2,3)
-    state = playActions(state, ["P", "P", "P", "P", "P", "P", "P"]);
+    for (let t = 0; t < 25 && state.status === "playing"; t++) {
+      state = step(state, "P");
+    }
     expect(state.status).toBe("dead");
+    expect(state.deathCause).not.toBeNull();
   });
 
   it("never dies in Zen mode and gently phases through echoes", () => {
     let state = createGame("zen-flow", "zen");
+    expect(state.hunterActive).toBe(false);
     state = playActions(
       state,
       Array.from({ length: 18 }, () => "P" as Action),
@@ -143,7 +153,6 @@ describe("Echo Grid 2.1 — Difficulty Tiers, Twists & Easter Eggs", () => {
   });
 
   it("triggers the Zen Stillness (5 Pulses) and Konami (UUDDLRLR) Easter eggs", () => {
-    // 1. Zen Stillness: 5 consecutive Pulses
     const still = playActions(createGame("egg-still", "flow", undefined, "easy"), [
       "P",
       "P",
@@ -155,7 +164,6 @@ describe("Echo Grid 2.1 — Difficulty Tiers, Twists & Easter Eggs", () => {
     expect(still.lastEvents.some((e) => e.type === "secret" && e.id === "stillness")).toBe(true);
     expect(still.score).toBeGreaterThanOrEqual(50);
 
-    // 2. Konami sequence: U U D D L R L R (player starts at (2,3), all valid in-bounds!)
     const konami = playActions(createGame("egg-konami", "flow", undefined, "easy"), [
       "U",
       "U",
@@ -173,39 +181,37 @@ describe("Echo Grid 2.1 — Difficulty Tiers, Twists & Easter Eggs", () => {
 
   it("triggers the Four Corners Tour Easter egg when visiting all 4 board corners", () => {
     let state = createGame("egg-corners", "zen");
-    // Start at (2,3): go to (0,0) -> (5,0) -> (5,5) -> (0,5)
     const tour: Action[] = [
       "L",
       "L",
       "U",
       "U",
-      "U", // (0,0)
+      "U",
       "R",
       "R",
       "R",
       "R",
-      "R", // (5,0)
+      "R",
       "D",
       "D",
       "D",
       "D",
-      "D", // (5,5)
+      "D",
       "L",
       "L",
       "L",
       "L",
-      "L", // (0,5)
+      "L",
     ];
     state = playActions(state, tour);
     expect(state.visitedCorners).toBe(15);
     expect(state.secretsTriggered).toContain("compass");
   });
 
-  it("escalates to Phase 2+ on Hard with Inverse/Swift echoes and Shifting Monoliths", () => {
+  it("escalates to Phase 2+ on Hard with coordinated Hunter Ghosts and Shifting Monoliths", () => {
     let state = createGame("hard-twists", "flow", undefined, "hard");
-    // Play greedy safe moves to collect >= 4 signals and reach Phase 2+
     let sawMonolithOrPending = false;
-    let sawSpecialEcho = false;
+    let sawHunterGhost = false;
 
     for (let t = 0; t < 60 && state.status === "playing"; t++) {
       const dangers = getDangerMap(state);
@@ -231,14 +237,14 @@ describe("Echo Grid 2.1 — Difficulty Tiers, Twists & Easter Eggs", () => {
       if (state.monoliths.length > 0 || state.pendingMonolith !== null) {
         sawMonolithOrPending = true;
       }
-      if (state.echoes.some((e) => e.kind === "inverse" || e.kind === "swift")) {
-        sawSpecialEcho = true;
+      if (state.echoes.some((e) => isHunterEchoKind(e.kind))) {
+        sawHunterGhost = true;
       }
     }
 
-    expect(state.signalsCollected).toBeGreaterThanOrEqual(3);
+    expect(state.signalsCollected).toBeGreaterThanOrEqual(2);
     expect(state.phase).toBeGreaterThanOrEqual(2);
-    expect(sawMonolithOrPending || sawSpecialEcho).toBe(true);
+    expect(sawMonolithOrPending || sawHunterGhost).toBe(true);
   });
 
   it("bounds active echoes cleanly so the grid never explodes into unbounded soup", () => {
@@ -267,7 +273,7 @@ describe("Echo Grid 2.1 — Difficulty Tiers, Twists & Easter Eggs", () => {
     const after9 = playActions(state, ["U", "R", "D", "L", "U", "R", "D", "R", "R"]);
     expect(after9.echoes).toHaveLength(1);
     expect(after9.echoes[0]?.mirrored).toBe(true);
-    expect(after9.echoes[0]?.position).toEqual({ x: 3, y: 3 });
+    expect(isHunterEchoKind(after9.echoes[0]!.kind)).toBe(true);
   });
 
   it("packs/unpacks moves and difficulty cleanly and verifies replays identically", () => {

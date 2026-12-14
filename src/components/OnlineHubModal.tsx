@@ -221,7 +221,7 @@ export function OnlineHubModal({
             onClick={() => setTab("global")}
           >
             <Globe size={13} style={{ display: "inline", marginRight: 5 }} />
-            Global Hunt
+            Global
           </button>
           <button
             type="button"
@@ -372,7 +372,7 @@ export function OnlineHubModal({
                         @{entry.handle}
                       </div>
                       <div style={{ fontSize: 11, color: "var(--muted)" }}>
-                        {entry.signals} sig · ×{entry.peakFlow} · {entry.adaptationPeak}% adapt
+                        {entry.signals} sig · ×{entry.peakFlow} · {entry.turns}t
                       </div>
                     </div>
                   </div>
@@ -425,8 +425,8 @@ export function OnlineHubModal({
             ) : (
               <div className="empty-mini-card">
                 {effectiveStatus === "live"
-                  ? "No Adaptive runs submitted yet — finish an Adaptive Flow run to claim #1!"
-                  : "Connect Supabase to publish and compare Adaptive Hunt scores worldwide."}
+                  ? "No runs submitted yet — finish a Flow run to claim #1!"
+                  : "Connect Supabase to publish and compare global scores."}
               </div>
             )}
           </div>

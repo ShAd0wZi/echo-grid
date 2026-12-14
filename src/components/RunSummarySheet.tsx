@@ -234,8 +234,8 @@ export function RunSummarySheet({
             <span>Grazes</span>
           </div>
           <div className="stat-box">
-            <strong>{game.hunterActive ? `${game.adaptationPeak}%` : game.echoesCleared}</strong>
-            <span>{game.hunterActive ? "Peak Adapt" : "Cleared"}</span>
+            <strong>{game.echoesCleared}</strong>
+            <span>Cleared</span>
           </div>
           <div className="stat-box">
             <strong>{bestForMode}</strong>

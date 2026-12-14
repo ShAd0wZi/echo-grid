@@ -17,7 +17,7 @@ function runBot(
   chooseAction: (state: ReturnType<typeof createGame>, turn: number) => Action,
   maxTurns = 36,
 ): PlayerBrain {
-  let state = createGame(seed, "flow", undefined, "adaptive", { playerBrain: brain });
+  let state = createGame(seed, "flow", undefined, "medium", { playerBrain: brain });
   for (let t = 0; t < maxTurns && state.status === "playing"; t++) {
     const act = chooseAction(state, t);
     const next = step(state, act);
@@ -146,7 +146,7 @@ describe("Player Brain — Playstyle DNA & 4-Bot Learning Proof", () => {
 
   it("predicts a habitual player's next action accurately and generates concrete insights", () => {
     let brain = createDefaultBrain();
-    let state = createGame("habit-pred", "flow", undefined, "adaptive", { playerBrain: brain });
+    let state = createGame("habit-pred", "flow", undefined, "medium", { playerBrain: brain });
     // Repeat R -> U -> L -> D clockwise loop
     const loop: Action[] = ["R", "U", "L", "D", "R", "U", "L", "D", "R", "U", "L", "D"];
     for (const act of loop) {

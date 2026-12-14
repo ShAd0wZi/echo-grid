@@ -89,6 +89,7 @@ export type SubmitAdaptiveInput = {
   tokenHash: string;
   seed: string;
   moves: string;
+  difficulty?: "easy" | "medium" | "hard";
   brainSnapshot: PlayerBrain;
 };
 
@@ -492,7 +493,15 @@ export async function submitVerifiedAdaptiveRun(
   input: SubmitAdaptiveInput,
 ): Promise<SubmitAdaptiveResult> {
   const brain = sanitizeBrain(input.brainSnapshot);
-  const verified = verifyRun(input.seed, input.moves, "flow", DEFAULT_MUTATORS, "adaptive", {
+  const diff =
+    input.difficulty === "easy" || input.difficulty === "hard" || input.difficulty === "medium"
+      ? input.difficulty
+      : input.seed.startsWith("flow-easy-")
+        ? "easy"
+        : input.seed.startsWith("flow-hard-")
+          ? "hard"
+          : "medium";
+  const verified = verifyRun(input.seed, input.moves, "flow", DEFAULT_MUTATORS, diff, {
     playerBrain: brain,
   });
 
@@ -553,7 +562,7 @@ export async function submitVerifiedRivalChallenge(
     brain: sanitizeBrain(input.rival.brain),
   };
 
-  const verified = verifyRun(input.seed, input.moves, "rival", DEFAULT_MUTATORS, "adaptive", {
+  const verified = verifyRun(input.seed, input.moves, "rival", DEFAULT_MUTATORS, "medium", {
     playerBrain,
     rival: cleanRival,
   });

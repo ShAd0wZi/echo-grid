@@ -12,16 +12,18 @@ import {
 export type HunterRole = "stalker" | "predictor" | "interceptor" | "herder";
 export type HunterIntent = "trail" | "cut" | "predict" | "guard" | "flank" | "surge";
 
-export type AdaptationStage = "Observing" | "Reading" | "Hunting" | "Locked In";
-
-export type AdaptationStatus = {
-  pct: number; // 0..100
-  stage: AdaptationStage;
+export type BackgroundPressure = {
+  /** 0..1 continuous background intelligence & intensity factor */
+  intensity: number;
+  /** -1 (faster/harder), 0 (baseline), +1 (breather/easier) silent cadence shift */
+  cadenceShift: number;
+  /** 0..1 how strongly ghosts predict habits vs shadow trails */
+  predictionWeight: number;
 };
 
 export type SquadProfile = {
   roleWeights: Record<HunterRole, number>;
-  surgeCadence: number; // 2 = very aggressive (surges every 3rd turn), 3 = standard (every 4th)
+  surgeCadence: number; // 2 = aggressive (every 3rd turn), 3 = standard (every 4th)
   cadenceOffset: number; // -1..+1 turn shift to echo interval
   monolithAggression: number; // 0..1
   flankTightness: number; // 0..1
@@ -87,33 +89,74 @@ function deterministicTieBreak(seed: string, key: string): number {
   for (let i = 0; i < combined.length; i++) {
     h = Math.imul(h ^ combined.charCodeAt(i), 16777619);
   }
-  return ((h >>> 0) % 1000) / 100000; // tiny 0..0.00999 deterministic break
+  return ((h >>> 0) % 1000) / 100000;
 }
 
-export function computeAdaptationStatus(params: {
+/**
+ * Silently computes background difficulty & ghost intelligence scaling for ANY
+ * level (Easy, Medium, Hard, Daily, Rival) based on:
+ * - Starting level baseline
+ * - The player's long-term skill profile (so experienced players get sharper challenges)
+ * - Live in-run Flow momentum, predictability, and recovery breathing room after shield hits
+ */
+export function computeBackgroundPressure(params: {
+  difficulty: "easy" | "medium" | "hard";
   turn: number;
   flow: number;
+  signalsCollected: number;
+  recentShieldBreak: boolean;
   learner: LiveRunLearner;
   playerBrain: PlayerBrain;
   rivalGhostLevel?: number;
-}): AdaptationStatus {
-  const turnFactor = Math.min(1, params.turn / 36);
-  const habitFactor = Math.min(1, params.learner.predictability * 1.15);
-  const flowFactor = Math.min(1, (params.flow - 1) / 6);
-  const priorBoost = Math.min(0.18, params.playerBrain.runsAnalyzed * 0.025);
-  const rivalBoost = params.rivalGhostLevel ? Math.min(0.22, params.rivalGhostLevel * 0.012) : 0;
+}): BackgroundPressure {
+  const baseFloor =
+    params.difficulty === "easy" ? 0.14 : params.difficulty === "hard" ? 0.56 : 0.32;
+  const skillBoost =
+    params.playerBrain.runsAnalyzed > 0
+      ? Math.min(
+          0.22,
+          (params.playerBrain.avgPeakFlow - 1) * 0.03 + params.playerBrain.traits.adaptation * 0.12,
+        )
+      : 0;
+  const turnRamp = Math.min(0.36, (params.turn / 40) * 0.36);
+  const flowBoost = Math.min(0.2, ((params.flow - 1) / 6) * 0.2);
+  const habitClarity = Math.min(0.16, params.learner.predictability * 0.18);
+  const rivalBoost = params.rivalGhostLevel ? Math.min(0.2, params.rivalGhostLevel * 0.011) : 0;
+  const recoveryEase = params.recentShieldBreak ? 0.18 : 0;
 
-  const raw = turnFactor * 0.56 + habitFactor * 0.24 + flowFactor * 0.14 + priorBoost + rivalBoost;
-  const pct = Math.max(0, Math.min(100, Math.round(raw * 100)));
+  const intensity = Math.max(
+    0.08,
+    Math.min(
+      1,
+      baseFloor + skillBoost + turnRamp + flowBoost + habitClarity + rivalBoost - recoveryEase,
+    ),
+  );
 
-  const stage: AdaptationStage =
-    pct < 28 ? "Observing" : pct < 55 ? "Reading" : pct < 80 ? "Hunting" : "Locked In";
-  return { pct, stage };
+  // Dynamic cadence modulation: tighten when cruising in high flow, breathe when recovering
+  let cadenceShift = 0;
+  if (
+    params.recentShieldBreak ||
+    (params.turn > 18 &&
+      params.flow === 1 &&
+      params.learner.parTotal >= 3 &&
+      params.learner.parHits / params.learner.parTotal < 0.35)
+  ) {
+    cadenceShift = 1;
+  } else if (params.flow >= 5 || (intensity >= 0.78 && params.signalsCollected >= 4)) {
+    cadenceShift = -1;
+  }
+
+  const predictionWeight = Math.max(
+    0.15,
+    Math.min(1, intensity * 0.9 + (params.difficulty === "hard" ? 0.15 : 0)),
+  );
+
+  return { intensity, cadenceShift, predictionWeight };
 }
 
 /**
  * Translates a player's (or Rival friend's) Playstyle Brain into distinct
- * Ghost Squad tactical DNA so every friend feels genuinely unique to face.
+ * Ghost Squad tactical DNA so every opponent feels unique to play against.
  */
 export function computeSquadProfile(
   effectivePlayerBrain: PlayerBrain,
@@ -122,7 +165,6 @@ export function computeSquadProfile(
   const styleSource = rivalBrain ?? effectivePlayerBrain;
   const t = styleSource.traits;
 
-  // Base role weights modulated by personality traits
   const stalker = 0.22 + t.risk * 0.28 + (1 - t.centerBias) * 0.18;
   const predictor = 0.26 + t.unpredictability * 0.2 + t.adaptation * 0.24;
   const interceptor = 0.24 + t.aggression * 0.36;
@@ -151,20 +193,16 @@ export function computeSquadProfile(
   };
 }
 
-/**
- * Picks the next Hunter Role to spawn so the squad forms a balanced,
- * non-redundant hunting team tailored to the active SquadProfile.
- */
 export function selectNextHunterRole(params: {
   spawnCount: number;
   existingRoles: readonly HunterRole[];
   squadProfile: SquadProfile;
   signalsCollected: number;
+  difficulty: "easy" | "medium" | "hard";
   isRivalMode: boolean;
 }): HunterRole {
-  // Always ensure early clarity: first ghost is Stalker (or Rival's dominant signature role)
   if (params.spawnCount <= 1) {
-    if (!params.isRivalMode) return "stalker";
+    if (!params.isRivalMode && params.difficulty !== "hard") return "stalker";
     const sorted = (
       Object.entries(params.squadProfile.roleWeights) as Array<[HunterRole, number]>
     ).sort((a, b) => b[1] - a[1]);
@@ -175,7 +213,6 @@ export function selectNextHunterRole(params: {
     return params.existingRoles.includes("predictor") ? "interceptor" : "predictor";
   }
 
-  // Score each role by desired weight minus current saturation so squads diversify
   const counts: Record<HunterRole, number> = {
     stalker: 0,
     predictor: 0,
@@ -191,9 +228,13 @@ export function selectNextHunterRole(params: {
   let bestScore = -Infinity;
 
   for (const role of roles) {
-    // Keep Herder slightly later on very early solo runs
     const earlyPenalty =
-      !params.isRivalMode && params.signalsCollected < 2 && role === "herder" ? 0.25 : 0;
+      !params.isRivalMode &&
+      params.difficulty === "easy" &&
+      params.signalsCollected < 3 &&
+      role === "herder"
+        ? 0.3
+        : 0;
     const score = params.squadProfile.roleWeights[role] / (counts[role] + 1) - earlyPenalty;
     if (score > bestScore) {
       bestScore = score;
@@ -211,7 +252,6 @@ function projectOrbitIntercept(
   wrapGrid: boolean,
 ): GridPoint {
   if (!prevDir) return player;
-  // Determine next turn direction along player's dominant orbit
   const cwMap: Record<MoveDir, MoveDir> = { R: "D", D: "L", L: "U", U: "R" };
   const ccwMap: Record<MoveDir, MoveDir> = { R: "U", U: "L", L: "D", D: "R" };
 
@@ -254,11 +294,6 @@ function getValidHunterMoves(
   return moves.length > 0 ? moves : [from];
 }
 
-/**
- * Coordinates the entire Living Hunter Ghost Squad at the end of a turn,
- * committing each ghost's telegraphed `next` (and `next2` on charged surges)
- * deterministically so ghosts flank & intercept without clumping.
- */
 export function planHunterSquadMoves(params: {
   seed: string;
   turn: number;
@@ -273,24 +308,23 @@ export function planHunterSquadMoves(params: {
   learner: LiveRunLearner;
   effectiveBrain: PlayerBrain;
   squadProfile: SquadProfile;
-  adaptationPct: number;
+  pressure: BackgroundPressure;
   phase: number;
+  difficulty: "easy" | "medium" | "hard";
   isRivalMode: boolean;
 }): Map<number, PlannedHunterStep> {
   const result = new Map<number, PlannedHunterStep>();
   if (params.echoes.length === 0) return result;
 
   const monolithSet = new Set(params.monoliths.map((m) => `${m.position.x},${m.position.y}`));
-  const adaptation = params.adaptationPct / 100;
+  const intensity = params.pressure.intensity;
 
-  // Legal player actions next turn (for habit prediction)
   const legalPlayerActions: MoveAction[] = ["P"];
   for (const d of CARDINAL_DIRS) {
     const nb = stepDirPoint(params.player, d, params.gridSize, params.wrapGrid);
     if (nb && !monolithSet.has(`${nb.x},${nb.y}`)) legalPlayerActions.push(d);
   }
 
-  // Nearest ghost to player (context for threat-dodge reflex prediction)
   let nearestEchoPos: GridPoint | null = null;
   let nearestEchoDist = Infinity;
   for (const e of params.echoes) {
@@ -303,7 +337,6 @@ export function planHunterSquadMoves(params: {
 
   const primarySignal = params.signals[0]?.position ?? params.nextSignal ?? null;
 
-  // Predict player's next-action distribution from learned brain + live run habits
   const actionProbs = predictNextActions({
     player: params.player,
     gridSize: params.gridSize,
@@ -336,13 +369,11 @@ export function planHunterSquadMoves(params: {
     params.wrapGrid,
   );
 
-  // Squad centroid for flank opposition calculations
   const centroid = {
     x: params.echoes.reduce((s, e) => s + e.position.x, 0) / params.echoes.length,
     y: params.echoes.reduce((s, e) => s + e.position.y, 0) / params.echoes.length,
   };
 
-  // Plan in priority order so highest-intel roles claim primary intercept lanes first
   const roleOrder: Record<HunterRole, number> = {
     predictor: 0,
     interceptor: 1,
@@ -364,7 +395,6 @@ export function planHunterSquadMoves(params: {
       monolithSet,
     );
 
-    // Determine role-specific tactical goal
     let goalTile: GridPoint = params.player;
     let intent: HunterIntent = "trail";
 
@@ -374,7 +404,6 @@ export function planHunterSquadMoves(params: {
       intent = "predict";
     } else if (echo.role === "interceptor") {
       if (primarySignal) {
-        // Compute tile guarding the signal on the player's approach side
         const sigNeighbors = getValidHunterMoves(
           primarySignal,
           params.gridSize,
@@ -404,7 +433,6 @@ export function planHunterSquadMoves(params: {
       }
       intent = "guard";
     } else if (echo.role === "herder") {
-      // Approach from opposite side of squad centroid to pinch the player toward low-exit tiles
       const oppX = Math.max(
         0,
         Math.min(params.gridSize - 1, Math.round(params.player.x * 2 - centroid.x)),
@@ -416,18 +444,16 @@ export function planHunterSquadMoves(params: {
       goalTile = { x: oppX, y: oppY };
       intent = "flank";
     } else {
-      // Stalker: transitions from shadowing recent history to cutting across player's orbit
-      if (adaptation >= 0.34 && Math.abs(params.effectiveBrain.orbitBias) >= 0.16) {
+      if (intensity >= 0.34 && Math.abs(params.effectiveBrain.orbitBias) >= 0.16) {
         goalTile = orbitTarget;
         intent = "cut";
       } else {
         const trailIdx = Math.max(0, params.history.length - 3);
-        goalTile = adaptation >= 0.45 ? params.player : (params.history[trailIdx] ?? params.player);
-        intent = adaptation >= 0.45 ? "cut" : "trail";
+        goalTile = intensity >= 0.45 ? params.player : (params.history[trailIdx] ?? params.player);
+        intent = intensity >= 0.45 ? "cut" : "trail";
       }
     }
 
-    // Score each 1-step candidate tile
     const chooseBestStep = (
       from: GridPoint,
       options: GridPoint[],
@@ -442,18 +468,14 @@ export function planHunterSquadMoves(params: {
         const distGoal = manhattan(cand, goalTile, params.gridSize, params.wrapGrid);
         const distPlayer = manhattan(cand, params.player, params.gridSize, params.wrapGrid);
 
-        let score = -distGoal * (1.55 + adaptation * 0.75);
+        let score = -distGoal * (1.45 + params.pressure.predictionWeight * 0.85);
+        score += -distPlayer * (0.25 + params.squadProfile.flankTightness * 0.28);
 
-        // Mild pressure toward player so ghosts always feel menacing
-        score += -distPlayer * (0.28 + params.squadProfile.flankTightness * 0.25);
-
-        // Predictor & Stalker prize landing on hot heatmap tiles the player favors
         if (echo.role === "predictor" || echo.role === "stalker") {
           const heat = params.effectiveBrain.heatmap[canonicalIndex(cand, params.gridSize)] ?? 0.25;
-          score += heat * (0.75 + adaptation * 0.65);
+          score += heat * (0.7 + intensity * 0.7);
         }
 
-        // Herder prefers cutting off center escapes if player is near edge
         if (echo.role === "herder") {
           const exits = openNeighborCount(cand, params.gridSize, params.wrapGrid, monolithSet);
           if (isEdgeTile(params.player, params.gridSize) && !isEdgeTile(cand, params.gridSize)) {
@@ -462,7 +484,6 @@ export function planHunterSquadMoves(params: {
           score += exits * 0.12;
         }
 
-        // Strongly prevent clumping onto the same tile or hugging sibling ghosts
         if (claimedTargets.has(key)) {
           score -= 9.5;
         } else {
@@ -472,13 +493,17 @@ export function planHunterSquadMoves(params: {
           }
         }
 
-        // Avoid pointless back-and-forth oscillation unless it's a direct trap
         if (prevPos && samePt(cand, prevPos) && distPlayer > 1) {
           score -= 0.75;
         }
 
-        // Early-game readability grace: avoid instantly boxing a brand-new player before turn 10
-        if (params.turn < 10 && !params.isRivalMode && distPlayer === 0) {
+        // Gentle opening grace on Easy/Medium so turns 1..10 feel crisp and inviting
+        if (
+          params.turn < 10 &&
+          params.difficulty !== "hard" &&
+          !params.isRivalMode &&
+          distPlayer === 0
+        ) {
           score -= 0.45;
         }
 
@@ -495,11 +520,12 @@ export function planHunterSquadMoves(params: {
     const next = chooseBestStep(echo.position, candidates, echo.previous, "s1");
     let next2: GridPoint | null = null;
 
-    // Charged Interceptor surge! Telegraphs a full 2-step intercept vector in Phase 2+ or Rival mode
+    const surgeAllowed =
+      params.phase >= 2 || params.difficulty === "hard" || params.isRivalMode || intensity >= 0.65;
     const canSurge =
       echo.role === "interceptor" &&
       echo.swiftCharge >= params.squadProfile.surgeCadence &&
-      (params.phase >= 2 || params.isRivalMode);
+      surgeAllowed;
 
     if (canSurge) {
       const step2Options = getValidHunterMoves(
@@ -529,11 +555,6 @@ export function planHunterSquadMoves(params: {
   return result;
 }
 
-/**
- * Deterministically chooses a fair, exciting spawn tile for a new Hunter Ghost:
- * prefers the player's past trail at distance >= 3, falling back to an edge tile
- * opposite the player so no ghost ever cheap-spawns directly under your feet.
- */
 export function pickHunterSpawnTile(params: {
   seed: string;
   turn: number;
@@ -557,7 +578,6 @@ export function pickHunterSpawnTile(params: {
   const transform = (pt: GridPoint): GridPoint =>
     params.mirrored ? { x: params.gridSize - 1 - pt.x, y: params.gridSize - 1 - pt.y } : pt;
 
-  // 1. Try canonical history[turn - delay] if at fair distance >= 3
   const baseIdx = Math.max(0, Math.min(params.history.length - 1, params.turn - params.delay));
   const rawPrimary = params.history[baseIdx];
   if (rawPrimary) {
@@ -571,7 +591,6 @@ export function pickHunterSpawnTile(params: {
     }
   }
 
-  // 2. Scan recent history for the cleanest tile at distance >= 3
   for (let offset = 1; offset <= 12; offset++) {
     const idx = Math.max(0, baseIdx - offset);
     const raw = params.history[idx];
@@ -586,7 +605,6 @@ export function pickHunterSpawnTile(params: {
     }
   }
 
-  // 3. Fallback: pick an unblocked perimeter tile furthest from the player
   let best: GridPoint = { x: 0, y: 0 };
   let bestScore = -Infinity;
   for (let y = 0; y < params.gridSize; y++) {

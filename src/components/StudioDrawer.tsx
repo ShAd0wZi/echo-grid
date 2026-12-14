@@ -336,7 +336,7 @@ export function StudioDrawer({
                 DIFFICULTY
               </div>
               <div className="tab-bar">
-                {(["adaptive", "easy", "medium", "hard"] as const).map((diff) => (
+                {(["easy", "medium", "hard"] as const).map((diff) => (
                   <button
                     key={diff}
                     type="button"
@@ -370,23 +370,6 @@ export function StudioDrawer({
                   </button>
                 ))}
               </div>
-            </div>
-
-            <div className="option-row">
-              <div>
-                <div style={{ fontWeight: 600, fontSize: 14 }}>Living Hunter AI</div>
-                <div style={{ fontSize: 12, color: "var(--muted)" }}>
-                  Force all ghosts to learn &amp; hunt even on fixed tiers
-                </div>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={Boolean(labMutators.hunterAi)}
-                aria-label="Toggle living hunter AI"
-                className={`toggle-pill ${labMutators.hunterAi ? "on" : ""}`}
-                onClick={() => toggleMutator("hunterAi")}
-              />
             </div>
 
             <div className="option-row">

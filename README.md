@@ -4,7 +4,8 @@ A tactile, no-timer harmonic puzzle where **living hunter ghosts learn how you p
 
 ## What's New in v2
 
-- **Living Hunter Ghosts (`Adaptive`, `Daily`, `Rival`, and Lab `Hunter AI`):**
+- **Silent Learning Ghosts across Every Level (`Easy`, `Medium`, `Hard`, `Daily`, `Lab`, and `Rival`):**
+  - Every ghost silently studies your movement habits, orbit patterns, favored lanes, and dodge reflexes in the background and dynamically tunes pressure to match your pace — with no separate Adaptive mode or noisy meters.
   - **Stalkers** detect your clockwise/counter-clockwise orbit loop and cut across the chord to intercept you.
   - **Predictors** run your learned Markov transition & threat-dodge reflex model to block your instinctive next move.
   - **Interceptors** guard active signals along your favored approach axis and telegraph 2-step surges.
@@ -12,7 +13,7 @@ A tactile, no-timer harmonic puzzle where **living hunter ghosts learn how you p
   - **Adaptive Monoliths** materialize on your highest-traffic tiles while keeping the board connected.
   - Every ghost commits and telegraphs its exact next tile before you move — zero blind RNG deaths, 100% deterministic replays.
 - **First-Launch Profile Creator & Player Profile:** Claim a unique `@handle`, pick a geometric Sigil + OKLCH Aura, view your evolving Playstyle Archetype, 6-axis DNA bars, 6×6 movement heatmap, blind-spot analysis, and sync your profile across iOS/Android/Desktop with an 8-character **Sync Code**.
-- **Online Rival Ghost Challenges (`/?rival=<handle>`):** Tap any real player in the **Online Arena** (or open their share link) to fight a Ghost Squad shaped by their actual playstyle, track offline Ghost Defense W–L records, and climb verified human-only **Global Hunt** & **Daily** leaderboards (zero mock bots).
+- **Online Rival Ghost Challenges (`/?rival=<handle>`):** Tap any real player in the **Online Arena** (or open their share link) to fight a Ghost Squad shaped by their actual playstyle, track offline Ghost Defense W–L records, and climb verified human-only **Global** & **Daily** leaderboards (zero mock bots).
 
 ## Standalone Supabase Setup (3 Steps)
 

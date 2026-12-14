@@ -126,16 +126,14 @@ export function unpackMoves(encoded: string): string | null {
 
 function packConfig(mutators: Mutators, difficulty: Difficulty): string {
   const sizeBits = mutators.gridSize === 5 ? 0 : mutators.gridSize === 7 ? 2 : 1;
-  const diffBits =
-    difficulty === "easy" ? 1 : difficulty === "hard" ? 2 : difficulty === "adaptive" ? 3 : 0;
+  const diffBits = difficulty === "easy" ? 1 : difficulty === "hard" ? 2 : 0;
   const flags =
     sizeBits |
     (mutators.wrapGrid ? 4 : 0) |
     (mutators.mirrorEcho ? 8 : 0) |
     (mutators.twinSignals ? 16 : 0) |
     (mutators.purist ? 32 : 0) |
-    (diffBits << 6) |
-    (mutators.hunterAi ? 256 : 0);
+    (diffBits << 6);
   return flags.toString(36);
 }
 
@@ -147,8 +145,7 @@ function unpackConfig(code: string, mode: Mode): { mutators: Mutators; difficult
   const sizeBits = flags & 3;
   const gridSize: GridSize = sizeBits === 0 ? 5 : sizeBits === 2 ? 7 : 6;
   const diffBits = (flags >> 6) & 3;
-  const rawDiff: Difficulty =
-    diffBits === 1 ? "easy" : diffBits === 2 ? "hard" : diffBits === 3 ? "adaptive" : "medium";
+  const rawDiff: Difficulty = diffBits === 1 ? "easy" : diffBits === 2 ? "hard" : "medium";
   return {
     mutators: normalizeMutators(mode, {
       gridSize,
@@ -156,7 +153,6 @@ function unpackConfig(code: string, mode: Mode): { mutators: Mutators; difficult
       mirrorEcho: Boolean(flags & 8),
       twinSignals: Boolean(flags & 16),
       purist: Boolean(flags & 32),
-      hunterAi: Boolean(flags & 256),
     }),
     difficulty: effectiveDifficulty(mode, rawDiff),
   };
@@ -330,9 +326,6 @@ export function buildShareCard(
     `${state.signalsCollected} signals`,
     `×${state.peakFlow} peak`,
   ];
-  if (state.hunterActive && state.adaptationPeak > 0) {
-    statsParts.push(`${state.adaptationPeak}% adapt`);
-  }
   if (state.secretsTriggered.length > 0) {
     statsParts.push(`★ ${state.secretsTriggered.length} secret`);
   }

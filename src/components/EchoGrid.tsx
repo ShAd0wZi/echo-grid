@@ -13,7 +13,6 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
-  Brain,
   CircleHelp,
   Download,
   Film,
@@ -153,7 +152,7 @@ const MODES: readonly { id: Exclude<Mode, "rival">; label: string }[] = [
   { id: "lab", label: "Lab" },
 ];
 
-const DIFFICULTIES: readonly Difficulty[] = ["adaptive", "easy", "medium", "hard"];
+const DIFFICULTIES: readonly Difficulty[] = ["easy", "medium", "hard"];
 
 const SECRET_HANDLE_REACTIONS: Record<string, string> = {
   echo: "The grid echoes back at you.",
@@ -254,15 +253,15 @@ export function EchoGrid({
 
   const [today, setToday] = useState("2026-12-13");
   const [mode, setMode] = useState<Mode>("flow");
-  const [difficulty, setDifficulty] = useState<Difficulty>("adaptive");
+  const [difficulty, setDifficulty] = useState<Difficulty>("medium");
   const [game, setGame] = useState<GameState>(() =>
-    createGame("initial-flow", "flow", undefined, "adaptive"),
+    createGame("initial-flow", "flow", undefined, "medium"),
   );
   const [undoStack, setUndoStack] = useState<GameState[]>([]);
   const [prefs, setPrefs] = useState<Preferences>({
     theme: "obsidian",
     soundscape: "kalimba",
-    difficulty: "adaptive",
+    difficulty: "medium",
     sfxEnabled: true,
     ambientEnabled: false,
     hapticsEnabled: true,
@@ -473,10 +472,14 @@ export function EchoGrid({
       setToday(utcDay);
 
       const targetDiff =
-        targetMode === "rival" ? "adaptive" : (options?.difficulty ?? prefsRef.current.difficulty);
+        targetMode === "rival" ? "medium" : (options?.difficulty ?? prefsRef.current.difficulty);
       const seed =
         options?.seed ??
-        (targetMode === "daily" ? utcDay : `${targetMode}-${Date.now()}-${runCounter.current}`);
+        (targetMode === "daily"
+          ? utcDay
+          : targetMode === "flow"
+            ? `flow-${targetDiff}-${Date.now()}-${runCounter.current}`
+            : `${targetMode}-${Date.now()}-${runCounter.current}`);
       const mutators =
         targetMode === "lab"
           ? (options?.mutators ?? progressRef.current?.labMutators ?? DEFAULT_MUTATORS)
@@ -504,7 +507,7 @@ export function EchoGrid({
       const rivalProfile = playerToRivalProfile(target);
       startFreshRun("rival", {
         rival: rivalProfile,
-        difficulty: "adaptive",
+        difficulty: "medium",
       });
       const archName = ARCHETYPE_META[rivalProfile.archetype]?.name ?? "Living Ghost";
       showToast(
@@ -666,9 +669,15 @@ export function EchoGrid({
         setGame(resumed);
       } else {
         setGame(
-          createGame(`flow-${Date.now()}`, "flow", undefined, loadedPrefs.difficulty, {
-            playerBrain: loadedProgress.brain,
-          }),
+          createGame(
+            `flow-${loadedPrefs.difficulty}-${Date.now()}`,
+            "flow",
+            undefined,
+            loadedPrefs.difficulty,
+            {
+              playerBrain: loadedProgress.brain,
+            },
+          ),
         );
       }
     }
@@ -890,13 +899,14 @@ export function EchoGrid({
             setSummaryMeta((prev) => ({ ...prev, dailyResult: res }));
             void queryClient.invalidateQueries({ queryKey: ["daily-leaderboard"] });
           }
-        } else if (finishedGame.mode === "flow" && finishedGame.difficulty === "adaptive") {
+        } else if (finishedGame.mode === "flow") {
           const res = await submitAdaptiveRun({
             data: {
               clientId: activeProgress.clientId,
               tokenHash,
               seed: finishedGame.seed,
               moves: finishedGame.moves,
+              difficulty: finishedGame.difficulty,
               brainSnapshot: finishedGame.playerBrainSnapshot,
             },
           });
@@ -994,7 +1004,6 @@ export function EchoGrid({
       }
 
       const phaseEvt = next.lastEvents.find((e) => e.type === "phase_shift");
-      const adaptEvt = next.lastEvents.find((e) => e.type === "adaptation_shift");
       const rivalEvt = next.lastEvents.find((e) => e.type === "rival_cracked");
       const secretEvt = next.lastEvents.find((e) => e.type === "secret");
 
@@ -1027,17 +1036,12 @@ export function EchoGrid({
         } else if (newlyUnlocked.length > 0 && !finished) {
           const themeName = THEMES.find((t) => t.id === newlyUnlocked[0])?.name ?? "New Theme";
           showToast(`Unlocked ${themeName} theme in Studio!`);
-        } else if (adaptEvt && adaptEvt.type === "adaptation_shift" && !finished && !rivalEvt) {
-          showToast(`Ghosts adapting · ${adaptEvt.stage} (${adaptEvt.pct}%)`);
         } else if (phaseEvt && phaseEvt.type === "phase_shift" && !finished && !rivalEvt) {
-          const desc = next.hunterActive
-            ? phaseEvt.phase === 2
-              ? "Interceptor surges & lane-breaking monoliths active"
-              : "Full hunter squad coordinated pressure!"
-            : phaseEvt.phase === 2
-              ? "Inverse echoes & monoliths awaken"
+          const desc =
+            phaseEvt.phase === 2
+              ? "Faster surges & shifting monoliths awaken"
               : phaseEvt.phase === 3
-                ? "Swift surges & tighter cadence"
+                ? "Tighter pressure across the grid"
                 : "Maximum echo tempo!";
           showToast(`Phase ${phaseEvt.phase}: ${phaseEvt.name} — ${desc}`);
         }
@@ -1195,10 +1199,15 @@ export function EchoGrid({
   }, []);
 
   const watchAdaptiveEntry = useCallback((entry: OnlineAdaptiveEntry) => {
+    const entryDiff: Difficulty = entry.seed.startsWith("flow-easy-")
+      ? "easy"
+      : entry.seed.startsWith("flow-hard-")
+        ? "hard"
+        : "medium";
     const opts: CreateGameOptions = { playerBrain: entry.brainSnapshot };
     const payload: ReplayPayload = {
       mode: "flow",
-      difficulty: "adaptive",
+      difficulty: entryDiff,
       seed: entry.seed,
       moves: entry.moves,
       mutators: DEFAULT_MUTATORS,
@@ -1210,7 +1219,7 @@ export function EchoGrid({
       entry.moves,
       "flow",
       DEFAULT_MUTATORS,
-      "adaptive",
+      entryDiff,
       opts,
     );
     setMode("flow");
@@ -1307,7 +1316,7 @@ export function EchoGrid({
     (stateToShare: GameState): string => {
       const base = getPublicAppBaseUrl();
       const myHandle = progressRef.current?.profile.handle;
-      if (myHandle && (stateToShare.mode === "rival" || stateToShare.difficulty === "adaptive")) {
+      if (myHandle && (stateToShare.mode === "rival" || stateToShare.mode === "flow")) {
         return `${base}?rival=${encodeURIComponent(myHandle)}`;
       }
       const code = encodeReplayCode({
@@ -1664,10 +1673,10 @@ export function EchoGrid({
           </div>
         )}
 
-        {/* Inline Difficulty Switcher (Flow) & Live Adaptation Meter */}
+        {/* Inline Difficulty Switcher (Flow) & Phase Badge */}
         {!replay &&
           displayedGame.mode !== "rival" &&
-          (mode === "flow" || displayedGame.hunterActive || displayedGame.phase >= 2) && (
+          (mode === "flow" || displayedGame.phase >= 2) && (
             <div className="sub-strip">
               {mode === "flow" ? (
                 <div className="diff-pills" role="group" aria-label="Difficulty">
@@ -1685,28 +1694,16 @@ export function EchoGrid({
                 </div>
               ) : (
                 <span className="status-chip">
-                  {displayedGame.hunterActive
-                    ? "Living Ghosts"
-                    : DIFFICULTY_CONFIGS[displayedGame.difficulty].label}
+                  {DIFFICULTY_CONFIGS[displayedGame.difficulty].label}
                 </span>
               )}
 
-              <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                {displayedGame.hunterActive && (
-                  <span
-                    className={`adapt-badge ${displayedGame.adaptationPct >= 55 ? "hot" : ""}`}
-                    title="Live Ghost Adaptation — ghosts learn your habits as you play"
-                  >
-                    <Brain size={11} />
-                    {displayedGame.adaptationStage} · {displayedGame.adaptationPct}%
-                  </span>
-                )}
-                {displayedGame.phase >= 2 && (
-                  <span className="phase-badge">
-                    <Zap size={11} />P{displayedGame.phase} · {phaseName(displayedGame.phase)}
-                  </span>
-                )}
-              </div>
+              {displayedGame.phase >= 2 && (
+                <span className="phase-badge">
+                  <Zap size={11} />
+                  Phase {displayedGame.phase} · {phaseName(displayedGame.phase)}
+                </span>
+              )}
             </div>
           )}
 
@@ -1815,7 +1812,7 @@ export function EchoGrid({
             )}
             <div className="cadence-wrap">
               <div className="cadence-meta">
-                <span className="hud-label">{displayedGame.hunterActive ? "Hunter" : "Echo"}</span>
+                <span className="hud-label">Ghost</span>
                 <span className="cadence-count">
                   {displayedGame.echoes.length}/{maxEchoes}
                 </span>
@@ -2053,7 +2050,7 @@ export function EchoGrid({
         />
       )}
 
-      {/* Online Arena Hub (Rivals, Global Hunt, Human-Only Daily) */}
+      {/* Online Arena Hub (Rivals, Global, Human-Only Daily) */}
       {onlineHubTab && progress && mySelfProfile && (
         <OnlineHubModal
           initialTab={onlineHubTab}

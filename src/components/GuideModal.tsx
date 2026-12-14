@@ -42,13 +42,12 @@ export function GuideModal({ onClose }: GuideModalProps) {
           <div className="option-row">
             <Brain size={20} color="var(--echo)" style={{ flexShrink: 0 }} />
             <div>
-              <div style={{ fontWeight: 700, fontSize: 14 }}>Living Hunter Ghosts</div>
+              <div style={{ fontWeight: 700, fontSize: 14 }}>Ghosts That Learn You</div>
               <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2, lineHeight: 1.5 }}>
-                In <strong style={{ color: "var(--fg)" }}>Adaptive</strong>,{" "}
-                <strong style={{ color: "var(--fg)" }}>Daily</strong>, and{" "}
-                <strong style={{ color: "var(--fg)" }}>Rival</strong> modes, every ghost learns your
-                habits and commits its next telegraphed move:{" "}
-                <strong style={{ color: "var(--fg)" }}>Stalkers</strong> cut your orbit loop,{" "}
+                Across <strong style={{ color: "var(--fg)" }}>Easy, Medium, Hard</strong>, Daily,
+                and Rival duels, every ghost quietly learns your movement patterns in the background
+                and scales difficulty to match how you play — always telegraphing its next move:{" "}
+                <strong style={{ color: "var(--fg)" }}>Stalkers</strong> cut your loop,{" "}
                 <strong style={{ color: "var(--fg)" }}>Predictors</strong> block your reflex tile,{" "}
                 <strong style={{ color: "var(--fg)" }}>Interceptors</strong> guard signals &amp;
                 surge 2 tiles, and <strong style={{ color: "var(--fg)" }}>Herders</strong> flank
