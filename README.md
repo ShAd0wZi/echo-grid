@@ -1,39 +1,48 @@
-# Echo Grid v2 — Living Ghosts & Online Rivals
+# Echo Grid: Living Ghosts
 
-A tactile, no-timer harmonic puzzle where **living hunter ghosts learn how you play and actively coordinate to stop you** — and every player builds an online **Ghost Brain** that friends can challenge across **iOS, Android, and Desktop** from one shared link.
+**A harmonic-flow survival puzzle where neon hunter ghosts learn how you move.**
 
-## What's New in v2
+Echo Grid turns every run into a duel with your own habits. Weave through the grid, build harmonic flow, and outmaneuver deterministic hunters that study your routes and telegraph their next moves. Your playstyle also shapes the Ghost Squad other players can challenge.
 
-- **Silent Learning Ghosts across Every Level (`Easy`, `Medium`, `Hard`, `Daily`, `Lab`, and `Rival`):**
-  - Every ghost silently studies your movement habits, orbit patterns, favored lanes, and dodge reflexes in the background and dynamically tunes pressure to match your pace — with no separate Adaptive mode or noisy meters.
-  - **Stalkers** detect your clockwise/counter-clockwise orbit loop and cut across the chord to intercept you.
-  - **Predictors** run your learned Markov transition & threat-dodge reflex model to block your instinctive next move.
-  - **Interceptors** guard active signals along your favored approach axis and telegraph 2-step surges.
-  - **Herders** flank opposite sibling ghosts to squeeze your escape lanes without clumping.
-  - **Adaptive Monoliths** materialize on your highest-traffic tiles while keeping the board connected.
-  - Every ghost commits and telegraphs its exact next tile before you move — zero blind RNG deaths, 100% deterministic replays.
-- **First-Launch Profile Creator & Player Profile:** Claim a unique `@handle`, pick a geometric Sigil + OKLCH Aura, view your evolving Playstyle Archetype, 6-axis DNA bars, 6×6 movement heatmap, blind-spot analysis, and sync your profile across iOS/Android/Desktop with an 8-character **Sync Code**.
-- **Online Rival Ghost Challenges (`/?rival=<handle>`):** Tap any real player in the **Online Arena** (or open their share link) to fight a Ghost Squad shaped by their actual playstyle, track offline Ghost Defense W–L records, and climb verified human-only **Global** & **Daily** leaderboards (zero mock bots).
+## What you can do
 
-## Standalone Supabase Setup (3 Steps)
+- **Master the grid:** Play Easy, Medium, or Hard runs, take on the Daily challenge, or experiment with custom rules in the Lab.
+- **Outthink living hunters:** Stalkers, Predictors, Interceptors, and Herders adapt to movement patterns and coordinate to pressure your escape routes. Their moves are committed and telegraphed, so a loss is readable and replays are deterministic.
+- **Explore your playstyle:** Create a player profile with a handle, sigil, and aura; review your movement heatmap, archetype, and coaching insights.
+- **Challenge other players:** Share your Ghost Brain for asynchronous Rival runs, keep track of Ghost Defense results, and compete on the online leaderboards.
+- **Play across devices:** The responsive web app is built for desktop and mobile browsers, with a Capacitor Android build.
 
-Echo Grid v2 uses a standalone **Supabase** backend (no Lovable Cloud required) that works identically across Web (iOS Safari, Android Chrome, Desktop PWA) and the Capacitor Android APK:
+Online profiles, rival challenges, and leaderboards require a Supabase project. Local development and the game itself can be run separately from the hosted backend.
 
-1. Create a free project at [supabase.com](https://supabase.com).
-2. Open the **SQL Editor**, paste the full contents of [`docs/supabase-schema.sql`](docs/supabase-schema.sql), and click **Run**.
-3. Copy `.env.example` to `.env.local` (and add the same variables to your hosting provider / GitHub Actions secrets for APK builds):
-   - `VITE_SUPABASE_URL` — your Supabase Project URL
-   - `VITE_SUPABASE_ANON_KEY` — your Supabase Publishable / Anon Key
-   - *(Optional server-side)* `SUPABASE_URL` & `SUPABASE_SERVICE_ROLE_KEY`
+## Run locally
 
-## Development
+Requirements: [Bun](https://bun.sh/) or Node.js 20.19+ / 22+.
 
 ```sh
+git clone https://github.com/ShAd0wZi/echo-grid-neon-survival.git
+cd echo-grid-neon-survival
 bun install
 bun --bun run dev
-bun --bun run test
-bun --bun run build
-bun --bun run build:mobile
 ```
 
-*(Note: Vite 8 / Rolldown requires **Node 20.19+ / Node 22+** or **Bun**.)*
+Vite prints the local development URL when the server starts.
+
+## Configure online features
+
+1. Create a project at [supabase.com](https://supabase.com).
+2. Run [`docs/supabase-schema.sql`](docs/supabase-schema.sql) in the Supabase SQL Editor.
+3. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
+4. For server-side replay verification, configure `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in the server environment. Never expose the service-role key in browser code or commit real credentials.
+
+## Common commands
+
+```sh
+bun --bun run test         # Run the test suite
+bun --bun run build        # Build the web app
+bun --bun run build:mobile # Build the mobile app bundle
+bun --bun run lint         # Check code style and common errors
+```
+
+## Tech stack
+
+React, TypeScript, TanStack Start, Vite, and Supabase for online services. The Android app uses Capacitor.
