@@ -1273,27 +1273,63 @@ export function EchoGrid({
     [startFreshRun, showToast],
   );
 
-  const buildChallengeUrl = useCallback((stateToShare: GameState): string => {
-    const origin = typeof window !== "undefined" ? window.location.origin : "";
-    const myHandle = progressRef.current?.profile.handle;
-    if (myHandle && (stateToShare.mode === "rival" || stateToShare.difficulty === "adaptive")) {
-      return `${origin}/?rival=${encodeURIComponent(myHandle)}`;
+  const getPublicAppBaseUrl = useCallback((): string => {
+    const configured = (() => {
+      try {
+        const meta = import.meta as ImportMeta & { env?: Record<string, string | undefined> };
+        const val = meta.env?.["VITE_PUBLIC_APP_URL"];
+        return typeof val === "string" && val.trim().length > 0 ? val.trim() : null;
+      } catch {
+        return null;
+      }
+    })();
+
+    if (typeof window !== "undefined") {
+      const { protocol, hostname, origin, pathname } = window.location;
+      const isLocalOrCapacitor =
+        protocol === "capacitor:" ||
+        protocol === "file:" ||
+        hostname === "localhost" ||
+        hostname === "127.0.0.1";
+      if (!isLocalOrCapacitor) {
+        const cleanPath = pathname.endsWith("/") ? pathname : `${pathname}/`;
+        return `${origin}${cleanPath}`;
+      }
     }
-    const code = encodeReplayCode({
-      mode: stateToShare.mode,
-      difficulty: stateToShare.difficulty,
-      seed: stateToShare.seed,
-      moves: stateToShare.moves,
-      mutators: stateToShare.mutators,
-      ...(myHandle ? { handle: myHandle } : {}),
-    });
-    return `${origin}/?r=${encodeURIComponent(code)}`;
+
+    if (configured) {
+      return configured.endsWith("/") ? configured : `${configured}/`;
+    }
+    return typeof window !== "undefined" ? `${window.location.origin}/` : "";
   }, []);
 
-  const buildRivalInviteUrl = useCallback((handle: string): string => {
-    const origin = typeof window !== "undefined" ? window.location.origin : "";
-    return `${origin}/?rival=${encodeURIComponent(handle)}`;
-  }, []);
+  const buildChallengeUrl = useCallback(
+    (stateToShare: GameState): string => {
+      const base = getPublicAppBaseUrl();
+      const myHandle = progressRef.current?.profile.handle;
+      if (myHandle && (stateToShare.mode === "rival" || stateToShare.difficulty === "adaptive")) {
+        return `${base}?rival=${encodeURIComponent(myHandle)}`;
+      }
+      const code = encodeReplayCode({
+        mode: stateToShare.mode,
+        difficulty: stateToShare.difficulty,
+        seed: stateToShare.seed,
+        moves: stateToShare.moves,
+        mutators: stateToShare.mutators,
+        ...(myHandle ? { handle: myHandle } : {}),
+      });
+      return `${base}?r=${encodeURIComponent(code)}`;
+    },
+    [getPublicAppBaseUrl],
+  );
+
+  const buildRivalInviteUrl = useCallback(
+    (handle: string): string => {
+      const base = getPublicAppBaseUrl();
+      return `${base}?rival=${encodeURIComponent(handle)}`;
+    },
+    [getPublicAppBaseUrl],
+  );
 
   const copyText = async (text: string): Promise<boolean> => {
     try {
