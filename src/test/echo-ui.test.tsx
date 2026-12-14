@@ -2,13 +2,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EchoGrid } from "../components/EchoGrid";
-import { createDefaultBrain } from "../engine/playerModel";
-
-const mockRivalBrain = {
-  ...createDefaultBrain(),
-  runsAnalyzed: 7,
-  archetype: "dancer" as const,
-};
 
 vi.mock("../functions/daily", () => ({
   getDailyLeaderboard: vi.fn().mockResolvedValue({
@@ -45,77 +38,85 @@ vi.mock("../functions/daily", () => ({
   }),
 }));
 
-vi.mock("../functions/online", () => ({
-  checkHandleAvailable: vi.fn().mockResolvedValue({ available: true, status: "live" }),
-  saveOnlineProfile: vi.fn().mockImplementation(async ({ data }) => ({
-    ok: true,
-    status: "live",
-    profile: {
-      id: "player-self-1",
-      handle: data.handle,
-      avatarGlyph: data.avatarGlyph,
-      avatarHue: data.avatarHue,
-      bio: data.bio,
-      archetype: "uncalibrated",
-      ghostLevel: 1,
-      brain: createDefaultBrain(),
-      runsCount: 0,
-      bestAdaptiveScore: 0,
-      bestDailyScore: 0,
-      ghostWins: 0,
-      ghostLosses: 0,
-      rivalWins: 0,
-      createdAt: "2026-12-13T00:00:00.000Z",
-      updatedAt: "2026-12-13T00:00:00.000Z",
-      isCurrentUser: true,
-    },
-  })),
-  restoreProfileWithCode: vi
-    .fn()
-    .mockResolvedValue({ ok: false, status: "live", error: "Not found" }),
-  syncPlayerBrainOnline: vi.fn().mockResolvedValue({ synced: true, status: "live" }),
-  getOnlinePlayers: vi.fn().mockResolvedValue({
-    status: "live",
-    players: [
-      {
-        id: "player-maya",
-        handle: "Maya",
-        avatarGlyph: "prism",
-        avatarHue: 346,
-        bio: "Try catching my weaves",
-        archetype: "dancer",
-        ghostLevel: 6,
-        brain: mockRivalBrain,
-        runsCount: 7,
-        bestAdaptiveScore: 340,
-        bestDailyScore: 210,
-        ghostWins: 4,
-        ghostLosses: 1,
-        rivalWins: 2,
+vi.mock("../functions/online", async () => {
+  const { createDefaultBrain } = await import("../engine/playerModel");
+  const rivalBrain = {
+    ...createDefaultBrain(),
+    runsAnalyzed: 7,
+    archetype: "dancer" as const,
+  };
+  return {
+    checkHandleAvailable: vi.fn().mockResolvedValue({ available: true, status: "live" }),
+    saveOnlineProfile: vi.fn().mockImplementation(async ({ data }) => ({
+      ok: true,
+      status: "live",
+      profile: {
+        id: "player-self-1",
+        handle: data.handle,
+        avatarGlyph: data.avatarGlyph,
+        avatarHue: data.avatarHue,
+        bio: data.bio,
+        archetype: "uncalibrated",
+        ghostLevel: 1,
+        brain: createDefaultBrain(),
+        runsCount: 0,
+        bestAdaptiveScore: 0,
+        bestDailyScore: 0,
+        ghostWins: 0,
+        ghostLosses: 0,
+        rivalWins: 0,
         createdAt: "2026-12-13T00:00:00.000Z",
         updatedAt: "2026-12-13T00:00:00.000Z",
+        isCurrentUser: true,
       },
-    ],
-  }),
-  getPlayerByHandle: vi.fn().mockResolvedValue({ status: "live", player: null }),
-  getPlayerChallenges: vi.fn().mockResolvedValue({ status: "live", challenges: [] }),
-  getAdaptiveLeaderboard: vi.fn().mockResolvedValue({ status: "live", runs: [] }),
-  submitAdaptiveRun: vi.fn().mockResolvedValue({
-    accepted: true,
-    status: "live",
-    verifiedScore: 40,
-    verifiedSignals: 2,
-    verifiedTurns: 10,
-  }),
-  submitRivalChallenge: vi.fn().mockResolvedValue({
-    accepted: true,
-    status: "live",
-    won: true,
-    verifiedScore: 350,
-    verifiedSignals: 12,
-    verifiedTurns: 40,
-  }),
-}));
+    })),
+    restoreProfileWithCode: vi
+      .fn()
+      .mockResolvedValue({ ok: false, status: "live", error: "Not found" }),
+    syncPlayerBrainOnline: vi.fn().mockResolvedValue({ synced: true, status: "live" }),
+    getOnlinePlayers: vi.fn().mockResolvedValue({
+      status: "live",
+      players: [
+        {
+          id: "player-maya",
+          handle: "Maya",
+          avatarGlyph: "prism",
+          avatarHue: 346,
+          bio: "Try catching my weaves",
+          archetype: "dancer",
+          ghostLevel: 6,
+          brain: rivalBrain,
+          runsCount: 7,
+          bestAdaptiveScore: 340,
+          bestDailyScore: 210,
+          ghostWins: 4,
+          ghostLosses: 1,
+          rivalWins: 2,
+          createdAt: "2026-12-13T00:00:00.000Z",
+          updatedAt: "2026-12-13T00:00:00.000Z",
+        },
+      ],
+    }),
+    getPlayerByHandle: vi.fn().mockResolvedValue({ status: "live", player: null }),
+    getPlayerChallenges: vi.fn().mockResolvedValue({ status: "live", challenges: [] }),
+    getAdaptiveLeaderboard: vi.fn().mockResolvedValue({ status: "live", runs: [] }),
+    submitAdaptiveRun: vi.fn().mockResolvedValue({
+      accepted: true,
+      status: "live",
+      verifiedScore: 40,
+      verifiedSignals: 2,
+      verifiedTurns: 10,
+    }),
+    submitRivalChallenge: vi.fn().mockResolvedValue({
+      accepted: true,
+      status: "live",
+      won: true,
+      verifiedScore: 350,
+      verifiedSignals: 12,
+      verifiedTurns: 40,
+    }),
+  };
+});
 
 function renderApp() {
   const queryClient = new QueryClient({
