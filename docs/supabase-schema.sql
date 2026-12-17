@@ -28,9 +28,13 @@ create table if not exists public.players (
   ghost_wins integer not null default 0 check (ghost_wins >= 0),
   ghost_losses integer not null default 0 check (ghost_losses >= 0),
   rival_wins integer not null default 0 check (rival_wins >= 0),
+  best_rules_version integer not null default 1 check (best_rules_version >= 1),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.players
+  add column if not exists best_rules_version integer not null default 1;
 
 create unique index if not exists players_handle_lower_uidx
   on public.players (lower(handle));
@@ -66,7 +70,8 @@ select
   ghost_losses,
   rival_wins,
   created_at,
-  updated_at
+  updated_at,
+  best_rules_version
 from public.players;
 
 -- -----------------------------------------------------------------------------
@@ -84,11 +89,18 @@ create table if not exists public.daily_runs (
   turns integer not null check (turns > 0 and turns <= 4000),
   peak_flow integer not null check (peak_flow >= 1 and peak_flow <= 12),
   moves text not null,
+  rules_version integer not null default 1 check (rules_version >= 1),
   created_at timestamptz not null default now()
 );
 
+alter table public.daily_runs
+  add column if not exists rules_version integer not null default 1;
+
 create index if not exists daily_runs_seed_score_idx
   on public.daily_runs (seed, score desc, turns asc);
+
+create index if not exists daily_runs_seed_version_score_idx
+  on public.daily_runs (seed, rules_version, score desc, turns asc);
 
 create index if not exists daily_runs_player_id_idx
   on public.daily_runs (player_id);
@@ -98,7 +110,7 @@ create index if not exists daily_runs_player_id_idx
 -- -----------------------------------------------------------------------------
 create table if not exists public.adaptive_runs (
   id uuid primary key default gen_random_uuid(),
-  player_id uuid unique not null references public.players(id) on delete cascade,
+  player_id uuid not null references public.players(id) on delete cascade,
   handle text not null,
   avatar_glyph text not null default 'diamond',
   avatar_hue integer not null default 184,
@@ -111,11 +123,24 @@ create table if not exists public.adaptive_runs (
   adaptation_peak integer not null default 0 check (adaptation_peak between 0 and 100),
   moves text not null,
   brain_snapshot jsonb not null default '{}'::jsonb,
+  rules_version integer not null default 1 check (rules_version >= 1),
   created_at timestamptz not null default now()
 );
 
+alter table public.adaptive_runs
+  add column if not exists rules_version integer not null default 1;
+
+alter table public.adaptive_runs
+  drop constraint if exists adaptive_runs_player_id_key;
+
+create unique index if not exists adaptive_runs_player_version_uidx
+  on public.adaptive_runs (player_id, rules_version);
+
 create index if not exists adaptive_runs_score_idx
   on public.adaptive_runs (score desc, turns asc);
+
+create index if not exists adaptive_runs_version_score_idx
+  on public.adaptive_runs (rules_version, score desc, turns asc);
 
 -- -----------------------------------------------------------------------------
 -- 4. RIVAL CHALLENGES (Async Player-vs-Player Ghost Duels)
@@ -134,8 +159,12 @@ create table if not exists public.rival_challenges (
   won boolean not null,
   moves text not null,
   defender_brain_snapshot jsonb not null default '{}'::jsonb,
+  rules_version integer not null default 1 check (rules_version >= 1),
   created_at timestamptz not null default now()
 );
+
+alter table public.rival_challenges
+  add column if not exists rules_version integer not null default 1;
 
 create index if not exists rival_challenges_defender_idx
   on public.rival_challenges (defender_id, created_at desc);
@@ -334,6 +363,7 @@ begin
     'ghost_wins', v_result.ghost_wins,
     'ghost_losses', v_result.ghost_losses,
     'rival_wins', v_result.rival_wins,
+    'best_rules_version', v_result.best_rules_version,
     'created_at', v_result.created_at,
     'updated_at', v_result.updated_at
   );
@@ -391,6 +421,7 @@ begin
     'ghost_wins', v_result.ghost_wins,
     'ghost_losses', v_result.ghost_losses,
     'rival_wins', v_result.rival_wins,
+    'best_rules_version', v_result.best_rules_version,
     'created_at', v_result.created_at,
     'updated_at', v_result.updated_at
   );
@@ -436,7 +467,8 @@ begin
 end;
 $$;
 
--- 6e. Submit Daily run (upserts best score for that UTC seed)
+-- 6e. Submit Daily run (upserts best score for that UTC seed & rules version)
+drop function if exists public.submit_daily_run_rpc(text, text, text, integer, integer, integer, integer, text);
 create or replace function public.submit_daily_run_rpc(
   p_client_id text,
   p_token_hash text,
@@ -445,7 +477,8 @@ create or replace function public.submit_daily_run_rpc(
   p_signals integer,
   p_turns integer,
   p_peak_flow integer,
-  p_moves text
+  p_moves text,
+  p_rules_version integer default 2
 )
 returns boolean
 language plpgsql
@@ -454,6 +487,7 @@ set search_path = ''
 as $$
 declare
   v_player public.players%rowtype;
+  v_rules_version integer := greatest(1, coalesce(p_rules_version, 2));
   v_run_id text;
 begin
   select p.* into v_player
@@ -470,15 +504,15 @@ begin
     raise exception 'INVALID_DAILY_RUN';
   end if;
 
-  v_run_id := p_seed || ':' || v_player.id::text;
+  v_run_id := 'r' || v_rules_version::text || ':' || p_seed || ':' || v_player.id::text;
 
   insert into public.daily_runs (
     id, seed, player_id, handle, avatar_glyph, avatar_hue,
-    score, signals, turns, peak_flow, moves
+    score, signals, turns, peak_flow, moves, rules_version
   )
   values (
     v_run_id, p_seed, v_player.id, v_player.handle, v_player.avatar_glyph, v_player.avatar_hue,
-    p_score, p_signals, p_turns, p_peak_flow, p_moves
+    p_score, p_signals, p_turns, p_peak_flow, p_moves, v_rules_version
   )
   on conflict (id) do update
   set
@@ -490,13 +524,22 @@ begin
     turns = excluded.turns,
     peak_flow = excluded.peak_flow,
     moves = excluded.moves,
+    rules_version = excluded.rules_version,
     created_at = now()
   where excluded.score > public.daily_runs.score
      or (excluded.score = public.daily_runs.score and excluded.turns < public.daily_runs.turns);
 
   update public.players
   set
-    best_daily_score = greatest(best_daily_score, p_score),
+    best_daily_score = case
+      when best_rules_version < v_rules_version then p_score
+      else greatest(best_daily_score, p_score)
+    end,
+    best_adaptive_score = case
+      when best_rules_version < v_rules_version then 0
+      else best_adaptive_score
+    end,
+    best_rules_version = greatest(best_rules_version, v_rules_version),
     updated_at = now()
   where id = v_player.id;
 
@@ -504,7 +547,8 @@ begin
 end;
 $$;
 
--- 6f. Submit Adaptive Flow run (upserts best score per player)
+-- 6f. Submit Adaptive Flow run (upserts best score per player & rules version)
+drop function if exists public.submit_adaptive_run_rpc(text, text, text, integer, integer, integer, integer, integer, text, jsonb);
 create or replace function public.submit_adaptive_run_rpc(
   p_client_id text,
   p_token_hash text,
@@ -515,7 +559,8 @@ create or replace function public.submit_adaptive_run_rpc(
   p_peak_flow integer,
   p_adaptation_peak integer,
   p_moves text,
-  p_brain_snapshot jsonb
+  p_brain_snapshot jsonb,
+  p_rules_version integer default 2
 )
 returns boolean
 language plpgsql
@@ -524,6 +569,7 @@ set search_path = ''
 as $$
 declare
   v_player public.players%rowtype;
+  v_rules_version integer := greatest(1, coalesce(p_rules_version, 2));
 begin
   select p.* into v_player
   from public.players p
@@ -541,15 +587,15 @@ begin
 
   insert into public.adaptive_runs (
     player_id, handle, avatar_glyph, avatar_hue, archetype,
-    seed, score, signals, turns, peak_flow, adaptation_peak, moves, brain_snapshot
+    seed, score, signals, turns, peak_flow, adaptation_peak, moves, brain_snapshot, rules_version
   )
   values (
     v_player.id, v_player.handle, v_player.avatar_glyph, v_player.avatar_hue, v_player.archetype,
     left(p_seed, 64), p_score, p_signals, p_turns, p_peak_flow,
     greatest(0, least(100, coalesce(p_adaptation_peak, 0))),
-    p_moves, coalesce(p_brain_snapshot, '{}'::jsonb)
+    p_moves, coalesce(p_brain_snapshot, '{}'::jsonb), v_rules_version
   )
-  on conflict (player_id) do update
+  on conflict (player_id, rules_version) do update
   set
     handle = excluded.handle,
     avatar_glyph = excluded.avatar_glyph,
@@ -569,7 +615,15 @@ begin
 
   update public.players
   set
-    best_adaptive_score = greatest(best_adaptive_score, p_score),
+    best_adaptive_score = case
+      when best_rules_version < v_rules_version then p_score
+      else greatest(best_adaptive_score, p_score)
+    end,
+    best_daily_score = case
+      when best_rules_version < v_rules_version then 0
+      else best_daily_score
+    end,
+    best_rules_version = greatest(best_rules_version, v_rules_version),
     updated_at = now()
   where id = v_player.id;
 
@@ -578,6 +632,7 @@ end;
 $$;
 
 -- 6g. Record Rival Ghost Challenge result & atomically update W/L records
+drop function if exists public.submit_rival_challenge_rpc(text, text, uuid, text, integer, integer, integer, integer, boolean, text, jsonb);
 create or replace function public.submit_rival_challenge_rpc(
   p_client_id text,
   p_token_hash text,
@@ -589,7 +644,8 @@ create or replace function public.submit_rival_challenge_rpc(
   p_turns integer,
   p_won boolean,
   p_moves text,
-  p_defender_brain_snapshot jsonb
+  p_defender_brain_snapshot jsonb,
+  p_rules_version integer default 2
 )
 returns jsonb
 language plpgsql
@@ -599,6 +655,7 @@ as $$
 declare
   v_challenger public.players%rowtype;
   v_defender public.players%rowtype;
+  v_rules_version integer := greatest(1, coalesce(p_rules_version, 2));
   v_challenge_id uuid;
 begin
   select p.* into v_challenger
@@ -622,13 +679,13 @@ begin
 
   insert into public.rival_challenges (
     challenger_id, challenger_handle, defender_id, defender_handle,
-    seed, target_score, challenger_score, signals, turns, won, moves, defender_brain_snapshot
+    seed, target_score, challenger_score, signals, turns, won, moves, defender_brain_snapshot, rules_version
   )
   values (
     v_challenger.id, v_challenger.handle, v_defender.id, v_defender.handle,
     left(p_seed, 64), greatest(0, p_target_score), greatest(0, p_challenger_score),
     greatest(0, p_signals), greatest(1, p_turns), p_won, left(p_moves, 4000),
-    coalesce(p_defender_brain_snapshot, '{}'::jsonb)
+    coalesce(p_defender_brain_snapshot, '{}'::jsonb), v_rules_version
   )
   returning id into v_challenge_id;
 
@@ -662,14 +719,14 @@ revoke all on function public.check_handle_available(text, text) from public;
 revoke all on function public.upsert_player_profile(text, text, text, text, integer, text, text, jsonb, text, integer) from public;
 revoke all on function public.restore_profile_by_sync_code(text, text, text) from public;
 revoke all on function public.sync_player_brain(text, text, jsonb, text, integer, integer) from public;
-revoke all on function public.submit_daily_run_rpc(text, text, text, integer, integer, integer, integer, text) from public;
-revoke all on function public.submit_adaptive_run_rpc(text, text, text, integer, integer, integer, integer, integer, text, jsonb) from public;
-revoke all on function public.submit_rival_challenge_rpc(text, text, uuid, text, integer, integer, integer, integer, boolean, text, jsonb) from public;
+revoke all on function public.submit_daily_run_rpc(text, text, text, integer, integer, integer, integer, text, integer) from public;
+revoke all on function public.submit_adaptive_run_rpc(text, text, text, integer, integer, integer, integer, integer, text, jsonb, integer) from public;
+revoke all on function public.submit_rival_challenge_rpc(text, text, uuid, text, integer, integer, integer, integer, boolean, text, jsonb, integer) from public;
 
 grant execute on function public.check_handle_available(text, text) to anon, authenticated;
 grant execute on function public.upsert_player_profile(text, text, text, text, integer, text, text, jsonb, text, integer) to anon, authenticated;
 grant execute on function public.restore_profile_by_sync_code(text, text, text) to anon, authenticated;
 grant execute on function public.sync_player_brain(text, text, jsonb, text, integer, integer) to anon, authenticated;
-grant execute on function public.submit_daily_run_rpc(text, text, text, integer, integer, integer, integer, text) to anon, authenticated;
-grant execute on function public.submit_adaptive_run_rpc(text, text, text, integer, integer, integer, integer, integer, text, jsonb) to anon, authenticated;
-grant execute on function public.submit_rival_challenge_rpc(text, text, uuid, text, integer, integer, integer, integer, boolean, text, jsonb) to anon, authenticated;
+grant execute on function public.submit_daily_run_rpc(text, text, text, integer, integer, integer, integer, text, integer) to anon, authenticated;
+grant execute on function public.submit_adaptive_run_rpc(text, text, text, integer, integer, integer, integer, integer, text, jsonb, integer) to anon, authenticated;
+grant execute on function public.submit_rival_challenge_rpc(text, text, uuid, text, integer, integer, integer, integer, boolean, text, jsonb, integer) to anon, authenticated;

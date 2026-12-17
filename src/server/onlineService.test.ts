@@ -1,9 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createGame, dailySeed, RULES_VERSION, step, type Action } from "../engine/echoGrid";
+import { createDefaultBrain } from "../engine/playerModel";
 import {
   escapePostgrestLikePattern,
+  fetchAdaptiveLeaderboard,
   fetchOnlinePlayerByHandle,
   fetchOnlinePlayers,
   normalizeLookupHandle,
+  queryOnlineDailyLeaderboard,
+  submitVerifiedAdaptiveRun,
+  verifyAndSubmitOnlineDailyRun,
 } from "./onlineService";
 
 function makePlayerRow(handle: string, id = `player-${handle.toLowerCase()}`) {
@@ -197,5 +203,295 @@ describe("Online Rival Handle Lookup — Wildcard Hardening", () => {
     expect(res.status).toBe("live");
     expect(res.players.map((p) => p.handle)).toEqual(["Maya", "M_ya"]);
     expect(requestedUrls[0]).not.toContain("handle=ilike");
+  });
+});
+
+describe("Leaderboard Rules v2 Version Isolation & Legacy DB Compatibility", () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    vi.stubEnv("VITE_SUPABASE_URL", "https://example.supabase.co");
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "test-anon-key");
+    vi.stubEnv("SUPABASE_URL", "");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "");
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it("queries rules_version=eq.2 for Daily and Adaptive leaderboards and filters v1 rows", async () => {
+    const requestedUrls: string[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.includes("/rest/v1/adaptive_runs")) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: "run-v1",
+              player_id: "p1",
+              handle: "OldV1",
+              avatar_glyph: "diamond",
+              avatar_hue: 184,
+              archetype: "architect",
+              seed: "flow-medium-1",
+              score: 1852,
+              signals: 11,
+              turns: 127,
+              peak_flow: 5,
+              adaptation_peak: 40,
+              moves: "URDL",
+              brain_snapshot: {},
+              rules_version: 1,
+              created_at: "2026-12-13T00:00:00Z",
+            },
+            {
+              id: "run-v2",
+              player_id: "p2",
+              handle: "NewV2",
+              avatar_glyph: "prism",
+              avatar_hue: 132,
+              archetype: "dancer",
+              seed: "flow-medium-r2-1",
+              score: 1300,
+              signals: 11,
+              turns: 129,
+              peak_flow: 5,
+              adaptation_peak: 45,
+              moves: "URDL",
+              brain_snapshot: {},
+              rules_version: 2,
+              created_at: "2026-12-14T13:00:00Z",
+            },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      return new Response(
+        JSON.stringify([
+          {
+            id: "2026-12-14:p1",
+            seed: "2026-12-14",
+            player_id: "p1",
+            handle: "OldV1",
+            avatar_glyph: "diamond",
+            avatar_hue: 184,
+            score: 1287,
+            signals: 6,
+            turns: 62,
+            peak_flow: 6,
+            moves: "UURR",
+            rules_version: 1,
+            created_at: "2026-12-14T00:00:00Z",
+          },
+          {
+            id: "r2:2026-12-14:p2",
+            seed: "2026-12-14",
+            player_id: "p2",
+            handle: "NewV2",
+            avatar_glyph: "prism",
+            avatar_hue: 132,
+            score: 1042,
+            signals: 6,
+            turns: 62,
+            peak_flow: 6,
+            moves: "UURR",
+            rules_version: 2,
+            created_at: "2026-12-14T13:00:00Z",
+          },
+        ]),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    const adaptive = await fetchAdaptiveLeaderboard("p2", 20);
+    expect(requestedUrls[0]).toContain(`rules_version=eq.${RULES_VERSION}`);
+    expect(adaptive.rulesVersion).toBe(RULES_VERSION);
+    expect(adaptive.runs.map((r) => r.handle)).toEqual(["NewV2"]);
+
+    const daily = await queryOnlineDailyLeaderboard("2026-12-14", "p2");
+    expect(requestedUrls[1]).toContain(`rules_version=eq.${RULES_VERSION}`);
+    expect(daily.rulesVersion).toBe(RULES_VERSION);
+    expect(daily.topRuns.map((r) => r.handle)).toEqual(["NewV2"]);
+  });
+
+  it("falls back gracefully on un-migrated live Supabase tables without rules_version column", async () => {
+    let g = createGame(dailySeed(), "daily");
+    for (const act of ["U", "R", "D", "L"] as Action[]) {
+      const next = step(g, act);
+      if (next !== g) g = next;
+    }
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("rules_version=eq.")) {
+        return new Response(
+          '{"code":"42703","message":"column adaptive_runs.rules_version does not exist"}',
+          {
+            status: 400,
+          },
+        );
+      }
+      if (url.includes("/rest/v1/adaptive_runs")) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: "legacy-v1",
+              player_id: "p1",
+              handle: "LegacyV1",
+              avatar_glyph: "diamond",
+              avatar_hue: 184,
+              archetype: "architect",
+              seed: "flow-medium-17000000",
+              score: 1852,
+              signals: 11,
+              turns: 127,
+              peak_flow: 5,
+              adaptation_peak: 40,
+              moves: "URDL",
+              brain_snapshot: {},
+              created_at: "2026-12-13T00:00:00Z",
+            },
+            {
+              id: "current-v2",
+              player_id: "p2",
+              handle: "CurrentV2",
+              avatar_glyph: "prism",
+              avatar_hue: 132,
+              archetype: "dancer",
+              seed: "flow-medium-r2-17000001",
+              score: 500,
+              signals: 5,
+              turns: 45,
+              peak_flow: 4,
+              adaptation_peak: 30,
+              moves: "URDL",
+              brain_snapshot: {},
+              created_at: "2026-12-14T13:00:00Z",
+            },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      if (url.includes("/rest/v1/daily_runs")) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: "2026-12-14:p1",
+              seed: "2026-12-14",
+              player_id: "p1",
+              handle: "LegacyV1Daily",
+              avatar_glyph: "diamond",
+              avatar_hue: 184,
+              score: 1287,
+              signals: 6,
+              turns: 62,
+              peak_flow: 6,
+              moves: "UURRUDLLLLRDDDRRRRLUULUURRDDLLDLULLURDDRDRRDLLURURDDLURRUUUDDD",
+              created_at: "2026-12-14T00:00:00Z",
+            },
+            {
+              id: `r2:${g.seed}:p2`,
+              seed: g.seed,
+              player_id: "p2",
+              handle: "ValidV2Daily",
+              avatar_glyph: "prism",
+              avatar_hue: 132,
+              score: g.score,
+              signals: g.signalsCollected,
+              turns: g.turn,
+              peak_flow: g.peakFlow,
+              moves: g.moves,
+              created_at: "2026-12-14T13:00:00Z",
+            },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      return new Response("[]", { status: 200 });
+    }) as typeof fetch;
+
+    const adaptive = await fetchAdaptiveLeaderboard();
+    expect(adaptive.status).toBe("live");
+    expect(adaptive.runs.map((r) => r.handle)).toEqual(["CurrentV2"]);
+
+    const daily = await queryOnlineDailyLeaderboard(g.seed);
+    expect(daily.status).toBe("live");
+    expect(daily.topRuns.map((r) => r.handle)).toEqual(["ValidV2Daily"]);
+  });
+
+  it("zeros best scores on player profiles from older best_rules_version and falls back on legacy RPCs", async () => {
+    const rpcCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let rpcCallCount = 0;
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/rest/v1/public_players")) {
+        return new Response(
+          JSON.stringify([
+            { ...makePlayerRow("OldScore", "p1"), best_rules_version: 1 },
+            { ...makePlayerRow("NewScore", "p2"), best_adaptive_score: 900, best_rules_version: 2 },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/rest/v1/rpc/")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        rpcCalls.push({ url, body });
+        rpcCallCount += 1;
+        if (rpcCallCount === 1) {
+          return new Response(
+            JSON.stringify({
+              code: "PGRST202",
+              message:
+                "Could not find the function public.submit_adaptive_run_rpc(..., p_rules_version)",
+            }),
+            { status: 404 },
+          );
+        }
+        return new Response("true", { status: 200 });
+      }
+      return new Response("[]", { status: 200 });
+    }) as typeof fetch;
+
+    const players = await fetchOnlinePlayers();
+    const oldP = players.players.find((p) => p.handle === "OldScore");
+    const newP = players.players.find((p) => p.handle === "NewScore");
+    expect(oldP?.bestAdaptiveScore).toBe(0);
+    expect(oldP?.bestDailyScore).toBe(0);
+    expect(newP?.bestAdaptiveScore).toBe(900);
+
+    let flow = createGame("flow-medium-r2-test", "flow", undefined, "medium", {
+      playerBrain: createDefaultBrain(),
+    });
+    flow = step(flow, "U");
+    const submitRes = await submitVerifiedAdaptiveRun({
+      clientId: "client-123456",
+      tokenHash: "0123456789abcdef0123456789abcdef",
+      seed: flow.seed,
+      moves: flow.moves,
+      difficulty: "medium",
+      brainSnapshot: flow.playerBrainSnapshot,
+    });
+    expect(submitRes.accepted).toBe(true);
+    expect(rpcCalls).toHaveLength(2);
+    expect(rpcCalls[0]?.body["p_rules_version"]).toBe(RULES_VERSION);
+    expect(rpcCalls[1]?.body["p_rules_version"]).toBeUndefined();
+
+    // Daily RPC also sends p_rules_version
+    const dailyGame = step(createGame(dailySeed(), "daily"), "U");
+    await verifyAndSubmitOnlineDailyRun({
+      seed: dailyGame.seed,
+      moves: dailyGame.moves,
+      clientId: "client-123456",
+      tokenHash: "0123456789abcdef0123456789abcdef",
+    });
+    expect(rpcCalls.at(-1)?.body["p_rules_version"]).toBe(RULES_VERSION);
   });
 });

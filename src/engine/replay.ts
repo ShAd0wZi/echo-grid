@@ -45,6 +45,9 @@ export type VerifiedRun = {
   turns: number;
   peakFlow: number;
   grazes: number;
+  potBanked: number;
+  potLost: number;
+  maxPot: number;
   echoesCleared: number;
   adaptationPeak: number;
   rivalCracked: boolean;
@@ -244,6 +247,9 @@ export function verifyRun(
       turns: 0,
       peakFlow: 1,
       grazes: 0,
+      potBanked: 0,
+      potLost: 0,
+      maxPot: 0,
       echoesCleared: 0,
       adaptationPeak: 0,
       rivalCracked: false,
@@ -262,6 +268,9 @@ export function verifyRun(
       turns: 0,
       peakFlow: 1,
       grazes: 0,
+      potBanked: 0,
+      potLost: 0,
+      maxPot: 0,
       echoesCleared: 0,
       adaptationPeak: 0,
       rivalCracked: false,
@@ -282,6 +291,9 @@ export function verifyRun(
         turns: state.turn,
         peakFlow: state.peakFlow,
         grazes: state.grazes,
+        potBanked: state.totalPotBanked,
+        potLost: state.totalPotLost,
+        maxPot: state.maxPot,
         echoesCleared: state.echoesCleared,
         adaptationPeak: state.adaptationPeak,
         rivalCracked: state.rivalCracked,
@@ -299,6 +311,9 @@ export function verifyRun(
         turns: state.turn,
         peakFlow: state.peakFlow,
         grazes: state.grazes,
+        potBanked: state.totalPotBanked,
+        potLost: state.totalPotLost,
+        maxPot: state.maxPot,
         echoesCleared: state.echoesCleared,
         adaptationPeak: state.adaptationPeak,
         rivalCracked: state.rivalCracked,
@@ -317,6 +332,9 @@ export function verifyRun(
         turns: state.turn,
         peakFlow: state.peakFlow,
         grazes: state.grazes,
+        potBanked: state.totalPotBanked,
+        potLost: state.totalPotLost,
+        maxPot: state.maxPot,
         echoesCleared: state.echoesCleared,
         adaptationPeak: state.adaptationPeak,
         rivalCracked: state.rivalCracked,
@@ -335,6 +353,9 @@ export function verifyRun(
     turns: state.turn,
     peakFlow: state.peakFlow,
     grazes: state.grazes,
+    potBanked: state.totalPotBanked,
+    potLost: state.totalPotLost,
+    maxPot: state.maxPot,
     echoesCleared: state.echoesCleared,
     adaptationPeak: state.adaptationPeak,
     rivalCracked: state.rivalCracked,

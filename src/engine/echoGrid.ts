@@ -22,7 +22,7 @@ import {
   type RivalProfile,
 } from "./playerModel";
 
-export const RULES_VERSION = 1 as const;
+export const RULES_VERSION = 2 as const;
 export const DEFAULT_GRID_SIZE = 6 as const;
 export const ECHO_INTERVAL = 9;
 export const PRISM_CADENCE = 5;
@@ -194,10 +194,13 @@ export type StepEvent =
       at: Point;
       kind: SignalKind;
       points: number;
+      potBanked: number;
       flow: number;
       inPar: boolean;
       overdrive: boolean;
     }
+  | { type: "pot_banked"; at: Point; amount: number }
+  | { type: "pot_lost"; at: Point; amount: number }
   | { type: "echo_clear"; at: Point; echoId: number; reason: "prism" | "shield"; bonus: number }
   | { type: "echo_spawn"; at: Point; echoId: number; kind: EchoKind }
   | { type: "echo_fade"; at: Point; echoId: number }
@@ -207,10 +210,10 @@ export type StepEvent =
   | { type: "rival_cracked"; handle: string; targetScore: number }
   | { type: "shield_gain"; shields: number }
   | { type: "harmony_surge"; at: Point; points: number }
-  | { type: "shield_break"; at: Point; echoId: number; shieldsLeft: number }
+  | { type: "shield_break"; at: Point; echoId: number; shieldsLeft: number; potLost: number }
   | { type: "zen_phase"; at: Point; echoId: number }
   | { type: "secret"; id: SecretId; at: Point; title: string; points: number }
-  | { type: "death"; at: Point; echoId: number; swap: boolean };
+  | { type: "death"; at: Point; echoId: number; swap: boolean; potLost: number };
 
 export type CreateGameOptions = {
   playerBrain?: PlayerBrain;
@@ -248,6 +251,12 @@ export type GameState = {
   monolithStreamIndex: number;
   phase: number; // 1=Drift, 2=Surge, 3=Fracture, 4=Crescendo
   score: number;
+  nearMissPot: number;
+  totalPotBanked: number;
+  totalPotLost: number;
+  maxPot: number;
+  lastPotBanked: number;
+  lastPotLost: number;
   signalsCollected: number;
   flow: number;
   peakFlow: number;
@@ -985,6 +994,12 @@ export function createGame(
     monolithStreamIndex: 0,
     phase: 1,
     score: 0,
+    nearMissPot: 0,
+    totalPotBanked: 0,
+    totalPotLost: 0,
+    maxPot: 0,
+    lastPotBanked: 0,
+    lastPotLost: 0,
     signalsCollected: 0,
     flow: 1,
     peakFlow: 1,
@@ -1287,6 +1302,12 @@ export function step(state: GameState, action: Action): GameState {
   }
 
   let score = state.score;
+  let nearMissPot = state.nearMissPot;
+  let totalPotBanked = state.totalPotBanked;
+  let totalPotLost = state.totalPotLost;
+  let maxPot = state.maxPot;
+  let lastPotBanked = 0;
+  let lastPotLost = 0;
   let signalsCollected = state.signalsCollected;
   let flow = state.flow;
   let peakFlow = state.peakFlow;
@@ -1323,15 +1344,22 @@ export function step(state: GameState, action: Action): GameState {
       shields -= 1;
       flow = 1;
       recentShieldBreak = true;
+      if (nearMissPot > 0) {
+        lastPotLost = nearMissPot;
+        totalPotLost += nearMissPot;
+        nearMissPot = 0;
+        events.push({ type: "pot_lost", at: nextPlayer, amount: lastPotLost });
+      }
       const hitIds = new Set(colliding.map((c) => c.echo.id));
       activeEchoes = activeEchoes.filter((e) => !hitIds.has(e.id));
       echoesCleared += colliding.length;
-      for (const hit of colliding) {
+      colliding.forEach((hit, idx) => {
         events.push({
           type: "shield_break",
           at: nextPlayer,
           echoId: hit.echo.id,
           shieldsLeft: shields,
+          potLost: idx === 0 ? lastPotLost : 0,
         });
         events.push({
           type: "echo_clear",
@@ -1340,8 +1368,14 @@ export function step(state: GameState, action: Action): GameState {
           reason: "shield",
           bonus: 0,
         });
-      }
+      });
     } else if (first) {
+      if (nearMissPot > 0) {
+        lastPotLost = nearMissPot;
+        totalPotLost += nearMissPot;
+        nearMissPot = 0;
+        events.push({ type: "pot_lost", at: nextPlayer, amount: lastPotLost });
+      }
       let deathCause: DeathCause = "direct";
       if (first.swap) {
         deathCause = "swap";
@@ -1383,6 +1417,7 @@ export function step(state: GameState, action: Action): GameState {
         at: nextPlayer,
         echoId: first.echo.id,
         swap: first.swap,
+        potLost: lastPotLost,
       });
       return {
         ...state,
@@ -1395,6 +1430,13 @@ export function step(state: GameState, action: Action): GameState {
         nextEchoId,
         nextEchoSpawnTurn,
         echoSpawnCount,
+        nearMissPot,
+        totalPotBanked,
+        totalPotLost,
+        maxPot,
+        lastPotBanked: 0,
+        lastPotLost,
+        grazeStreak: 0,
         status: "dead",
         fatalEchoId: first.echo.id,
         fatalSwap: first.swap,
@@ -1403,7 +1445,7 @@ export function step(state: GameState, action: Action): GameState {
       };
     }
   } else {
-    // 4. Echo Graze detection
+    // 4. Echo Graze detection (routes near-miss points into the unbanked bankable pot)
     for (const echo of activeEchoes) {
       if (turnGrazes >= 2) break;
       const nowAdj = distance(nextPlayer, echo.position, gridSize, wrapGrid) === 1;
@@ -1418,7 +1460,8 @@ export function step(state: GameState, action: Action): GameState {
         turnGrazes += 1;
         grazes += 1;
         const grazePoints = Math.round(5 * flow * cfg.scoreMultiplier);
-        score += grazePoints;
+        nearMissPot += grazePoints;
+        maxPot = Math.max(maxPot, nearMissPot);
         resonance += 1;
         events.push({ type: "graze", at: nextPlayer, echoId: echo.id, points: grazePoints });
 
@@ -1432,7 +1475,8 @@ export function step(state: GameState, action: Action): GameState {
           } else {
             pendingPrism = true;
             const surgePoints = Math.round(15 * flow * cfg.scoreMultiplier);
-            score += surgePoints;
+            nearMissPot += surgePoints;
+            maxPot = Math.max(maxPot, nearMissPot);
             events.push({ type: "harmony_surge", at: nextPlayer, points: surgePoints });
           }
         }
@@ -1534,16 +1578,26 @@ export function step(state: GameState, action: Action): GameState {
     const basePoints = collectedSignal.kind === "prism" ? 25 : 10;
     const overdriveBonus = overdrive ? 1.5 : 1;
     const pickupPoints = Math.round(basePoints * flow * cfg.scoreMultiplier * overdriveBonus);
-    score += pickupPoints;
+    const potBanked = nearMissPot;
+    if (potBanked > 0) {
+      lastPotBanked = potBanked;
+      totalPotBanked += potBanked;
+      nearMissPot = 0;
+    }
+    score += pickupPoints + potBanked;
     events.push({
       type: "signal",
       at: nextPlayer,
       kind: collectedSignal.kind,
       points: pickupPoints,
+      potBanked,
       flow,
       inPar,
       overdrive,
     });
+    if (potBanked > 0) {
+      events.push({ type: "pot_banked", at: nextPlayer, amount: potBanked });
+    }
 
     if (collectedSignal.kind === "prism") {
       if (activeEchoes.length > 0) {
@@ -1835,6 +1889,12 @@ export function step(state: GameState, action: Action): GameState {
     monolithStreamIndex,
     phase: nextPhase,
     score,
+    nearMissPot,
+    totalPotBanked,
+    totalPotLost,
+    maxPot,
+    lastPotBanked,
+    lastPotLost,
     signalsCollected,
     flow,
     peakFlow,

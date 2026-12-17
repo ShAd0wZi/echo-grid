@@ -20,8 +20,10 @@ import {
   topBlindSpot,
   type BrainTraits,
 } from "../engine/playerModel";
+import type { PlaytestTelemetryStore } from "../engine/storage";
 import type { OnlinePlayerProfile, OnlineRivalChallengeEntry } from "../engine/supabaseClient";
 import { AvatarSigil } from "./AvatarSigil";
+import { PlaytestTelemetryPanel } from "./PlaytestTelemetryPanel";
 
 type ProfileModalProps = {
   profile: OnlinePlayerProfile;
@@ -30,6 +32,8 @@ type ProfileModalProps = {
   onlineSynced?: boolean;
   challenges: OnlineRivalChallengeEntry[];
   loadingChallenges?: boolean;
+  telemetry?: PlaytestTelemetryStore;
+  onClearTelemetry?: () => void;
   onChallengeGhost: (target: OnlinePlayerProfile) => void;
   onShareGhostLink: (handle: string) => Promise<boolean>;
   onEditProfile?: () => void;
@@ -54,6 +58,8 @@ export function ProfileModal({
   onlineSynced,
   challenges,
   loadingChallenges,
+  telemetry,
+  onClearTelemetry,
   onChallengeGhost,
   onShareGhostLink,
   onEditProfile,
@@ -406,6 +412,10 @@ export function ProfileModal({
                 </button>
               )}
             </div>
+
+            {telemetry && onClearTelemetry && (
+              <PlaytestTelemetryPanel telemetry={telemetry} onClear={onClearTelemetry} />
+            )}
           </div>
         )}
       </section>

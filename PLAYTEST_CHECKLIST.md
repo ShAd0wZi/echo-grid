@@ -28,10 +28,11 @@
 ---
 
 ## Phase 1 — Make Gems Matter (Near-Miss Pot & Telemetry)
-- **Engineering Gate:** `UNLOCKED (In Progress)`
+- **Engineering Gate:** `TECH PASS` (`RULES_VERSION = 2`)
 - **Human Gate:** `PENDING`
 - **Done When (Roadmap):** *Testers chase gems without being told why.*
 - **Human Playtest Checks:**
+  - [ ] Live mobile browser visual check (`390x844` & `360x800`): verify HUD score + live `POT` pill, banking/wipe animations, `Rules v2` leaderboard banners, and 2-column Playtest Telemetry panel have zero overlap/clipping, plus verify offline `sw.js` reload *(deferred from automated browser check per user directive)*.
   - [ ] Observe 5 testers playing 3+ runs without verbal hints: do they organically prioritize gems to cash in their near-miss pot?
   - [ ] Confirm players notice the pot counter next to the score, the banking animation when grabbing a gem, and the pot wiping on a hit.
   - [ ] Export local Playtest Telemetry JSON after test sessions and inspect:
@@ -42,7 +43,7 @@
 ---
 
 ## Phase 2 — A Ghost That Really Reads You ("The Read")
-- **Engineering Gate:** `LOCKED`
+- **Engineering Gate:** `UNLOCKED (In Progress)`
 - **Human Gate:** `PENDING`
 - **Done When (Roadmap):** *Against real players, the Predictor guesses right far more often than a random legal move would (aim for >=40% against ~25% chance), and testers can say what it knows about them.*
 - **Human Playtest Checks:**

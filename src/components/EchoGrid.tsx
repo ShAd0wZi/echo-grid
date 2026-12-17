@@ -83,11 +83,15 @@ import {
   applyOnlineProfileToProgress,
   buildLocalSelfAsOnlineProfile,
   clearActiveRun,
+  clearPlaytestTelemetry,
   createAuthToken,
   createClientId,
+  incrementPlaytestReplayClicks,
   loadActiveRun,
+  loadPlaytestTelemetry,
   loadPreferences,
   loadProgress,
+  recordPlaytestRun,
   recordRunProgress,
   recordSecretDiscovery,
   saveActiveRun,
@@ -95,6 +99,7 @@ import {
   saveProgress,
   THEMES,
   type PlayerProgress,
+  type PlaytestTelemetryStore,
   type Preferences,
   type ThemeId,
 } from "../engine/storage";
@@ -276,9 +281,17 @@ export function EchoGrid({
   const [bumpSeq, setBumpSeq] = useState(0);
   const [shaking, setShaking] = useState(false);
   const [scorePop, setScorePop] = useState(false);
+  const [potGainPop, setPotGainPop] = useState(false);
+  const [potBankAnim, setPotBankAnim] = useState<{ key: number; amount: number } | null>(null);
+  const [potLostAnim, setPotLostAnim] = useState<{ key: number; amount: number } | null>(null);
   const [logoPulse, setLogoPulse] = useState(false);
   const [bursts, setBursts] = useState<VisualBurst[]>([]);
   const [toast, setToast] = useState<string | null>(null);
+  const [telemetry, setTelemetry] = useState<PlaytestTelemetryStore>(() => ({
+    rulesVersion: RULES_VERSION,
+    replayClicks: 0,
+    runs: [],
+  }));
 
   // Modals & Drawers
   const [studioTab, setStudioTab] = useState<"themes" | "sound" | "lab" | null>(null);
@@ -308,10 +321,24 @@ export function EchoGrid({
   const dragOrigin = useRef<{ x: number; y: number; pointerId: number } | null>(null);
   const runCounter = useRef(0);
   const burstIdRef = useRef(1);
+  const potFeedbackIdRef = useRef(1);
+  const potTimerRef = useRef<number | null>(null);
   const summaryTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const logoTapsRef = useRef<{ count: number; lastAt: number }>({ count: 0, lastAt: 0 });
   const rivalDeepLinkHandledRef = useRef(false);
+
+  const trackReplayClick = useCallback(() => {
+    setTelemetry(incrementPlaytestReplayClicks());
+  }, []);
+
+  const clearPotFeedback = useCallback(() => {
+    if (potTimerRef.current) window.clearTimeout(potTimerRef.current);
+    potTimerRef.current = null;
+    setPotGainPop(false);
+    setPotBankAnim(null);
+    setPotLostAnim(null);
+  }, []);
 
   useEffect(() => {
     gameRef.current = game;
@@ -331,25 +358,44 @@ export function EchoGrid({
 
   const pushBurstsFromEvents = useCallback((events: StepEvent[]) => {
     const created: VisualBurst[] = [];
+    const surgeExtra = events
+      .filter((e): e is Extract<StepEvent, { type: "harmony_surge" }> => e.type === "harmony_surge")
+      .reduce((sum, e) => sum + e.points, 0);
+    const grazeEvents = events.filter(
+      (e): e is Extract<StepEvent, { type: "graze" }> => e.type === "graze",
+    );
+
+    if (grazeEvents.length > 0) {
+      const totalPotDelta = grazeEvents.reduce((sum, e) => sum + e.points, 0) + surgeExtra;
+      created.push({
+        id: burstIdRef.current++,
+        at: grazeEvents[0]!.at,
+        kind: surgeExtra > 0 ? "prism" : "graze",
+        label: surgeExtra > 0 ? `SURGE POT +${totalPotDelta}` : `POT +${totalPotDelta}`,
+      });
+    } else if (surgeExtra > 0) {
+      const surgeEvt = events.find((e) => e.type === "harmony_surge")!;
+      created.push({
+        id: burstIdRef.current++,
+        at: surgeEvt.at,
+        kind: "prism",
+        label: `SURGE POT +${surgeExtra}`,
+      });
+    }
+
     for (const evt of events) {
       if (evt.type === "signal") {
+        const baseLabel =
+          evt.kind === "prism"
+            ? `PRISM +${evt.points}`
+            : evt.overdrive
+              ? `OVERDRIVE +${evt.points}`
+              : `+${evt.points}`;
         created.push({
           id: burstIdRef.current++,
           at: evt.at,
           kind: evt.kind === "prism" ? "prism" : "signal",
-          label:
-            evt.kind === "prism"
-              ? `PRISM +${evt.points}`
-              : evt.overdrive
-                ? `OVERDRIVE +${evt.points}`
-                : `+${evt.points}`,
-        });
-      } else if (evt.type === "graze") {
-        created.push({
-          id: burstIdRef.current++,
-          at: evt.at,
-          kind: "graze",
-          label: `GRAZE +${evt.points}`,
+          label: evt.potBanked > 0 ? `${baseLabel} · BANK +${evt.potBanked}` : baseLabel,
         });
       } else if (evt.type === "echo_clear" && evt.reason === "prism") {
         created.push({
@@ -363,7 +409,14 @@ export function EchoGrid({
           id: burstIdRef.current++,
           at: evt.at,
           kind: "shield",
-          label: "PHASE",
+          label: evt.potLost > 0 ? `PHASE · -${evt.potLost} POT` : "PHASE",
+        });
+      } else if (evt.type === "death" && evt.potLost > 0) {
+        created.push({
+          id: burstIdRef.current++,
+          at: evt.at,
+          kind: "shield",
+          label: `-${evt.potLost} POT`,
         });
       } else if (evt.type === "secret") {
         created.push({
@@ -465,6 +518,7 @@ export function EchoGrid({
       },
     ) => {
       if (summaryTimerRef.current) window.clearTimeout(summaryTimerRef.current);
+      clearPotFeedback();
       setShowSummary(false);
       setReplay(null);
       if (!options?.keepGhost) setGhostRace(null);
@@ -480,7 +534,7 @@ export function EchoGrid({
         (targetMode === "daily"
           ? utcDay
           : targetMode === "flow"
-            ? `flow-${targetDiff}-${Date.now()}-${runCounter.current}`
+            ? `flow-${targetDiff}-r${RULES_VERSION}-${Date.now()}-${runCounter.current}`
             : `${targetMode}-${Date.now()}-${runCounter.current}`);
       const mutators =
         targetMode === "lab"
@@ -496,12 +550,13 @@ export function EchoGrid({
       const fresh = createGame(seed, targetMode, mutators, targetDiff, gameOpts);
       setMode(targetMode);
       setDifficulty(fresh.difficulty);
+      gameRef.current = fresh;
       setGame(fresh);
       setUndoStack([]);
       setBursts([]);
       saveActiveRun(fresh);
     },
-    [],
+    [clearPotFeedback],
   );
 
   const startRivalChallenge = useCallback(
@@ -625,6 +680,7 @@ export function EchoGrid({
     setPrefs(loadedPrefs);
     setDifficulty(loadedPrefs.difficulty);
     setProgress(loadedProgress);
+    setTelemetry(loadPlaytestTelemetry());
 
     const params = new URLSearchParams(window.location.search);
     const code = initialReplayCode ?? params.get("r");
@@ -684,7 +740,7 @@ export function EchoGrid({
       } else {
         setGame(
           createGame(
-            `flow-${loadedPrefs.difficulty}-${Date.now()}`,
+            `flow-${loadedPrefs.difficulty}-r${RULES_VERSION}-${Date.now()}`,
             "flow",
             undefined,
             loadedPrefs.difficulty,
@@ -832,6 +888,7 @@ export function EchoGrid({
         return;
       }
       if (summaryTimerRef.current) window.clearTimeout(summaryTimerRef.current);
+      clearPotFeedback();
       setShowSummary(false);
       setReplay(null);
       setGhostRace(null);
@@ -841,13 +898,14 @@ export function EchoGrid({
       const resumed = loadActiveRun(nextMode, lookupDiff);
       if (resumed) {
         setDifficulty(resumed.difficulty);
+        gameRef.current = resumed;
         setGame(resumed);
         setUndoStack([]);
       } else {
         startFreshRun(nextMode, { difficulty: prefsRef.current.difficulty });
       }
     },
-    [mode, replay, startFreshRun],
+    [clearPotFeedback, mode, replay, startFreshRun],
   );
 
   const switchDifficulty = useCallback(
@@ -857,19 +915,21 @@ export function EchoGrid({
       if (mode !== "flow") return;
 
       if (summaryTimerRef.current) window.clearTimeout(summaryTimerRef.current);
+      clearPotFeedback();
       setShowSummary(false);
       setReplay(null);
       setGhostRace(null);
 
       const resumed = loadActiveRun("flow", nextDiff);
       if (resumed) {
+        gameRef.current = resumed;
         setGame(resumed);
         setUndoStack([]);
       } else {
         startFreshRun("flow", { difficulty: nextDiff });
       }
     },
-    [mode, startFreshRun, updatePrefs],
+    [clearPotFeedback, mode, startFreshRun, updatePrefs],
   );
 
   // Sync finished run + evolved Playstyle Brain to Supabase
@@ -1003,6 +1063,7 @@ export function EchoGrid({
       }
 
       setUndoStack((prev) => [...prev.slice(-15), current]);
+      gameRef.current = next;
       setGame(next);
       saveActiveRun(next);
 
@@ -1022,9 +1083,33 @@ export function EchoGrid({
         });
       }
 
+      if (next.nearMissPot > current.nearMissPot) {
+        setPotGainPop(false);
+        requestAnimationFrame(() => {
+          setPotGainPop(true);
+          window.setTimeout(() => setPotGainPop(false), 240);
+        });
+      }
+
+      if (next.lastPotBanked > 0) {
+        if (potTimerRef.current) window.clearTimeout(potTimerRef.current);
+        setPotLostAnim(null);
+        setPotBankAnim({ key: potFeedbackIdRef.current++, amount: next.lastPotBanked });
+        potTimerRef.current = window.setTimeout(() => setPotBankAnim(null), 820);
+      } else if (next.lastPotLost > 0) {
+        if (potTimerRef.current) window.clearTimeout(potTimerRef.current);
+        setPotBankAnim(null);
+        setPotLostAnim({ key: potFeedbackIdRef.current++, amount: next.lastPotLost });
+        potTimerRef.current = window.setTimeout(() => setPotLostAnim(null), 860);
+      }
+
       const shieldBroken = next.lastEvents.some((e) => e.type === "shield_break");
       if (shieldBroken || next.status === "dead") {
         triggerShake();
+      }
+
+      if (next.status === "dead") {
+        setTelemetry(recordPlaytestRun(next));
       }
 
       const phaseEvt = next.lastEvents.find((e) => e.type === "phase_shift");
@@ -1084,8 +1169,8 @@ export function EchoGrid({
   );
 
   const handleRewind = useCallback(() => {
-    if (replay || showSummary) return;
     const current = gameRef.current;
+    if (replay || showSummary || current.status !== "playing") return;
     if (current.rewindsLeft <= 0 || undoStack.length === 0) return;
 
     unlockAudio();
@@ -1099,6 +1184,8 @@ export function EchoGrid({
       lastEvents: [],
     };
     setUndoStack((stack) => stack.slice(0, -1));
+    clearPotFeedback();
+    gameRef.current = restored;
     setGame(restored);
     saveActiveRun(restored);
     playRewindAudio({
@@ -1107,7 +1194,7 @@ export function EchoGrid({
       soundscape: prefsRef.current.soundscape,
       gridSize: restored.mutators.gridSize,
     });
-  }, [replay, showSummary, undoStack]);
+  }, [clearPotFeedback, replay, showSummary, undoStack]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1131,6 +1218,7 @@ export function EchoGrid({
 
       if (showSummary && (event.key === " " || event.key === "Enter")) {
         event.preventDefault();
+        trackReplayClick();
         startFreshRun(mode, { difficulty, rival: gameRef.current.rival });
         return;
       }
@@ -1143,6 +1231,7 @@ export function EchoGrid({
       }
       if (event.key === "r" || event.key === "R") {
         event.preventDefault();
+        trackReplayClick();
         startFreshRun(mode, { difficulty, rival: gameRef.current.rival });
         return;
       }
@@ -1164,6 +1253,7 @@ export function EchoGrid({
     performAction,
     handleRewind,
     startFreshRun,
+    trackReplayClick,
   ]);
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLElement>) => {
@@ -1750,9 +1840,29 @@ export function EchoGrid({
                       : "Score"}
             </span>
             <div className="hud-score-row">
-              <strong data-testid="game-score" className={`hud-score ${scorePop ? "pop" : ""}`}>
+              <strong
+                data-testid="game-score"
+                className={`hud-score ${scorePop ? "pop" : ""} ${potBankAnim ? "banked" : ""}`}
+              >
                 {displayedGame.score}
               </strong>
+              <span
+                data-testid="game-pot"
+                className={[
+                  "hud-pot",
+                  displayedGame.nearMissPot > 0 ? "charged" : "",
+                  potGainPop ? "gain" : "",
+                  potBankAnim ? "banking" : "",
+                  potLostAnim ? "wiped" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+                aria-label={`Unbanked near-miss pot: ${displayedGame.nearMissPot}`}
+                title="Near-Miss Pot: graze ghosts to charge, grab a gem to bank into Score"
+              >
+                <span className="hud-pot-label">POT</span>
+                <strong>{displayedGame.nearMissPot}</strong>
+              </span>
               <span
                 className={[
                   "flow-pill",
@@ -1770,6 +1880,24 @@ export function EchoGrid({
                   : `×${displayedGame.flow}`}
               </span>
             </div>
+            {potBankAnim && (
+              <span
+                key={`bank-${potBankAnim.key}`}
+                className="hud-pot-feedback banked"
+                data-testid="pot-bank-feedback"
+              >
+                +{potBankAnim.amount} BANKED
+              </span>
+            )}
+            {potLostAnim && (
+              <span
+                key={`lost-${potLostAnim.key}`}
+                className="hud-pot-feedback wiped"
+                data-testid="pot-lost-feedback"
+              >
+                -{potLostAnim.amount} WIPED
+              </span>
+            )}
           </div>
 
           <div className="hud-center" aria-label="Phase shields and resonance">
@@ -1818,7 +1946,7 @@ export function EchoGrid({
                     Boolean(replay) ||
                     displayedGame.rewindsLeft <= 0 ||
                     undoStack.length === 0 ||
-                    displayedGame.status === "dead"
+                    displayedGame.status !== "playing"
                   }
                   onClick={handleRewind}
                 >
@@ -1832,7 +1960,9 @@ export function EchoGrid({
                 className="icon-btn"
                 aria-label="Rewind one turn"
                 title="Rewind 1 turn (Z)"
-                disabled={Boolean(replay) || undoStack.length === 0}
+                disabled={
+                  Boolean(replay) || undoStack.length === 0 || displayedGame.status !== "playing"
+                }
                 onClick={handleRewind}
               >
                 <Undo2 size={17} />
@@ -1902,7 +2032,10 @@ export function EchoGrid({
                 <button
                   type="button"
                   className="quick-action-btn"
-                  onClick={() => startFreshRun(mode, { difficulty, rival: game.rival })}
+                  onClick={() => {
+                    trackReplayClick();
+                    startFreshRun(mode, { difficulty, rival: game.rival });
+                  }}
                 >
                   <RotateCcw size={14} />
                   Again
@@ -1914,7 +2047,10 @@ export function EchoGrid({
                   type="button"
                   className="quick-action-btn"
                   title="Restart run (R)"
-                  onClick={() => startFreshRun(mode, { difficulty, rival: game.rival })}
+                  onClick={() => {
+                    trackReplayClick();
+                    startFreshRun(mode, { difficulty, rival: game.rival });
+                  }}
                 >
                   <RotateCcw size={14} />
                   Reset
@@ -2058,6 +2194,8 @@ export function EchoGrid({
           onlineSynced={progress.profile.onlineSynced}
           challenges={challengesQuery.data?.challenges ?? []}
           loadingChallenges={challengesQuery.isLoading}
+          telemetry={telemetry}
+          onClearTelemetry={() => setTelemetry(clearPlaytestTelemetry())}
           onChallengeGhost={startRivalChallenge}
           onShareGhostLink={(handle) => copyText(buildRivalInviteUrl(handle))}
           onEditProfile={() => {
@@ -2130,6 +2268,8 @@ export function EchoGrid({
           unlockedThemes={progress.unlockedThemes}
           discoveredSecrets={progress.discoveredSecrets}
           labMutators={progress.labMutators}
+          telemetry={telemetry}
+          onClearTelemetry={() => setTelemetry(clearPlaytestTelemetry())}
           onUpdatePrefs={updatePrefs}
           onUpdateLab={(mutators) => {
             const updated: PlayerProgress = { ...progress, labMutators: mutators };
@@ -2165,8 +2305,14 @@ export function EchoGrid({
           {...(summaryMeta.dailyResult?.totalRuns !== undefined
             ? { dailyTotal: summaryMeta.dailyResult.totalRuns }
             : {})}
-          onRestart={() => startFreshRun(mode, { difficulty, rival: game.rival })}
-          onWatchReplay={() => startWatchReplay(game)}
+          onRestart={() => {
+            trackReplayClick();
+            startFreshRun(mode, { difficulty, rival: game.rival });
+          }}
+          onWatchReplay={() => {
+            trackReplayClick();
+            startWatchReplay(game);
+          }}
           onShareCard={() => {
             const card = buildShareCard(game, {
               ...(game.mode === "daily" && progress?.dailyStreak.current

@@ -413,12 +413,14 @@ input:focus-visible {
 .hud-strip {
   width: 100%;
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 10px;
 }
 
 .hud-score-block {
+  position: relative;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -435,22 +437,108 @@ input:focus-visible {
 
 .hud-score-row {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 7px;
 }
 
 .hud-score {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: clamp(26px, 5vw, 34px);
+  font-size: clamp(24px, 5vw, 34px);
   font-weight: 700;
   line-height: 1;
   letter-spacing: -0.03em;
   color: var(--fg);
+  transition: color 180ms ease;
 }
 
 .hud-score.pop {
   animation: score-pop 220ms cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+
+.hud-score.banked {
+  color: var(--signal);
+  text-shadow: 0 0 18px color-mix(in oklab, var(--signal) 45%, transparent);
+}
+
+.hud-pot {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 99px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  line-height: 1.1;
+  white-space: nowrap;
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.hud-pot-label {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  opacity: 0.85;
+}
+
+.hud-pot strong {
+  font-weight: 700;
+}
+
+.hud-pot.charged {
+  background: color-mix(in oklab, var(--prism) 15%, var(--surface));
+  border-color: color-mix(in oklab, var(--prism) 60%, var(--line));
+  color: var(--prism);
+  box-shadow: 0 0 12px color-mix(in oklab, var(--prism) 22%, transparent);
+}
+
+.hud-pot.gain {
+  animation: pot-pop 220ms cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+
+.hud-pot.banking {
+  border-color: var(--signal);
+  color: var(--signal);
+  background: color-mix(in oklab, var(--signal) 20%, var(--surface));
+  animation: pot-bank-pulse 520ms cubic-bezier(0.22, 1.25, 0.36, 1);
+}
+
+.hud-pot.wiped {
+  border-color: var(--danger);
+  color: var(--danger);
+  background: color-mix(in oklab, var(--danger) 16%, var(--surface));
+  animation: pot-wipe-shake 420ms ease-out;
+}
+
+.hud-pot-feedback {
+  position: absolute;
+  left: 4px;
+  top: -15px;
+  pointer-events: none;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  z-index: 6;
+}
+
+.hud-pot-feedback.banked {
+  color: var(--signal);
+  animation: pot-bank-transfer 780ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.hud-pot-feedback.wiped {
+  color: var(--danger);
+  animation: pot-wipe-float 820ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .flow-pill {
@@ -1665,6 +1753,76 @@ input:focus-visible {
   }
 }
 
+@keyframes pot-pop {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.16);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes pot-bank-pulse {
+  0% {
+    transform: scale(1);
+  }
+  35% {
+    transform: translateX(-8px) scale(1.12);
+    box-shadow: 0 0 18px color-mix(in oklab, var(--signal) 48%, transparent);
+  }
+  100% {
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes pot-bank-transfer {
+  0% {
+    opacity: 0;
+    transform: translate(38px, 8px) scale(0.92);
+  }
+  25% {
+    opacity: 1;
+    transform: translate(12px, 0) scale(1.06);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-4px, -12px) scale(0.95);
+  }
+}
+
+@keyframes pot-wipe-shake {
+  20% {
+    transform: translateX(-4px);
+  }
+  45% {
+    transform: translateX(4px);
+  }
+  70% {
+    transform: translateX(-2px);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
+@keyframes pot-wipe-float {
+  0% {
+    opacity: 0;
+    transform: translate(24px, 4px) scale(0.92);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(24px, 0) scale(1.04);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(24px, -12px) scale(0.96);
+  }
+}
+
 @keyframes pop-in {
   0% {
     opacity: 0;
@@ -2658,6 +2816,145 @@ input:focus-visible {
   line-height: 1.45;
 }
 
+/* ==========================================================================
+   Phase 1 — Pot Summary, Rules v2 Banner & Playtest Telemetry Panel
+   ========================================================================== */
+
+.pot-summary-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.pot-summary-item {
+  padding: 8px 10px;
+  border-radius: 11px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  text-align: center;
+}
+
+.pot-summary-item span {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.pot-summary-item strong {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--fg);
+}
+
+.pot-summary-item.banked strong {
+  color: var(--signal);
+}
+
+.pot-summary-item.peak strong {
+  color: var(--prism);
+}
+
+.pot-summary-item.lost strong {
+  color: var(--danger);
+}
+
+.rules-reset-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 8px 11px;
+  border-radius: 11px;
+  background: color-mix(in oklab, var(--prism) 11%, var(--surface));
+  border: 1px solid color-mix(in oklab, var(--prism) 38%, var(--line));
+  font-size: 11.5px;
+}
+
+.rules-reset-banner strong {
+  font-family: var(--font-mono);
+  color: var(--prism);
+  font-size: 11px;
+}
+
+.rules-reset-banner span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.telemetry-panel {
+  padding: 11px 12px;
+  border-radius: 13px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.telemetry-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.telemetry-meta {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.telemetry-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.telemetry-stat {
+  padding: 7px 6px;
+  border-radius: 9px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  text-align: center;
+  min-width: 0;
+}
+
+.telemetry-stat strong {
+  display: block;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.telemetry-stat span {
+  display: block;
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--muted);
+}
+
+.telemetry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 @media (max-width: 560px) {
   .topbar {
     flex-wrap: wrap;
@@ -2731,10 +3028,14 @@ input:focus-visible {
     padding: 4px 10px;
     font-size: 11px;
   }
+
+  .telemetry-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 400px) {
-  .app-shell {
+  .echo-shell {
     padding-left: max(12px, env(safe-area-inset-left));
     padding-right: max(12px, env(safe-area-inset-right));
   }
@@ -2766,6 +3067,59 @@ input:focus-visible {
   .profile-nav-btn {
     width: 36px;
     height: 36px;
+  }
+
+  .hud-strip {
+    gap: 6px;
+  }
+
+  .hud-score {
+    font-size: 22px;
+  }
+
+  .hud-pot {
+    padding: 2px 6px;
+    font-size: 10.5px;
+    gap: 3px;
+  }
+
+  .hud-pot-label {
+    font-size: 9px;
+  }
+
+  .flow-pill {
+    padding: 2px 6px;
+    font-size: 11px;
+  }
+
+  .hud-right {
+    gap: 5px;
+  }
+
+  .hud-right .icon-btn {
+    width: 36px;
+    height: 36px;
+  }
+
+  .cadence-wrap {
+    gap: 5px;
+  }
+
+  .cadence-meta .hud-label {
+    font-size: 10px;
+  }
+
+  .cadence-count {
+    font-size: 11px;
+  }
+
+  .echo-ring {
+    width: 34px;
+    height: 34px;
+  }
+
+  .echo-ring > span {
+    font-size: 12px;
   }
 
   .tab-btn {

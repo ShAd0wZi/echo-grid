@@ -2,6 +2,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EchoGrid } from "../components/EchoGrid";
+import { createGame, DEFAULT_MUTATORS, step, type Action } from "../engine/echoGrid";
+import { loadPlaytestTelemetry, loadProgress, saveActiveRun } from "../engine/storage";
 
 vi.mock("../functions/daily", () => ({
   getDailyLeaderboard: vi.fn().mockResolvedValue({
@@ -232,5 +234,183 @@ describe("EchoGrid v2 — Profile Onboarding, Adaptive Hunter UI & Online Rivals
 
     fireEvent.click(screen.getByRole("button", { name: /Challenge Maya's Ghost/i }));
     expect(screen.getByText(/vs @Maya's Ghost/i)).toBeInTheDocument();
+  });
+
+  it("displays the live Near-Miss Pot beside the score, Rules v2 fresh leaderboard notice, and Playtest Telemetry controls", async () => {
+    renderApp();
+    await skipOnboarding();
+
+    const potBadge = screen.getByTestId("game-pot");
+    expect(potBadge).toHaveTextContent("POT0");
+
+    // Open Online Arena -> Global & Daily show fresh Rules v2 notice
+    fireEvent.click(
+      screen.getByRole("button", { name: /Online Arena, Rivals, and Daily Leaderboard/i }),
+    );
+    fireEvent.click(screen.getByRole("tab", { name: /Global/i }));
+    expect(screen.getByTestId("rules-version-banner")).toHaveTextContent(
+      /Rules v2 Fresh Rankings/i,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: /Daily #/i }));
+    expect(screen.getByTestId("daily-rules-version-banner")).toHaveTextContent(
+      /Rules v2 Fresh Rankings/i,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Close Online Arena/i }));
+
+    // Trigger Reset click -> increments replayClicks in Playtest Telemetry
+    fireEvent.click(screen.getByRole("button", { name: /Reset/i }));
+
+    // Open Studio -> Playtest Telemetry panel shows 1 replay click and Copy/Export/Clear actions
+    fireEvent.click(screen.getByRole("button", { name: /Studio: themes/i }));
+    const telemetryPanel = screen.getByTestId("playtest-telemetry-panel");
+    expect(telemetryPanel).toHaveTextContent(/PLAYTEST TELEMETRY · r2/i);
+    expect(telemetryPanel).toHaveTextContent(/0 runs · 1 replay/i);
+
+    const clearBtn = screen.getByRole("button", { name: /Clear telemetry/i });
+    expect(clearBtn).not.toBeDisabled();
+    fireEvent.click(clearBtn);
+    expect(telemetryPanel).toHaveTextContent(/0 runs · 0 replays/i);
+    expect(clearBtn).toBeDisabled();
+  });
+
+  it("animates HUD pot charging on graze, banking into score on gem, and wiping on hit", async () => {
+    const actionKey: Record<Action, string> = {
+      U: "ArrowUp",
+      D: "ArrowDown",
+      L: "ArrowLeft",
+      R: "ArrowRight",
+      P: " ",
+    };
+
+    // 1. Hydrate at turn 15 of golden-flow-medium-r1 -> turn 16 charges pot (+31), turn 22 banks (+31)
+    let med = createGame("golden-flow-medium-r1", "flow", DEFAULT_MUTATORS, "medium");
+    for (const act of "UUUDDDDLDLUUUUU".split("") as Action[]) {
+      med = step(med, act);
+    }
+    saveActiveRun(med);
+
+    const view = renderApp();
+    await skipOnboarding();
+
+    expect(screen.getByTestId("game-score")).toHaveTextContent("207");
+    expect(screen.getByTestId("game-pot")).toHaveTextContent("POT0");
+
+    // Turn 16 (Pulse): graze charges pot to 31 without changing score
+    fireEvent.keyDown(window, { key: actionKey["P"] });
+    expect(screen.getByTestId("game-score")).toHaveTextContent("207");
+    expect(screen.getByTestId("game-pot")).toHaveTextContent("POT31");
+
+    // Turns 17..22: collect signal and bank +31 pot into score
+    for (const act of "DRRRRU".split("") as Action[]) {
+      fireEvent.keyDown(window, { key: actionKey[act] });
+    }
+    expect(screen.getByTestId("game-pot")).toHaveTextContent("POT0");
+    expect(screen.getByTestId("game-score")).toHaveTextContent("251");
+    expect(screen.getByTestId("pot-bank-feedback")).toHaveTextContent("+31 BANKED");
+
+    view.unmount();
+    localStorage.clear();
+
+    // 2. Hydrate at turn 54 of golden-flow-hard-r1 -> turn 55 shield_break wipes 264 pot
+    let hard = createGame("golden-flow-hard-r1", "flow", DEFAULT_MUTATORS, "hard");
+    for (const act of "UULULRRRDPLLLPRDPDRULDRRRURULDDDDRLUPPDLLLUULUUURDRDDD".split(
+      "",
+    ) as Action[]) {
+      hard = step(hard, act);
+    }
+    saveActiveRun(hard);
+    localStorage.setItem(
+      "echo-grid:v2:prefs",
+      JSON.stringify({
+        theme: "obsidian",
+        soundscape: "kalimba",
+        difficulty: "hard",
+        sfxEnabled: false,
+        ambientEnabled: false,
+        hapticsEnabled: false,
+        showDpad: false,
+        handle: "",
+      }),
+    );
+
+    renderApp();
+    await skipOnboarding();
+    fireEvent.click(screen.getByRole("button", { name: "Hard" }));
+
+    expect(screen.getByTestId("game-pot")).toHaveTextContent("POT264");
+    fireEvent.keyDown(window, { key: actionKey["L"] });
+    expect(screen.getByTestId("game-pot")).toHaveTextContent("POT0");
+    expect(screen.getByTestId("pot-lost-feedback")).toHaveTextContent("-264 WIPED");
+  });
+
+  it("blocks keyboard rewind (Z / Backspace) from resurrecting a dead run or double-recording telemetry", async () => {
+    // Hydrate Flow Medium at turn 18 (0 shields, 1 rewind remaining); D -> turn 19, P -> fatal hit at turn 20
+    let med = createGame("golden-flow-medium-r1", "flow", DEFAULT_MUTATORS, "medium");
+    for (const act of "RLRULLDDRULDUUDPDU".split("") as Action[]) {
+      med = step(med, act);
+    }
+    saveActiveRun(med);
+
+    renderApp();
+    await skipOnboarding();
+
+    expect(screen.getByRole("button", { name: /Rewind one turn \(1 left\)/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Reset/i })).toBeInTheDocument();
+
+    // Advance one non-fatal turn so undoStack has a snapshot
+    fireEvent.keyDown(window, { key: "ArrowDown" });
+    expect(screen.getByRole("button", { name: /Rewind one turn \(1 left\)/i })).not.toBeDisabled();
+
+    // Fatal turn (turn 20)
+    fireEvent.keyDown(window, { key: " " });
+    expect(screen.getByText(/Inspect the final board/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Rewind one turn \(1 left\)/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Again/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Summary/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Reset/i })).not.toBeInTheDocument();
+    expect(loadPlaytestTelemetry().runs).toHaveLength(1);
+    expect(loadPlaytestTelemetry().runs[0]?.turns).toBe(20);
+    expect(loadProgress().stats.runsPlayed).toBe(1);
+
+    // Immediately post-death (during the 450ms summary transition): Z / Backspace / moves must not resurrect
+    fireEvent.keyDown(window, { key: "z" });
+    fireEvent.keyDown(window, { key: "Z" });
+    fireEvent.keyDown(window, { key: "Backspace" });
+    fireEvent.keyDown(window, { key: " " });
+
+    expect(screen.getByText(/Inspect the final board/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Rewind one turn \(1 left\)/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Again/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Reset/i })).not.toBeInTheDocument();
+    expect(loadPlaytestTelemetry().runs).toHaveLength(1);
+    expect(loadProgress().stats.runsPlayed).toBe(1);
+
+    // Wait for RunSummarySheet to open, then close it via Escape to inspect the final board
+    await screen.findByRole("button", { name: /Inspect final board/i });
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("button", { name: /Inspect final board/i }),
+      ).not.toBeInTheDocument();
+    });
+
+    // After closing RunSummarySheet: Z / Backspace / moves must still be blocked
+    fireEvent.keyDown(window, { key: "z" });
+    fireEvent.keyDown(window, { key: "Z" });
+    fireEvent.keyDown(window, { key: "Backspace" });
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    fireEvent.keyDown(window, { key: " " });
+
+    expect(screen.getByText(/Inspect the final board/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Rewind one turn \(1 left\)/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Again/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Reset/i })).not.toBeInTheDocument();
+    expect(loadPlaytestTelemetry().runs).toHaveLength(1);
+    expect(loadProgress().stats.runsPlayed).toBe(1);
+
+    // Studio telemetry panel confirms exactly 1 run and 0 replays
+    fireEvent.click(screen.getByRole("button", { name: /Studio: themes/i }));
+    expect(screen.getByTestId("playtest-telemetry-panel")).toHaveTextContent(/1 run · 0 replays/i);
   });
 });

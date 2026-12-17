@@ -9,11 +9,11 @@
 
 | Field | Value |
 | --- | --- |
-| **Current Phase** | **Phase 0 — Fix the Base + Determinism Audit** |
-| **Phase Gate Status** | `PASS` *(Phase 0 signed off by Adversarial QA Tester across all 6 audit areas — Phase 1 `UNLOCKED`)* |
-| **Rules Version** | `RULES_VERSION = 1` (`src/engine/echoGrid.ts`) |
-| **Determinism Status** | **PASS (Core Engine Pure)** — 0 `Math.random()` / 0 DOM globals in core simulation; 3 pinned golden replays + deep-freeze immutability tests passing *(4 documented Edge/replay caveats below)* |
-| **Last Updated** | 2026-12-14 |
+| **Current Phase** | **Phase 1 — Make Gems Matter (Near-Miss Pot + Playtest Telemetry)** |
+| **Phase Gate Status** | `TECH PASS` *(Human Playtest: `PENDING` in `PLAYTEST_CHECKLIST.md`; Phase 1 Round 2 QA passed, ready to unlock Phase 2)* |
+| **Rules Version** | `RULES_VERSION = 2` (`src/engine/echoGrid.ts`) |
+| **Determinism Status** | **PASS (Core Engine Pure)** — 0 `Math.random()` / 0 DOM globals in core simulation; 3 pinned `v2` golden replays + `v1` rejection checks + deep-freeze immutability tests passing *(4 documented Edge/replay caveats below)* |
+| **Last Updated** | 2026-12-17 |
 
 ---
 
@@ -22,29 +22,29 @@
 | Phase | Scope | Rules Version | Status |
 | --- | --- | --- | --- |
 | **Phase 0** | Fix the Base + Determinism Audit + Agent Infra | `v1` | `TECH PASS` *(Human Playtest: `PENDING` in `PLAYTEST_CHECKLIST.md`)* |
-| **Phase 1** | Make Gems Matter (Near-Miss Pot) | — | `UNLOCKED` (Phase 0 `TECH PASS`) |
-| **Phase 2** | A Ghost That Really Reads You (The Read) | — | `LOCKED` (gated on Phase 1 `PASS`) |
-| **Phase 3** | First Minute & Game Feel | — | `LOCKED` (gated on Phase 2 `PASS`) |
-| **Phase 4** | Reasons to Come Back | — | `LOCKED` (gated on Phase 3 `PASS`) |
-| **Phase 5** | Online Server Verification & Launch | — | `LOCKED` (gated on Phase 4 `PASS`) |
+| **Phase 1** | Make Gems Matter (Near-Miss Pot + Playtest Telemetry) | `v2` | `TECH PASS` *(Human Playtest: `PENDING` in `PLAYTEST_CHECKLIST.md`)* |
+| **Phase 2** | A Ghost That Really Reads You (The Read) | — | `UNLOCKED` (Phase 1 `TECH PASS`) |
+| **Phase 3** | First Minute & Game Feel | — | `LOCKED` (gated on Phase 2 `TECH PASS`) |
+| **Phase 4** | Reasons to Come Back | — | `LOCKED` (gated on Phase 3 `TECH PASS`) |
+| **Phase 5** | Online Server Verification & Launch | — | `LOCKED` (gated on Phase 4 `TECH PASS`) |
 
 ---
 
-## Determinism Audit Report (Phase 0)
+## Determinism Audit Report (Phase 1 · `RULES_VERSION = 2`)
 
 Audited core simulation modules: `src/engine/echoGrid.ts`, `src/engine/ghostAI.ts`, `src/engine/director.ts`, `src/engine/playerModel.ts`, `src/engine/replay.ts`.
 
 ### Verified Clean
 - **Zero `Math.random()` inside turn logic:** All tile/spawn/tie-break randomness uses seeded FNV-1a (`hashSeed` / `deterministicTieBreak`) and `mulberry32`.
-  - Non-simulation `Math.random()` calls are isolated outside core turn logic (`src/engine/storage.ts` fallback token/sync-code helpers — Phase 5 will harden sync codes — and `src/components/ProfileSetupModal.tsx` handle suggestion picker).
+  - Non-simulation `Math.random()` calls remain isolated outside core turn logic (`src/engine/storage.ts` fallback token/sync-code helpers — Phase 5 will harden sync codes — and `src/components/ProfileSetupModal.tsx` handle suggestion picker).
 - **Zero DOM / browser globals inside core simulation:** Verified by automated static guardrail test in `src/engine/determinism.test.ts` (forbids `Math.random`, `window`, `document`, `localStorage`, `sessionStorage`, `navigator`, `performance.now`, `Date.now`).
 - **Immutability verified:** Deep-freezing `GameState` before every `step()` and `getDangerMap()` call completes without throwing.
-- **Golden Replays pinned (`src/engine/determinism.test.ts`):**
-  - `golden-flow-medium-r1` (Flow Medium, 80 turns, score `984`, 6 signals, ×5 flow, 70 grazes, stateHash `1925370328`)
-  - `2026-12-14` (Daily Mode, 62 turns to death, score `1287`, 6 signals, ×6 flow, 40 grazes, stateHash `145255196`; confirmed identical regardless of `playerBrain` input)
-  - `golden-flow-hard-r1` (Flow Hard, 60 turns, score `1116`, 7 signals, ×3 flow, 50 grazes, stateHash `2500792653`)
+- **Golden Replays pinned (`src/engine/determinism.test.ts`, `RULES_VERSION = 2`):**
+  - `golden-flow-medium-r1` (Flow Medium, 80 turns, score `721`, `391` pot banked, `263` unbanked pot, `360` max pot, `0` pot lost, 6 signals, ×5 flow, 70 grazes, stateHash `2775770333`)
+  - `2026-12-14` (Daily Mode, 62 turns to death, score `1042`, `612` pot banked, `245` pot lost, `493` max pot, `0` unbanked pot, 6 signals, ×6 flow, 40 grazes, stateHash `2249909911`; confirmed identical regardless of `playerBrain` input)
+  - `golden-flow-hard-r1` (Flow Hard, 60 turns, score `804`, `408` pot banked, `264` pot lost on shield hit, `48` unbanked pot, `264` max pot, 7 signals, ×3 flow, 50 grazes, stateHash `3295943561`)
   - Rival Mode custom player + rival brain replay verified identical across repeated executions.
-- **Rules Versioning enforced:** `RULES_VERSION = 1` attached to `GameState`, `ReplayPayload`, `VerifiedRun`, `SavedActiveRun`, and `v3.r1.<mode>.<seed>.<cfg>.<moves>[.<handle>]` replay codes (legacy `v2` codes decode as `rulesVersion: 1`; mismatched versions are rejected cleanly).
+- **Rules Versioning enforced:** `RULES_VERSION = 2` attached to `GameState`, `ReplayPayload`, `VerifiedRun`, `SavedActiveRun`, `PlayerProgress`, `PlaytestTelemetryStore`, and `v3.r2.<mode>.<seed>.<cfg>.<moves>[.<handle>]` replay codes (`v2` legacy and `v3.r1` replay codes decode as `rulesVersion: 1` and fail `verifyRun` cleanly under `RULES_VERSION = 2`).
 
 ### Documented Caveats for Phase 5 (Supabase Edge Function Verification)
 1. **Node `Buffer` fallback in `src/engine/replay.ts` (lines 76 & 92):** `bytesToBase64Url` / `base64UrlToBytes` prefer Web-standard `btoa`/`atob` (natively supported in Deno / Supabase Edge Functions) and only fall back to `Buffer`. When porting `replay.ts` into a strict Deno Edge Function TypeScript context in Phase 5, remove or guard the `Buffer` type reference.
@@ -56,75 +56,91 @@ Audited core simulation modules: `src/engine/echoGrid.ts`, `src/engine/ghostAI.t
 
 ## Latest Bot Benchmark Table
 
-**Command:** `bun --bun run bench:bots` *(executed locally via Node 24 wrapper `node scripts/run-bot-benchmark.mjs --runs=200 --max-turns=300 --difficulties=easy,medium,hard`)*
-**Rules Version:** `v1` · **Runs/Bot:** `200` · **Turn Cap:** `300` · **Seeds:** deterministic (`bench-r1-<difficulty>-0000..0199`)
+**Command:** `node scripts/run-bot-benchmark.mjs --runs=200 --max-turns=300 --difficulties=easy,medium,hard` *(96.55s)*
+**Rules Version:** `v2` · **Runs/Bot:** `200` · **Turn Cap:** `300` · **Seeds:** deterministic (`bench-r2-<difficulty>-0000..0199`)
 
-### Summary (Median Score & % vs Top Bot)
+### Bot Benchmark — Rules v2 (200 runs/bot, 300-turn cap)
 
 | Bot | Easy Median (% vs Top) | Medium Median (% vs Top) | Hard Median (% vs Top) |
 | --- | ---: | ---: | ---: |
-| Goes for gems | 3,140 (78.1%) | 1,525 (82.3%) | 782 (79.8%) |
-| Goes for gems and takes near misses | 4,018 (100.0%) | 1,852 (100.0%) | 980 (100.0%) |
-| Farms near misses, then cashes in | 2,889 (71.9%) | 1,347 (72.7%) | 764 (78.0%) |
-| Ignores gems | 2,010 (50.0%) | 1,280 (69.1%) | 620 (63.3%) |
+| Goes for gems | 2,333 (87.6%) | 1,072 (82.5%) | 490 (78.5%) |
+| Goes for gems and takes near misses | 2,664 (100.0%) | 1,300 (100.0%) | 624 (100.0%) |
+| Farms near misses, then cashes in | 1,940 (72.8%) | 905 (69.6%) | 562 (90.1%) |
+| Ignores gems | 135 (5.1%) | 135 (10.4%) | 60 (9.6%) |
 
-### Per-Difficulty Breakdown
-
-#### Easy
+#### Easy Breakdown
 | Bot | Median Score | % vs Top Bot | IQR (P25–P75) | Med Turns | Med Signals | Med Grazes | Cap Survival |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Goes for gems | 3,140 | 78.1% | 2,450–3,798 | 244 | 21 | 136 | 25.0% |
-| Goes for gems and takes near misses | 4,018 | 100.0% | 3,370–4,956 | 295 | 21 | 227 | 47.0% |
-| Farms near misses, then cashes in | 2,889 | 71.9% | 2,391–3,269 | 300 | 19 | 216 | 58.5% |
-| Ignores gems | 2,010 | 50.0% | 1,705–2,261 | 300 | 0 | 281 | 83.0% |
+| Goes for gems | 2,333 | 87.6% | 1,780–2,959 | 252 | 21 | 140 | 28.5% |
+| Goes for gems and takes near misses | 2,664 | 100.0% | 2,233–3,393 | 300 | 21 | 230 | 52.0% |
+| Farms near misses, then cashes in | 1,940 | 72.8% | 1,640–2,313 | 300 | 19 | 207 | 55.0% |
+| Ignores gems | 135 | 5.1% | 135–323 | 300 | 1 | 290 | 85.0% |
 
-#### Medium
+#### Medium Breakdown
 | Bot | Median Score | % vs Top Bot | IQR (P25–P75) | Med Turns | Med Signals | Med Grazes | Cap Survival |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Goes for gems | 1,525 | 82.3% | 1,065–2,053 | 110 | 11 | 58 | 0.5% |
-| Goes for gems and takes near misses | 1,852 | 100.0% | 1,377–2,354 | 127 | 11 | 96 | 0.5% |
-| Farms near misses, then cashes in | 1,347 | 72.7% | 934–1,791 | 137 | 10 | 96 | 0.0% |
-| Ignores gems | 1,280 | 69.1% | 734–1,778 | 169 | 0 | 161 | 10.0% |
+| Goes for gems | 1,072 | 82.5% | 695–1,461 | 107 | 11 | 53 | 0.0% |
+| Goes for gems and takes near misses | 1,300 | 100.0% | 895–1,825 | 129 | 11 | 92 | 0.0% |
+| Farms near misses, then cashes in | 905 | 69.6% | 607–1,348 | 133 | 9 | 98 | 0.5% |
+| Ignores gems | 135 | 10.4% | 60–160 | 165 | 0 | 142 | 6.5% |
 
-#### Hard
+#### Hard Breakdown
 | Bot | Median Score | % vs Top Bot | IQR (P25–P75) | Med Turns | Med Signals | Med Grazes | Cap Survival |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Goes for gems | 782 | 79.8% | 442–1,202 | 61 | 5 | 32 | 0.0% |
-| Goes for gems and takes near misses | 980 | 100.0% | 588–1,533 | 68 | 5 | 47 | 0.0% |
-| Farms near misses, then cashes in | 764 | 78.0% | 532–1,192 | 62 | 4 | 42 | 0.0% |
-| Ignores gems | 620 | 63.3% | 380–1,070 | 78 | 0 | 61 | 1.0% |
+| Goes for gems | 490 | 78.5% | 299–828 | 59 | 5 | 31 | 0.0% |
+| Goes for gems and takes near misses | 624 | 100.0% | 388–1,024 | 66 | 5 | 49 | 0.0% |
+| Farms near misses, then cashes in | 562 | 90.1% | 363–782 | 67 | 5 | 48 | 0.0% |
+| Ignores gems | 60 | 9.6% | 60–108 | 80 | 0 | 65 | 0.0% |
 
-> **Baseline Balance Takeaway (Pre-Phase 1):** Under `RULES_VERSION = 1`, `Ignores gems` earns **50.0% (Easy)**, **69.1% (Medium)**, and **63.3% (Hard)** of the top bot's median score while collecting **0 signals**. This establishes the exact pre-Phase-1 baseline before introducing the near-miss pot.
+#### Delta vs `v1` Baseline
+- **`Ignores gems` collapsed across all tiers (gems are strictly mandatory):**
+  - Easy: `2,010 (50.0%)` → **`135 (5.1%)`** (-93.3% median score)
+  - Medium: `1,280 (69.1%)` → **`135 (10.4%)`** (-89.5% median score; exact `135` from one-time secret bonuses `ghost_dancer` + `compass`)
+  - Hard: `620 (63.3%)` → **`60 (9.6%)`** (-90.3% median score)
+- **Near-miss risk/reward lift improved across all tiers (`Goes for gems and takes near misses` vs `Goes for gems`):**
+  - Easy: `2,664` vs `2,333` (**+14.2%** lift)
+  - Medium: `1,300` vs `1,072` (**+21.3%** lift)
+  - Hard: `624` vs `490` (**+27.3%** lift)
+- **Difficulty curve stays monotonic:** Easy `2,664` (300t, 52.0% cap) → Medium `1,300` (129t, 0.0% cap) → Hard `624` (66t, 0.0% cap).
 
 ---
 
 ## Last Builder Changes
 
-**Phase:** Phase 0 (Part A Agent Infrastructure + Part B "Fix the Base" & Determinism Audit)
-**Gameplay Changes:** None (strictly Phase 0 — zero Phase 1–5 gameplay features implemented).
+**Phase:** Phase 1 — Make Gems Matter (Near-Miss Pot + Playtest Telemetry)
+**Gameplay Rule Changed:** Exactly 1 core gameplay rule change (`RULES_VERSION` `1` → `2`): near-miss graze points (`graze` + `harmony_surge`) now route into an unbanked `nearMissPot` instead of adding directly to `score`; grabbing a gem banks the entire pot into `score`; taking a hit (`shield_break` or `death`) empties the unbanked pot to `0`.
 
-### Part A — Agent Infrastructure & Tracker
-1. Updated `AGENTS.md` (preserving `<!-- LOVABLE:BEGIN --> ... <!-- LOVABLE:END -->` verbatim) with accurate frontend/PWA + standalone Supabase architecture and the 5 hard laws (phase gating, one rule change at a time + `RULES_VERSION` + bot reruns, Lovable git safety, living `ROADMAP_STATUS.md` updates, builder/tester separation).
-2. Created `ROADMAP_STATUS.md` (this tracker).
-3. Created `.agents/skills/echo-grid-balancer/SKILL.md` documenting exact headless bot benchmark commands and paste-ready markdown output format.
-4. Created `.agents/skills/echo-grid-qa-tester/SKILL.md` defining the adversarial QA Tester's read-only boundary and full verification checklist.
-5. Created `.agents/workflows/verify-phase.md` (`/verify-phase`) as a single repeatable verification runbook.
+### Modified & Added Files
+1. **Core Simulation & Replay (`src/engine/echoGrid.ts`, `src/engine/replay.ts`):**
+   - Bumped `RULES_VERSION = 2`.
+   - Added `nearMissPot`, `totalPotBanked`, `totalPotLost`, `maxPot`, `lastPotBanked`, `lastPotLost` to `GameState`.
+   - Updated `StepEvent` (`pot_banked`, `pot_lost`, `signal.potBanked`, `shield_break.potLost`, `death.potLost`).
+   - Routed `graze` and `harmony_surge` points into `nearMissPot` (tracking `maxPot`), banked full pot on `collectedSignal`, and emptied pot on `shield_break` and `death` (preserving Zen `zen_phase` non-lethal phasing).
+   - Extended `VerifiedRun` in `src/engine/replay.ts` with `potBanked`, `potLost`, and `maxPot`.
+2. **HUD Pot Display, Animations, Run Summary & Guide (`src/components/EchoGrid.tsx`, `src/components/RunSummarySheet.tsx`, `src/components/GuideModal.tsx`, `src/styles.css`):**
+   - Added live `POT` pill (`data-testid="game-pot"`) directly beside `Score` in `.hud-score-row`, with responsive mobile layout for `360x800` & `390x844` (`.hud-strip` `minmax(0, 1fr) auto auto`, zero horizontal overflow/clipping, fixed `.app-shell` → `.echo-shell` selector in `@media (max-width: 400px)`).
+   - Added HUD banking transfer animation (`+pot BANKED` + glow pulse) on gem collection, wipe flash/shake (`-pot WIPED`) on hit/death, and pot callouts in board bursts (`POT +N`, `BANK +N`, `-N POT`).
+   - Added 3-column `Pot Banked` / `Max Pot` / `Pot Lost` summary strip to `RunSummarySheet.tsx` and updated `GuideModal.tsx`.
+3. **Leaderboard Versioning & Compatibility (`docs/supabase-schema.sql`, `src/engine/supabaseClient.ts`, `src/server/onlineService.ts`, `src/engine/storage.ts`, `src/components/OnlineHubModal.tsx`):**
+   - Added `rules_version` to `daily_runs`, `adaptive_runs`, and `rival_challenges` and `best_rules_version` to `players` / `public_players` in `docs/supabase-schema.sql`, scoped `daily_runs` IDs and `adaptive_runs` unique key to `(player_id, rules_version)`, and updated submit RPCs with `p_rules_version integer default 2`.
+   - Updated `onlineService.ts` to filter `rules_version=eq.2` and fall back gracefully on un-migrated live Supabase tables (`-r2-` flow seed prefix & deterministic `verifyRun` checks) plus zero out pre-`v2` `best_rules_version` player scores in `mapPlayerRow`.
+   - Updated `storage.ts` (`loadProgress` & `applyOnlineProfileToProgress`) to reset incompatible `v1` local bests/signals/replays/pending daily submissions when migrating to `RULES_VERSION = 2` while preserving user profile, `PlayerBrain`, streak, themes, secrets, and onboarding completion.
+   - Added `Rules v2 Fresh Rankings` banner to both Global and Daily tabs in `OnlineHubModal.tsx`.
+4. **Local Playtest Run Telemetry (`src/engine/storage.ts`, `src/components/PlaytestTelemetryPanel.tsx`, `src/components/StudioDrawer.tsx`, `src/components/ProfileModal.tsx`, `src/components/EchoGrid.tsx`):**
+   - Added browser-safe telemetry persistence (`loadPlaytestTelemetry`, `recordPlaytestRun`, `incrementPlaytestReplayClicks`, `clearPlaytestTelemetry`, `summarizePlaytestTelemetry`, `buildPlaytestTelemetryExport`) recording timestamp, `rulesVersion`, `mode`, `difficulty`, `seed`, `score`, `turns`, `gemsBanked`, `potBanked`, `potLost`, `maxPot`, `grazes`, `readHits` (`0`), `readAttempts` (`0`), `readAccuracy` (`null`), and `replayClicks`.
+   - Added `PlaytestTelemetryPanel.tsx` inside `StudioDrawer.tsx` (accessible to guests & signed-in players) and own `ProfileModal.tsx`, with `Copy JSON`, `Export JSON`, and `Clear` actions.
+5. **Tests (`src/engine/determinism.test.ts`, `src/engine/echoGrid.test.ts`, `src/engine/storage.test.ts`, `src/server/onlineService.test.ts`, `src/test/echo-ui.test.tsx`):**
+   - Updated golden replays to `RULES_VERSION = 2`, verified `v1` (`v2` & `v3.r1`) codes reject cleanly, added Near-Miss Pot mechanics unit tests, `RULES_VERSION = 2` storage reset & telemetry tests, Supabase `rules_version` isolation + legacy fallback tests, and HUD/Arena/Telemetry UI tests (**10/10 test files, 52/52 tests passing**).
 
-### Part B — Phase 0 Fixes & Automation
-1. **Fixed Web SSR Build:** Moved `playerToRivalProfile` from `src/server/onlineService.ts` to `src/engine/supabaseClient.ts` and updated `src/components/EchoGrid.tsx` to import it from `../engine/supabaseClient` (resolving TanStack Start `import-protection` build error).
-2. **Offline Service Worker Bundling & Relative Registration:** Added `VitePWA` to `vite.mobile.config.ts` (generating `dist-mobile/sw.js` with relative `./workbox-*.js`, relative precache manifest, and `index.html` offline navigation fallback) and updated `src/engine/pwa.ts` (`resolveServiceWorkerPaths`) to register `./sw.js` with scope `./` and cache relative `./` page URLs. Added unit test `src/engine/pwa.test.ts`.
-3. **Removed Legacy `echo-grid-neon-survival` Links:** Updated `.github/workflows/deploy-web.yml`, `.github/workflows/build-apk.yml` (`VITE_PUBLIC_APP_URL: "https://shad0wzi.github.io/echo-grid/"`), and `README.md` (`https://github.com/ShAd0wZi/echo-grid.git`).
-4. **Hardened Rival Handle Lookup Against Wildcards:** Added `normalizeLookupHandle` and `escapePostgrestLikePattern` in `src/server/onlineService.ts` so `_`, `%`, `*`, `\`, and non-handle punctuation cannot act as SQL/PostgREST wildcards in `fetchOnlinePlayerByHandle` or `fetchOnlinePlayers`, plus exact case-insensitive defense-in-depth verification. Updated `EchoGrid.tsx` deep-link handling to avoid silently stripping invalid wildcard chars into another handle. Added fuzzing tests in `src/server/onlineService.test.ts`.
-5. **Added `RULES_VERSION = 1`:** Exported `RULES_VERSION` in `src/engine/echoGrid.ts`; attached `rulesVersion` to `GameState`, `ReplayPayload`, `VerifiedRun`, `SavedActiveRun`, and `v3.r<N>` encoded replay codes (`src/engine/replay.ts`, `src/engine/storage.ts`, `src/components/EchoGrid.tsx`, `src/routes/index.tsx`), with backward-compatible `v2` decoding and mismatch rejection.
-6. **Determinism Audit & Golden Replays:** Added `src/engine/determinism.test.ts` with 3 pinned golden replays, Daily brain-isolation test, Rival replay test, deep-freeze immutability check, `RULES_VERSION` enforcement tests, and static engine purity guardrails. Also fixed `.env.local` leakage in `src/server/dailyService.test.ts` via `vi.stubEnv`.
-7. **Headless Bot Benchmarks & CI Wiring:** Added `scripts/bot-benchmark.ts`, universal Bun/Node launcher `scripts/run-bot-benchmark.mjs`, `bench:bots` script in `package.json`, `.github/workflows/ci.yml` (typecheck, lint, tests, web + mobile builds + `sw.js` assertions, 200-run bot benchmark summary, and zero legacy link check), and test + `sw.js` checks in `.github/workflows/deploy-web.yml`.
-
-### Phase 0 QA Remediation (5/5 Bugs Resolved)
-1. **[HIGH] Fixed ESLint / Prettier trailing-newline errors:** Formatted `scripts/run-bot-benchmark.mjs`, `src/engine/pwa.test.ts`, and `src/server/onlineService.test.ts`; verified `eslint .` exits `0` with zero errors/warnings.
-2. **[MEDIUM] Hardened `fetchOnlinePlayers` search against wildcards/punctuation:** Updated `src/server/onlineService.ts` so non-empty searches (after trimming whitespace and an optional leading `@`) must strictly match `/^[a-zA-Z0-9_-]{1,14}$/`, returning `{ status, players: [] }` immediately without querying Supabase on disallowed characters (`%`, `*`, `\`, `.`, `,`, `(`, `)`, `@`, etc.). Added unit tests in `src/server/onlineService.test.ts`.
-3. **[LOW] Fixed legacy `SavedActiveRun` version check:** Updated `src/engine/storage.ts` (`loadActiveRun`) to check `(saved.rulesVersion ?? 1) !== RULES_VERSION` so pre-Phase-0 saved runs without `rulesVersion` are cleanly discarded once `RULES_VERSION` bumps in Phase 1.
-4. **[LOW] Rival deep-link & determinism polish:** Moved `normalizeLookupHandle` to `src/engine/supabaseClient.ts` (re-exported from `src/server/onlineService.ts` to keep client builds free of `src/server/` imports), gated rival OG metadata in `src/routes/index.tsx` and `pendingRivalHandle` / onboarding copy in `src/components/EchoGrid.tsx` on valid normalized handles (safely toasting invalid links), added `Date.now` to `forbiddenPatterns` in `src/engine/determinism.test.ts`, and corrected the `src/engine/replay.ts` `Buffer` caveat lines to `76 & 92`.
-5. **[LOW] Mobile modal CSS & form attribute polish (`390x844` & `360x800`):** Updated `.tab-bar` in `src/styles.css` to `grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr)` (2 equal columns on Profile Setup, 3 equal columns on Online Arena/Studio), added `flex-shrink: 0` to `.icon-btn` and `.sheet-header .icon-btn`, tuned `@media (max-width: 400px)` `.topbar`/`.top-actions` spacing so `ECHO` + 6 icons (including PWA Install) stay on one row at `360x800`, and added `name`/`autoComplete`/`id` attributes to inputs in `src/components/ProfileSetupModal.tsx` (`username`/`off`) and `src/components/OnlineHubModal.tsx`.
+### Phase 1 QA Remediation (Round 1 — 2/2 Bugs Fixed)
+1. **[MEDIUM] Fixed `.telemetry-grid` mobile CSS cascade override (`src/styles.css`):**
+   - Moved the entire base Phase 1 styles block (`.pot-summary-strip`, `.pot-summary-item*`, `.rules-reset-banner*`, `.telemetry-panel`, `.telemetry-head`, `.telemetry-meta`, `.telemetry-grid`, `.telemetry-stat*`, `.telemetry-actions`) **before** `@media (max-width: 560px)` and `@media (max-width: 400px)` so `@media (max-width: 560px) { .telemetry-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }` overrides the base 4-column grid cleanly on mobile viewports.
+   - Audited all `@media` blocks in `src/styles.css` (`1959`, `1985`, `2958`, `3037`, `3131`) to verify zero base rules appear after responsive overrides.
+2. **[MEDIUM] Blocked keyboard Rewind (`Z` / `Backspace`) from resurrecting a dead run (`src/components/EchoGrid.tsx`, `src/test/echo-ui.test.tsx`):**
+   - Guarded `handleRewind` with `if (replay || showSummary || current.status !== "playing") return;` so `Z` / `Backspace` cannot rewind after death (neither during the 450ms post-death transition nor after closing `RunSummarySheet`).
+   - Synchronized `gameRef.current` updates directly alongside `setGame(...)` in `performAction`, `handleRewind`, `startFreshRun`, `switchMode`, and `switchDifficulty` to eliminate same-frame ref races, and matched the Zen rewind button `disabled` guard (`displayedGame.status !== "playing"`).
+   - Added regression test in `src/test/echo-ui.test.tsx` verifying `Z` / `Backspace` immediately post-death and after closing `RunSummarySheet` cannot resurrect the run or double-record telemetry (**10/10 test files, 53/53 tests passing**).
+- **Remediation Verification:** `npx tsc --noEmit` (exit 0), `npm run lint` (exit 0), `npm run test` (exit 0, 10/10 files, 53/53 tests), `npm run build` (exit 0, `.output/public/sw.js` generated), `npm run build:mobile` (exit 0, `dist-mobile/sw.js` generated with `./workbox-dcde9eb3` and relative precache URLs), static hygiene checks clean (`RULES_VERSION` remains `2`).
 
 ---
 
@@ -132,24 +148,23 @@ Audited core simulation modules: `src/engine/echoGrid.ts`, `src/engine/ghostAI.t
 
 | Field | Value |
 | --- | --- |
-| **Verdict** | **`PASS`** *(All 6 audit areas passed and all 5 prior Phase 0 bugs independently verified fixed — Phase 1 `UNLOCKED`)* |
-| **Phase Audited** | Phase 0 — Fix the Base + Determinism Audit (Remediation Re-Audit) |
-| **Auditor** | Adversarial QA Tester Agent (`.agents/skills/echo-grid-qa-tester/SKILL.md`) |
-| **Audit Date / Commit** | 2026-12-14 · Base `7a56afa` + uncommitted Phase 0 working tree *(CLI checks run on Node `v22.24.0`; live browser checks executed in Brave via `chrome_devtools` MCP)* |
-| **Open Bugs** | `None` *(all 5 bugs from initial Phase 0 audit verified resolved)* |
+| **Verdict** | `TECH PASS` *(All 6 non-browser automated audit areas & Phase 1 gates passed; Round 1 Open Bugs #1 and #2 verified resolved)* |
+| **Phase Audited** | Phase 1 — Make Gems Matter (Near-Miss Pot + Playtest Telemetry · Round 2) |
+| **Auditor** | Adversarial QA Tester (`qa-tester`) |
+| **Audit Date / Commit** | `2026-12-17` · `39509a5` *(+ Phase 1 working tree)* |
+| **Open Bugs** | None |
 
-### Audit Checklist Summary (6 Areas — Re-Audit)
+### Phase 1 Adversarial Audit Breakdown (Round 2 · No-Browser Directive Honored)
 
-| # | Audit Area | Status | Evidence |
-| --- | --- | --- | --- |
-| 1 | **Phase Gating, Git Hygiene, Legacy Refs & Server Decoupling** | **PASS** | Zero Phase 1–5 gameplay features leaked. Lovable block (`<!-- LOVABLE:BEGIN --> ... <!-- LOVABLE:END -->`) intact in `AGENTS.md`; no hand edits to `supabase/migrations/`, `drizzle/`, or `src/routeTree.gen.ts`. Zero `echo-grid-neon-survival` links across `README.md`, `.github/workflows/`, `src/`, `mobile/`, and `scripts/`. Both `playerToRivalProfile` and `normalizeLookupHandle` cleanly live in `src/engine/supabaseClient.ts`; zero `src/server/` imports inside `src/components`, `src/routes`, `src/engine`, or `mobile`. |
-| 2 | **Web + Mobile Production Builds, Typecheck, Lint & `sw.js` Artifacts** | **PASS** | `npx tsc --noEmit`: exit `0`. `npm run lint` (`eslint .`): exit `0` (**0 errors, 0 warnings** — Bug #1 fixed). Clean `npm run build`: exit `0` (generated `.output/public/sw.js` + `workbox-9e56adfa.js`, zero `import-protection` errors). Clean `npm run build:mobile`: exit `0` (generated `dist-mobile/sw.js` importing `./workbox-dcde9eb3`, relative precache manifest for `index.html`, `app.webmanifest`, `assets/index-CmbGX6fB.css`, `assets/index-BX5vzGTK.js`, and icons, plus `NavigationRoute` bound to `"index.html"`). |
-| 3 | **Unit, UI, Wildcard Fuzzing, Determinism & Golden Replays** | **PASS** | `npm run test`: **9/9 test files, 43/43 tests passing** (`28.05s`). Independent adversarial fuzz harness verified all 21 hostile payloads (`%`, `*`, `%%`, `**`, `\`, `@`, `@%`, `@*`, `@@Maya`, `Ma%ya`, `Maya*`, `M*ya`, `a.b`, `a,b`, `a(b)`, `a)b`, SQLi, newline, null, overlong, `@ `) return empty results with **0 Supabase `fetch` calls** in both `fetchOnlinePlayers` and `fetchOnlinePlayerByHandle`, while literal `_` handles (`M_ya`, `____`) escape properly and never match `Maya` (Bug #2 fixed). Verified `loadActiveRun` (`src/engine/storage.ts:774`) normalizes missing `rulesVersion` to `1` (`(saved.rulesVersion ?? 1) !== RULES_VERSION`, Bug #3 fixed). Verified `Route.options.head` (`src/routes/index.tsx:17-18`) returns default OG metadata on `/?rival=%%%` and `/?rival=*`, `determinism.test.ts:320` guards `Date.now`, and `ROADMAP_STATUS.md:50` accurately cites `src/engine/replay.ts` lines `76 & 92` (Bug #4 fixed). |
-| 4 | **Offline `sw.js` Reload Test & `/?rival=%%%` (Browser Subagent)** | **PASS** | Freshly rebuilt `dist-mobile/` (`index-BX5vzGTK.js`, `index-CmbGX6fB.css`) served at `http://127.0.0.1:4179/echo-grid/` in Brave. Active SW registered at `http://127.0.0.1:4179/echo-grid/sw.js` with scope `/echo-grid/` (zero 404s for root `/sw.js`), precaching all 10 entries. Under DevTools **Offline** emulation, reload served HTML/JS/CSS from SW (`transferSize: 0`, HTTP `200`, `workerStart: 17.2ms`), rendered the 6×6 board, and played 4 keyboard moves (`ArrowUp`, `ArrowRight`, `ArrowDown`, `ArrowLeft`; `(3,4)->(3,3)->(4,3)->(4,4)->(3,4)`, countdown `8->4`) with **0 console errors**. Live `/?rival=%25%25%25` verified pre-onboarding (no `@%%%` leaked into Profile Setup modal + `"Invalid rival link handle."` toast) and post-onboarding (`"Invalid rival link handle."` toast, `activeMode: "flow"`, `activeRival: null`, 0 errors). |
-| 5 | **Mobile Viewport Layout Check (`390x844` & `360x800`, Browser Subagent)** | **PASS** | Audited both `390x844` (iPhone) and `360x800` (Android) live in Brave across Profile Setup, Main Board, and Online Arena (Bug #5 fixed): `scrollWidth === innerWidth` (`390` and `360`, 0px horizontal overflow), `.tab-bar` renders 2 equal single-line columns on Profile Setup (`147px × 2` at `390x844`, `132px × 2` at `360x800`) and 3 equal columns on Online Arena, `.sheet-header .icon-btn` ("Close Online Arena") renders crisp **`44×44`** at both viewports, `.topbar` fits `ECHO` + all 6 `.top-actions` icons (including Install) on **one single row** (`y: 12..48`, `23.98px` clearance at `360x800`, 0 overlaps), and all form inputs carry valid `id`/`name`/`autocomplete` (`username`/`off`) with **0 console errors, 0 warnings, and 0 DevTools issues**. |
-| 6 | **Bot Benchmark Consistency & CI Status** | **PASS** | `npm run bench:bots` (200 runs/bot, 300-turn cap, Easy/Medium/Hard) completed in `121.22s` on Node `v22.24.0` with **100% identical** medians, IQRs, turns, signals, grazes, and cap survival rates to the baseline table above. `.github/workflows/ci.yml`, `deploy-web.yml`, and `build-apk.yml` are properly wired (tests, lint, web + mobile builds, `sw.js` checks, bot benchmark, zero legacy links) and all local CI gates exit `0` *(Phase 0 commits ready to commit & push to `main`)*. |
+| Area | Status | Verified Evidence |
+| --- | --- | --- |
+| **1. Phase Gating, Git Hygiene, Lovable & Server Decoupling** | **PASS** | `git diff 39509a5 --stat` and `src/` diff confirm Phase 1 scope only (0 Phase 2–5 leaks: no Read/Predictor guess, tutorials, chapters, echo race, or Edge Functions; `readHits: 0`, `readAttempts: 0`, `readAccuracy: null` placeholders only). `AGENTS.md` `LOVABLE` block intact; 0 edits to `supabase/migrations/`, `drizzle/`, `src/routeTree.gen.ts`. `grep` returned 0 `echo-grid-neon-survival` refs and 0 `server/` imports in `src/{components,routes,engine}` or `mobile/`. |
+| **2. Typecheck, Lint, SSR + Mobile Builds & `sw.js`** | **PASS** | `npx tsc --noEmit` (exit 0), `npm run lint` (exit 0), `npm run build` (exit 0, `.output/public/sw.js` precaches 16 entries / `./workbox-9e56adfa.js`), `npm run build:mobile` (exit 0, `dist-mobile/sw.js` precaches 10 relative entries / `./workbox-dcde9eb3.js` / `NavigationRoute` -> `index.html`). |
+| **3. Unit, UI, Wildcard Fuzzing & Golden Replays** | **PASS** | `npm run test`: **10/10 test files, 53/53 tests passed** (`determinism.test.ts` 6, `echoGrid.test.ts` 18, `storage.test.ts` 3, `onlineService.test.ts` 10, `echo-ui.test.tsx` 7, `pwa.test.ts` 1, `app-routing.test.tsx` 1, `ghostAI.test.ts` 3, `playerModel.test.ts` 2, `dailyService.test.ts` 2). Pure engine static check, `RULES_VERSION = 2` + `v1` rejection, near-miss pot rules, Rival wildcard fuzzing (`escapePostgrestLikePattern` + exact equality), and dead-run rewind regression test all pass. |
+| **4. Offline `sw.js` & Static PWA Manifest Audit** | **PASS** | Inspected `dist-mobile/sw.js`, `dist-mobile/index.html`, `public/app.webmanifest`, `src/engine/pwa.ts`, and `src/engine/pwa.test.ts`. Relative `./sw.js`, scope `./`, `./workbox-dcde9eb3.js`, relative precache entries (`index.html`, `app.webmanifest`, `assets/*`, icons), and `NavigationRoute` -> `index.html` confirmed. *(Live browser offline reload deferred to `PLAYTEST_CHECKLIST.md` per No-Browser directive.)* |
+| **5. Responsive CSS & jsdom UI Interaction Audit** | **PASS** | Round 1 Bug #1 fixed (`src/styles.css:2823-2956` places `.pot-summary-strip`..`.telemetry-actions` BEFORE `@media (max-width: 560px)` at `2958-3035` with `.telemetry-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }` at `3032-3034` and `@media (max-width: 400px)` at `3037-3129`; all 5 `@media` blocks audited with zero later base overrides). Round 1 Bug #2 fixed (`src/components/EchoGrid.tsx:1171-1197` guards `current.status !== "playing"`, `gameRef.current` stays synced at lines `553`, `901`, `925`, `1066`, `1188`, Zen rewind button disables at `1964`, and `src/test/echo-ui.test.tsx:347-415` passes). *(Live `390x844` / `360x800` visual check deferred per No-Browser directive.)* |
+| **6. Bot Benchmark Reproducibility & CI Workflows** | **PASS** | Re-ran `node scripts/run-bot-benchmark.mjs --runs=200 --max-turns=300 --difficulties=easy,medium,hard` (`88.75s`); every median, IQR, turn, signal, graze, and survival figure matches `ROADMAP_STATUS.md` identically. `Ignores gems` sits at `5.1%` / `10.4%` / `9.6%`; `Goes for gems and takes near misses` leads all tiers (`+14.2%` Easy, `+21.3%` Medium, `+27.3%` Hard vs `Goes for gems`). `.github/workflows/{ci,deploy-web,build-apk}.yml` intact. |
 
-### Open Bugs (Phase 0)
-
-None. All 5 bugs from the initial Phase 0 audit are independently verified fixed.
+### Open Bugs (Phase 1 Round 2)
+None
 

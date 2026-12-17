@@ -23,6 +23,7 @@ export type OnlinePlayerProfile = {
   ghostWins: number;
   ghostLosses: number;
   rivalWins: number;
+  bestRulesVersion?: number;
   createdAt: string;
   updatedAt: string;
   isCurrentUser?: boolean;
@@ -71,6 +72,7 @@ export type OnlineAdaptiveEntry = {
   adaptationPeak: number;
   moves: string;
   brainSnapshot: PlayerBrain;
+  rulesVersion?: number;
   createdAt: string;
   isCurrentUser?: boolean;
 };

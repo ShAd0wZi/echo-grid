@@ -12,10 +12,12 @@ import {
   SOUNDSCAPES,
   THEMES,
   TOTAL_SECRETS,
+  type PlaytestTelemetryStore,
   type Preferences,
   type SoundscapeId,
   type ThemeId,
 } from "../engine/storage";
+import { PlaytestTelemetryPanel } from "./PlaytestTelemetryPanel";
 
 type StudioTab = "themes" | "sound" | "lab";
 
@@ -25,6 +27,8 @@ type StudioDrawerProps = {
   unlockedThemes: ThemeId[];
   discoveredSecrets: SecretId[];
   labMutators: Mutators;
+  telemetry?: PlaytestTelemetryStore;
+  onClearTelemetry?: () => void;
   onUpdatePrefs: (patch: Partial<Preferences>) => void;
   onUpdateLab: (mutators: Mutators) => void;
   onLaunchLab: (mutators: Mutators, difficulty: Difficulty) => void;
@@ -45,6 +49,8 @@ export function StudioDrawer({
   unlockedThemes,
   discoveredSecrets,
   labMutators,
+  telemetry,
+  onClearTelemetry,
   onUpdatePrefs,
   onUpdateLab,
   onLaunchLab,
@@ -452,6 +458,10 @@ export function StudioDrawer({
               Play Custom Grid
             </button>
           </div>
+        )}
+
+        {telemetry && onClearTelemetry && (
+          <PlaytestTelemetryPanel telemetry={telemetry} onClear={onClearTelemetry} />
         )}
       </section>
     </div>

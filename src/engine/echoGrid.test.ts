@@ -339,4 +339,126 @@ describe("Echo Grid v2 — Unified Background Learning Across All Levels", () =>
     expect(dailyNumber("2026-12-13")).toBe(13);
     expect(bestScore(140, 210)).toBe(210);
   });
+
+  it("routes near-miss grazes and harmony surges into nearMissPot without inflating score directly", () => {
+    // 1. Pinned Daily sequence exercises grazes charging nearMissPot and gem pickup banking it
+    let state = createGame("2026-12-14", "daily");
+    const moves = "UURRUDLLLLRDDDRRRRLUULUURRDDLLDLULLURDDRDRRDLLURURDDLURRUUUDDD".split(
+      "",
+    ) as Action[];
+
+    let sawGrazeOnlyIncreasePot = false;
+    let sawBankOnSignal = false;
+    let sawShieldWipePot = false;
+    let sawDeathWipePot = false;
+
+    for (const act of moves) {
+      const prev = state;
+      state = step(state, act);
+      const hasGraze = state.lastEvents.some((e) => e.type === "graze");
+      const hasSignal = state.lastEvents.some((e) => e.type === "signal");
+      const hasSecret = state.lastEvents.some((e) => e.type === "secret");
+      const hasShieldBreak = state.lastEvents.some((e) => e.type === "shield_break");
+
+      if (hasGraze && !hasSignal && !hasSecret) {
+        expect(state.score).toBe(prev.score);
+        expect(state.nearMissPot).toBeGreaterThan(prev.nearMissPot);
+        expect(state.maxPot).toBeGreaterThanOrEqual(state.nearMissPot);
+        sawGrazeOnlyIncreasePot = true;
+      }
+
+      if (hasSignal && prev.nearMissPot > 0 && !hasShieldBreak) {
+        const sigEvt = state.lastEvents.find((e) => e.type === "signal");
+        const potEvt = state.lastEvents.find((e) => e.type === "pot_banked");
+        expect(state.nearMissPot).toBe(0);
+        expect(state.lastPotBanked).toBe(prev.nearMissPot);
+        expect(state.totalPotBanked).toBe(prev.totalPotBanked + prev.nearMissPot);
+        expect(sigEvt?.type === "signal" ? sigEvt.potBanked : -1).toBe(prev.nearMissPot);
+        expect(potEvt?.type === "pot_banked" ? potEvt.amount : -1).toBe(prev.nearMissPot);
+        sawBankOnSignal = true;
+      }
+    }
+
+    // 2. Test shield break wiping a non-zero pot with golden-flow-hard-r1
+    let hardState = createGame("golden-flow-hard-r1", "flow", undefined, "hard");
+    const hardMoves = "UULULRRRDPLLLPRDPDRULDRRRURULDDDDRLUPPDLLLUULUUURDRDDDLPDRRU".split(
+      "",
+    ) as Action[];
+    for (const act of hardMoves) {
+      const prev = hardState;
+      hardState = step(hardState, act);
+      const hasShieldBreak = hardState.lastEvents.some((e) => e.type === "shield_break");
+      if (hasShieldBreak && prev.nearMissPot > 0) {
+        const shieldEvt = hardState.lastEvents.find((e) => e.type === "shield_break");
+        const lostEvt = hardState.lastEvents.find((e) => e.type === "pot_lost");
+        expect(hardState.nearMissPot).toBe(0);
+        expect(hardState.lastPotLost).toBe(prev.nearMissPot);
+        expect(hardState.totalPotLost).toBe(prev.totalPotLost + prev.nearMissPot);
+        expect(shieldEvt?.type === "shield_break" ? shieldEvt.potLost : -1).toBe(prev.nearMissPot);
+        expect(lostEvt?.type === "pot_lost" ? lostEvt.amount : -1).toBe(prev.nearMissPot);
+        sawShieldWipePot = true;
+      }
+    }
+
+    // 3. Test death wiping a non-zero pot with hard-death-pot
+    let deathState = createGame("hard-death-pot", "flow", undefined, "hard");
+    const deathLoop: Action[] = ["U", "R", "D", "L", "P"];
+    for (let i = 0; i < 40 && deathState.status === "playing"; i++) {
+      const prev = deathState;
+      deathState = step(deathState, deathLoop[i % deathLoop.length]!);
+      if (deathState.status === "dead" && prev.nearMissPot > 0) {
+        const deathEvt = deathState.lastEvents.find((e) => e.type === "death");
+        const lostEvt = deathState.lastEvents.find((e) => e.type === "pot_lost");
+        expect(deathState.nearMissPot).toBe(0);
+        expect(deathState.lastPotLost).toBe(prev.nearMissPot);
+        expect(deathState.totalPotLost).toBe(prev.totalPotLost + prev.nearMissPot);
+        expect(deathEvt?.type === "death" ? deathEvt.potLost : -1).toBe(prev.nearMissPot);
+        expect(lostEvt?.type === "pot_lost" ? lostEvt.amount : -1).toBe(prev.nearMissPot);
+        sawDeathWipePot = true;
+      }
+    }
+
+    expect(sawGrazeOnlyIncreasePot).toBe(true);
+    expect(sawBankOnSignal).toBe(true);
+    expect(sawShieldWipePot).toBe(true);
+    expect(sawDeathWipePot).toBe(true);
+
+    // 4. Verify Zen mode harmony_surge goes into nearMissPot (without inflating score) and zen_phase keeps pot
+    let zen = createGame("zen-pot-test", "zen");
+    const zenLoop: Action[] = [
+      "U",
+      "U",
+      "R",
+      "R",
+      "D",
+      "D",
+      "L",
+      "L",
+      "P",
+      "P",
+      "U",
+      "R",
+      "D",
+      "L",
+    ];
+    let sawSurgeInPot = false;
+    let sawZenPhaseKeepPot = false;
+    for (let t = 0; t < 60 && zen.status === "playing"; t++) {
+      const prev = zen;
+      const next = step(zen, zenLoop[t % zenLoop.length]!);
+      if (next.lastEvents.some((e) => e.type === "harmony_surge")) {
+        expect(next.score).toBe(prev.score);
+        expect(next.nearMissPot).toBeGreaterThan(prev.nearMissPot);
+        sawSurgeInPot = true;
+      }
+      if (next.lastEvents.some((e) => e.type === "zen_phase") && prev.nearMissPot > 0) {
+        expect(next.nearMissPot).toBe(prev.nearMissPot);
+        expect(next.totalPotLost).toBe(prev.totalPotLost);
+        sawZenPhaseKeepPot = true;
+      }
+      zen = next;
+    }
+    expect(sawSurgeInPot).toBe(true);
+    expect(sawZenPhaseKeepPot).toBe(true);
+  });
 });

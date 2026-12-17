@@ -75,12 +75,14 @@ export function GuideModal({ onClose }: GuideModalProps) {
           <div className="option-row">
             <Sparkles size={20} color="var(--signal)" style={{ flexShrink: 0 }} />
             <div>
-              <div style={{ fontWeight: 700, fontSize: 14 }}>Flow, Overdrive &amp; Prisms</div>
+              <div style={{ fontWeight: 700, fontSize: 14 }}>Flow, Near-Miss Pot &amp; Prisms</div>
               <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2, lineHeight: 1.5 }}>
                 Grab signals in par to climb{" "}
                 <strong style={{ color: "var(--fg)" }}>×2–×8 Flow</strong> (×5 Overdrive adds +50%
-                score). Graze close past ghosts to charge shields, and grab golden{" "}
-                <strong style={{ color: "var(--fg)" }}>Prisms</strong> to dissolve a hunter and chip
+                score). Graze close past ghosts to charge shields and build your{" "}
+                <strong style={{ color: "var(--fg)" }}>Near-Miss Pot</strong> — grab any gem to bank
+                it before taking a hit wipes the pot! Golden{" "}
+                <strong style={{ color: "var(--fg)" }}>Prisms</strong> dissolve a hunter and chip
                 monoliths.
               </div>
             </div>

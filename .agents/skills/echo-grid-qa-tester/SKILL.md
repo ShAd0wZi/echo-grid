@@ -61,22 +61,17 @@ Execute EVERY item below in order and record exact pass/fail evidence:
   - Confirm identical seed + moves produce byte-for-byte identical states & hashes across repeated runs.
   - Confirm static purity test passes (zero `Math.random()`, `window`, `document`, `localStorage`, `navigator`, `performance.now` inside `src/engine/{echoGrid,ghostAI,director,playerModel,replay}.ts`).
 
-### 4. Offline `sw.js` Reload Test (Browser Subagent)
-- Start a local static HTTP server serving `dist-mobile/` mounted under a subpath `/echo-grid/` (matching GitHub Pages `https://shad0wzi.github.io/echo-grid/`) as well as root `/`.
-- Delegate to the **browser subagent** to:
-  1. Navigate to `http://127.0.0.1:<PORT>/echo-grid/` and wait for the page to load cleanly with zero console/page errors.
-  2. Verify `navigator.serviceWorker.getRegistrations()` shows an active registration whose `scriptURL` ends in `/echo-grid/sw.js` (registered via relative `./sw.js`, NOT 404ing at `/sw.js`!).
-  3. Switch the browser/network context to **offline** mode (via DevTools Network offline emulation).
-  4. Reload `http://127.0.0.1:<PORT>/echo-grid/` while offline.
-  5. Confirm the Echo Grid UI still loads, renders the game board, and responds to at least 3 keyboard/tap moves while offline.
-- Shut down the temporary local server after verification.
+### 4. Offline `sw.js` & Static Manifest Audit *(Live Browser Subagent Disabled Per User Request)*
+- **Note:** When live browser testing is disabled by the user, do NOT launch the `browser` subagent or Chrome DevTools. Instead, perform strict artifact-level offline verification and note live browser confirmation in `PLAYTEST_CHECKLIST.md`:
+  1. Inspect `dist-mobile/sw.js` and verify `registerSW`/workbox import uses relative `./workbox-*.js` (no root `/workbox-*.js`).
+  2. Verify the precache manifest uses relative entries (`index.html`, `app.webmanifest`, `assets/*.css`, `assets/*.js`, icons) and binds `NavigationRoute` to `index.html`.
+  3. Inspect `src/engine/pwa.ts` and `src/engine/pwa.test.ts` to confirm `./sw.js` and scope `./` resolution on subpath mounts (such as `/echo-grid/`).
 
-### 5. Mobile Viewport Layout Check (Browser Subagent)
-- Using the **browser subagent** at mobile viewports **`390x844`** (iPhone) and **`360x800`** (Android):
-  1. Verify `document.documentElement.scrollWidth <= window.innerWidth` (zero horizontal overflow).
-  2. Verify onboarding modal / board stage / topbar / controls are visible, unclipped, and tappable.
-  3. Open Online Arena and Profile modals to verify they fit cleanly within viewport bounds without overlapping or clipping primary controls.
-  4. Check browser console for zero runtime errors or unhandled promise rejections.
+### 5. Mobile Viewport & UI Interaction Check (`vitest` jsdom + CSS Audit)
+- **Note:** When live browser testing is disabled by the user, do NOT launch the `browser` subagent. Instead:
+  1. Verify all React UI & phase-specific component/flow tests pass under `npm run test` (`src/test/echo-ui.test.tsx`, `src/test/app-routing.test.tsx`, and phase UI tests).
+  2. Inspect `src/styles.css` responsive media queries (`@media (max-width: 400px)`, `@media (max-width: 640px)`, modal/sheet widths, `min-width: 0`, `overflow-x`, touch targets `>= 40px`) and verify no layout overflows or regressions were introduced.
+  3. Record deferred live-viewport visual confirmation (`390x844`, `360x800`) under the phase in `PLAYTEST_CHECKLIST.md`.
 
 ### 6. Bot Benchmark Consistency & CI Status
 - Verify `scripts/bot-benchmark.ts` runs deterministically (run a spot check or full `bun --bun run bench:bots` and verify median scores match `ROADMAP_STATUS.md` for the same `RULES_VERSION`).

@@ -243,6 +243,21 @@ export function RunSummarySheet({
           </div>
         </div>
 
+        <div className="pot-summary-strip" aria-label="Near-Miss Pot summary">
+          <div className="pot-summary-item banked">
+            <span>Pot Banked</span>
+            <strong>+{game.totalPotBanked}</strong>
+          </div>
+          <div className="pot-summary-item peak">
+            <span>Max Pot</span>
+            <strong>{game.maxPot}</strong>
+          </div>
+          <div className="pot-summary-item lost">
+            <span>Pot Lost</span>
+            <strong>-{game.totalPotLost}</strong>
+          </div>
+        </div>
+
         <button type="button" className="primary-cta" disabled={!armed} onClick={onRestart}>
           <RotateCcw size={16} />
           {isRival && game.rival ? `Rematch @${game.rival.handle}'s Ghost` : "Play Again"}

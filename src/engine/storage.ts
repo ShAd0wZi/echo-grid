@@ -134,6 +134,7 @@ export type LocalProfile = {
 };
 
 export type PlayerProgress = {
+  rulesVersion?: number;
   clientId: string;
   profile: LocalProfile;
   brain: PlayerBrain;
@@ -188,9 +189,50 @@ export type SavedActiveRun = {
   savedAt: number;
 };
 
+export type PlaytestRunRecord = {
+  id: string;
+  timestamp: string;
+  rulesVersion: number;
+  mode: Mode;
+  difficulty: Difficulty;
+  seed: string;
+  score: number;
+  turns: number;
+  gemsBanked: number;
+  potBanked: number;
+  potLost: number;
+  maxPot: number;
+  grazes: number;
+  readHits: number;
+  readAttempts: number;
+  readAccuracy: number | null;
+};
+
+export type PlaytestTelemetryStore = {
+  rulesVersion: number;
+  replayClicks: number;
+  runs: PlaytestRunRecord[];
+};
+
+export type PlaytestTelemetrySummary = {
+  rulesVersion: number;
+  totalRuns: number;
+  replayClicks: number;
+  replayRatePct: number | null;
+  medianScore: number;
+  medianGemsBanked: number;
+  totalPotBanked: number;
+  totalPotLost: number;
+  maxPotObserved: number;
+  potLostToBankedRatio: number | null;
+  avgTurns: number;
+  readAccuracyPct: number | null;
+};
+
 const PREFS_KEY = "echo-grid:v2:prefs";
 const PROGRESS_KEY = "echo-grid:v2:progress";
 const ACTIVE_RUN_PREFIX = "echo-grid:v2:active:";
+const PLAYTEST_TELEMETRY_KEY = "echo-grid:v2:playtest-telemetry";
 
 const DEFAULT_PREFS: Preferences = {
   theme: "obsidian",
@@ -275,6 +317,7 @@ function defaultProfile(clientId: string): LocalProfile {
 function defaultProgress(): PlayerProgress {
   const clientId = createClientId();
   return {
+    rulesVersion: RULES_VERSION,
     clientId,
     profile: defaultProfile(clientId),
     brain: createDefaultBrain(),
@@ -368,6 +411,9 @@ export function loadProgress(): PlayerProgress {
     return base;
   }
 
+  const storedRulesVersion = stored.rulesVersion ?? 1;
+  const rulesChanged = storedRulesVersion !== RULES_VERSION;
+
   const clientId = stored.clientId || base.clientId;
   const storedProfile = stored.profile;
   const profile: LocalProfile = {
@@ -378,30 +424,37 @@ export function loadProgress(): PlayerProgress {
     syncCode: storedProfile?.syncCode || generateSyncCode(),
   };
 
-  return {
+  const loaded: PlayerProgress = {
     ...base,
     ...stored,
+    rulesVersion: RULES_VERSION,
     clientId,
     profile,
     brain: sanitizeBrain(stored.brain),
-    bests: {
-      flow: stored.bests?.flow ?? 0,
-      flowByDifficulty: {
-        easy: stored.bests?.flowByDifficulty?.easy ?? stored.bests?.flow ?? 0,
-        medium: stored.bests?.flowByDifficulty?.medium ?? 0,
-        hard: stored.bests?.flowByDifficulty?.hard ?? 0,
-      },
-      dailyByDate: stored.bests?.dailyByDate ?? {},
-      lab: stored.bests?.lab ?? 0,
-    },
-    bestSignals: {
-      flow: stored.bestSignals?.flow ?? 0,
-      dailyByDate: stored.bestSignals?.dailyByDate ?? {},
-    },
-    bestRunReplay: {
-      flow: stored.bestRunReplay?.flow ?? null,
-      dailyByDate: stored.bestRunReplay?.dailyByDate ?? {},
-    },
+    bests: rulesChanged
+      ? base.bests
+      : {
+          flow: stored.bests?.flow ?? 0,
+          flowByDifficulty: {
+            easy: stored.bests?.flowByDifficulty?.easy ?? stored.bests?.flow ?? 0,
+            medium: stored.bests?.flowByDifficulty?.medium ?? 0,
+            hard: stored.bests?.flowByDifficulty?.hard ?? 0,
+          },
+          dailyByDate: stored.bests?.dailyByDate ?? {},
+          lab: stored.bests?.lab ?? 0,
+        },
+    bestSignals: rulesChanged
+      ? base.bestSignals
+      : {
+          flow: stored.bestSignals?.flow ?? 0,
+          dailyByDate: stored.bestSignals?.dailyByDate ?? {},
+        },
+    bestRunReplay: rulesChanged
+      ? base.bestRunReplay
+      : {
+          flow: stored.bestRunReplay?.flow ?? null,
+          dailyByDate: stored.bestRunReplay?.dailyByDate ?? {},
+        },
     dailyStreak: {
       ...base.dailyStreak,
       ...stored.dailyStreak,
@@ -413,13 +466,20 @@ export function loadProgress(): PlayerProgress {
     stats: {
       ...base.stats,
       ...stored.stats,
+      ...(rulesChanged ? { bestFlowEver: 1 } : {}),
     },
     labMutators: {
       ...DEFAULT_MUTATORS,
       ...stored.labMutators,
     },
-    pendingDailySubmissions: stored.pendingDailySubmissions ?? [],
+    pendingDailySubmissions: rulesChanged ? [] : (stored.pendingDailySubmissions ?? []),
   };
+
+  if (rulesChanged) {
+    saveProgress(loaded);
+  }
+
+  return loaded;
 }
 
 export function saveProgress(progress: PlayerProgress): void {
@@ -467,8 +527,12 @@ export function applyOnlineProfileToProgress(
       ? sanitizeBrain(online.brain)
       : current.brain;
 
+  const isCompatibleOnlineVersion =
+    online.bestRulesVersion === undefined || online.bestRulesVersion >= RULES_VERSION;
+
   const updated: PlayerProgress = {
     ...current,
+    rulesVersion: RULES_VERSION,
     clientId: nextClientId,
     brain: mergedBrain,
     profile: {
@@ -488,14 +552,16 @@ export function applyOnlineProfileToProgress(
       ghostLosses: online.ghostLosses,
       rivalWins: online.rivalWins,
     },
-    bests: {
-      ...current.bests,
-      flow: Math.max(current.bests.flow, online.bestAdaptiveScore),
-      flowByDifficulty: {
-        ...current.bests.flowByDifficulty,
-        medium: Math.max(current.bests.flowByDifficulty.medium, online.bestAdaptiveScore),
-      },
-    },
+    bests: isCompatibleOnlineVersion
+      ? {
+          ...current.bests,
+          flow: Math.max(current.bests.flow, online.bestAdaptiveScore),
+          flowByDifficulty: {
+            ...current.bests.flowByDifficulty,
+            medium: Math.max(current.bests.flowByDifficulty.medium, online.bestAdaptiveScore),
+          },
+        }
+      : current.bests,
     stats: {
       ...current.stats,
       runsPlayed: Math.max(current.stats.runsPlayed, online.runsCount),
@@ -527,6 +593,7 @@ export function buildLocalSelfAsOnlineProfile(progress: PlayerProgress): OnlineP
     ghostWins: progress.profile.ghostWins,
     ghostLosses: progress.profile.ghostLosses,
     rivalWins: progress.profile.rivalWins,
+    bestRulesVersion: progress.rulesVersion ?? RULES_VERSION,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     isCurrentUser: true,
@@ -803,4 +870,141 @@ export function loadActiveRun(mode: Mode, difficulty?: Difficulty): GameState | 
     rewindsUsed: saved.rewindsUsed,
     rewindsLeft: Math.max(0, verified.state.rewindsLeft - saved.rewindsUsed),
   };
+}
+
+function defaultTelemetryStore(): PlaytestTelemetryStore {
+  return {
+    rulesVersion: RULES_VERSION,
+    replayClicks: 0,
+    runs: [],
+  };
+}
+
+export function loadPlaytestTelemetry(): PlaytestTelemetryStore {
+  const stored = safeReadJson<Partial<PlaytestTelemetryStore>>(PLAYTEST_TELEMETRY_KEY);
+  if (!stored) return defaultTelemetryStore();
+
+  const runs = Array.isArray(stored.runs)
+    ? stored.runs.filter(
+        (r): r is PlaytestRunRecord =>
+          Boolean(r) &&
+          typeof r === "object" &&
+          typeof r.score === "number" &&
+          typeof r.turns === "number",
+      )
+    : [];
+
+  return {
+    rulesVersion: typeof stored.rulesVersion === "number" ? stored.rulesVersion : RULES_VERSION,
+    replayClicks:
+      typeof stored.replayClicks === "number" && stored.replayClicks >= 0
+        ? Math.floor(stored.replayClicks)
+        : 0,
+    runs: runs.slice(-250),
+  };
+}
+
+function savePlaytestTelemetry(store: PlaytestTelemetryStore): void {
+  safeWriteJson(PLAYTEST_TELEMETRY_KEY, {
+    ...store,
+    runs: store.runs.slice(-250),
+  });
+}
+
+export function recordPlaytestRun(state: GameState): PlaytestTelemetryStore {
+  const current = loadPlaytestTelemetry();
+  const record: PlaytestRunRecord = {
+    id: `${Date.now().toString(36)}-${createClientId().slice(0, 6)}`,
+    timestamp: new Date().toISOString(),
+    rulesVersion: state.rulesVersion,
+    mode: state.mode,
+    difficulty: state.difficulty,
+    seed: state.seed,
+    score: state.score,
+    turns: state.turn,
+    gemsBanked: state.signalsCollected,
+    potBanked: state.totalPotBanked,
+    potLost: state.totalPotLost,
+    maxPot: state.maxPot,
+    grazes: state.grazes,
+    readHits: 0,
+    readAttempts: 0,
+    readAccuracy: null,
+  };
+  const next: PlaytestTelemetryStore = {
+    rulesVersion: RULES_VERSION,
+    replayClicks: current.replayClicks,
+    runs: [...current.runs, record].slice(-250),
+  };
+  savePlaytestTelemetry(next);
+  return next;
+}
+
+export function incrementPlaytestReplayClicks(): PlaytestTelemetryStore {
+  const current = loadPlaytestTelemetry();
+  const next: PlaytestTelemetryStore = {
+    ...current,
+    rulesVersion: RULES_VERSION,
+    replayClicks: current.replayClicks + 1,
+  };
+  savePlaytestTelemetry(next);
+  return next;
+}
+
+export function clearPlaytestTelemetry(): PlaytestTelemetryStore {
+  const fresh = defaultTelemetryStore();
+  savePlaytestTelemetry(fresh);
+  return fresh;
+}
+
+function medianOf(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) return sorted[mid] ?? 0;
+  return Math.round(((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2);
+}
+
+export function summarizePlaytestTelemetry(
+  store: PlaytestTelemetryStore,
+): PlaytestTelemetrySummary {
+  const totalRuns = store.runs.length;
+  const scores = store.runs.map((r) => r.score);
+  const gems = store.runs.map((r) => r.gemsBanked);
+  const totalPotBanked = store.runs.reduce((acc, r) => acc + r.potBanked, 0);
+  const totalPotLost = store.runs.reduce((acc, r) => acc + r.potLost, 0);
+  const maxPotObserved = store.runs.reduce((acc, r) => Math.max(acc, r.maxPot), 0);
+  const totalTurns = store.runs.reduce((acc, r) => acc + r.turns, 0);
+  const totalReadAttempts = store.runs.reduce((acc, r) => acc + r.readAttempts, 0);
+  const totalReadHits = store.runs.reduce((acc, r) => acc + r.readHits, 0);
+
+  return {
+    rulesVersion: store.rulesVersion,
+    totalRuns,
+    replayClicks: store.replayClicks,
+    replayRatePct: totalRuns > 0 ? Math.round((store.replayClicks / totalRuns) * 100) : null,
+    medianScore: medianOf(scores),
+    medianGemsBanked: medianOf(gems),
+    totalPotBanked,
+    totalPotLost,
+    maxPotObserved,
+    potLostToBankedRatio:
+      totalPotBanked > 0 ? Math.round((totalPotLost / totalPotBanked) * 100) / 100 : null,
+    avgTurns: totalRuns > 0 ? Math.round((totalTurns / totalRuns) * 10) / 10 : 0,
+    readAccuracyPct:
+      totalReadAttempts > 0 ? Math.round((totalReadHits / totalReadAttempts) * 1000) / 10 : null,
+  };
+}
+
+export function buildPlaytestTelemetryExport(store: PlaytestTelemetryStore): string {
+  return JSON.stringify(
+    {
+      exportedAt: new Date().toISOString(),
+      summary: summarizePlaytestTelemetry(store),
+      replayClicks: store.replayClicks,
+      runs: store.runs,
+    },
+    null,
+    2,
+  );
 }

@@ -1,4 +1,4 @@
-import { dailySeed, DEFAULT_MUTATORS } from "../engine/echoGrid";
+import { dailySeed, DEFAULT_MUTATORS, RULES_VERSION } from "../engine/echoGrid";
 import {
   sanitizeBrain,
   type ArchetypeId,
@@ -32,11 +32,13 @@ export type DailyEntry = {
   turns: number;
   peakFlow: number;
   moves: string;
+  rulesVersion?: number;
   isCurrentUser?: boolean;
   createdAt: string;
 };
 
 export type DailyLeaderboardResponse = {
+  rulesVersion?: number;
   seed: string;
   status: OnlineConnectionStatus;
   totalRuns: number;
@@ -131,6 +133,7 @@ export type OnlinePlayersResponse = {
 };
 
 export type AdaptiveLeaderboardResponse = {
+  rulesVersion?: number;
   status: OnlineConnectionStatus;
   runs: OnlineAdaptiveEntry[];
 };
@@ -155,6 +158,7 @@ type RawPlayerRow = {
   ghost_wins: number;
   ghost_losses: number;
   rival_wins: number;
+  best_rules_version?: number;
   created_at: string;
   updated_at: string;
 };
@@ -171,6 +175,7 @@ type RawDailyRow = {
   turns: number;
   peak_flow: number;
   moves: string;
+  rules_version?: number;
   created_at: string;
 };
 
@@ -189,6 +194,7 @@ type RawAdaptiveRow = {
   adaptation_peak: number;
   moves: string;
   brain_snapshot: unknown;
+  rules_version?: number;
   created_at: string;
 };
 
@@ -216,6 +222,9 @@ function cleanGlyph(raw?: string): AvatarGlyph {
 
 function mapPlayerRow(row: RawPlayerRow, currentPlayerId?: string): OnlinePlayerProfile {
   const brain = sanitizeBrain(row.brain_json);
+  const bestRulesVersion =
+    typeof row.best_rules_version === "number" ? row.best_rules_version : undefined;
+  const hasCompatibleScores = bestRulesVersion === undefined || bestRulesVersion >= RULES_VERSION;
   return {
     id: row.id,
     handle: row.handle,
@@ -226,11 +235,12 @@ function mapPlayerRow(row: RawPlayerRow, currentPlayerId?: string): OnlinePlayer
     ghostLevel: Math.max(1, Math.min(20, Number(row.ghost_level) || 1)),
     brain,
     runsCount: Math.max(0, Number(row.runs_count) || 0),
-    bestAdaptiveScore: Math.max(0, Number(row.best_adaptive_score) || 0),
-    bestDailyScore: Math.max(0, Number(row.best_daily_score) || 0),
+    bestAdaptiveScore: hasCompatibleScores ? Math.max(0, Number(row.best_adaptive_score) || 0) : 0,
+    bestDailyScore: hasCompatibleScores ? Math.max(0, Number(row.best_daily_score) || 0) : 0,
     ghostWins: Math.max(0, Number(row.ghost_wins) || 0),
     ghostLosses: Math.max(0, Number(row.ghost_losses) || 0),
     rivalWins: Math.max(0, Number(row.rival_wins) || 0),
+    ...(bestRulesVersion !== undefined ? { bestRulesVersion } : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     isCurrentUser: Boolean(currentPlayerId && row.id === currentPlayerId),
@@ -472,19 +482,46 @@ export async function fetchPlayerRivalChallenges(
   };
 }
 
+function isLegacyRpcSignatureError(error?: string): boolean {
+  if (!error) return false;
+  return (
+    error.includes("p_rules_version") ||
+    error.includes("Could not find the function") ||
+    error.includes("PGRST202")
+  );
+}
+
 export async function fetchAdaptiveLeaderboard(
   currentPlayerId?: string,
   limit = 30,
 ): Promise<AdaptiveLeaderboardResponse> {
   const safeLimit = Math.max(1, Math.min(100, limit));
-  const query = `adaptive_runs?select=*&order=score.desc,turns.asc&limit=${safeLimit}`;
-  const res = await supabaseSelect<RawAdaptiveRow[]>(query, true);
-  if (res.status !== "live" || !res.data) {
-    return { status: res.status, runs: [] };
+  const versionedQuery = `adaptive_runs?rules_version=eq.${RULES_VERSION}&select=*&order=score.desc,turns.asc&limit=${safeLimit}`;
+  let res = await supabaseSelect<RawAdaptiveRow[]>(versionedQuery, true);
+  let usedFallback = false;
+
+  if (res.status === "offline" && res.error?.includes("rules_version")) {
+    usedFallback = true;
+    const legacyQuery = `adaptive_runs?select=*&order=score.desc,turns.asc&limit=${safeLimit}`;
+    res = await supabaseSelect<RawAdaptiveRow[]>(legacyQuery, true);
   }
+
+  if (res.status !== "live" || !res.data) {
+    return { rulesVersion: RULES_VERSION, status: res.status, runs: [] };
+  }
+
+  const filteredRows = res.data.filter((r) => {
+    if (typeof r.rules_version === "number") {
+      return r.rules_version === RULES_VERSION;
+    }
+    if (!usedFallback) return true;
+    return r.seed.includes(`-r${RULES_VERSION}-`);
+  });
+
   return {
+    rulesVersion: RULES_VERSION,
     status: "live",
-    runs: res.data.map((r) => ({
+    runs: filteredRows.map((r) => ({
       id: r.id,
       playerId: r.player_id,
       handle: r.handle,
@@ -499,6 +536,7 @@ export async function fetchAdaptiveLeaderboard(
       adaptationPeak: r.adaptation_peak,
       moves: r.moves,
       brainSnapshot: sanitizeBrain(r.brain_snapshot),
+      rulesVersion: typeof r.rules_version === "number" ? r.rules_version : RULES_VERSION,
       createdAt: r.created_at,
       isCurrentUser: Boolean(currentPlayerId && r.player_id === currentPlayerId),
     })),
@@ -532,22 +570,27 @@ export async function submitVerifiedAdaptiveRun(
     };
   }
 
-  const res = await supabaseRpc<boolean>(
+  const basePayload = {
+    p_client_id: input.clientId,
+    p_token_hash: input.tokenHash,
+    p_seed: input.seed,
+    p_score: verified.score,
+    p_signals: verified.signals,
+    p_turns: verified.turns,
+    p_peak_flow: verified.peakFlow,
+    p_adaptation_peak: verified.adaptationPeak,
+    p_moves: input.moves,
+    p_brain_snapshot: brain,
+  };
+
+  let res = await supabaseRpc<boolean>(
     "submit_adaptive_run_rpc",
-    {
-      p_client_id: input.clientId,
-      p_token_hash: input.tokenHash,
-      p_seed: input.seed,
-      p_score: verified.score,
-      p_signals: verified.signals,
-      p_turns: verified.turns,
-      p_peak_flow: verified.peakFlow,
-      p_adaptation_peak: verified.adaptationPeak,
-      p_moves: input.moves,
-      p_brain_snapshot: brain,
-    },
+    { ...basePayload, p_rules_version: RULES_VERSION },
     true,
   );
+  if (res.status === "live" && isLegacyRpcSignatureError(res.error)) {
+    res = await supabaseRpc<boolean>("submit_adaptive_run_rpc", basePayload, true);
+  }
 
   if (res.status !== "live" || res.error) {
     return {
@@ -596,23 +639,32 @@ export async function submitVerifiedRivalChallenge(
   }
 
   const won = verified.score >= cleanRival.targetScore;
-  const res = await supabaseRpc<{ challenge_id?: string }>(
+  const basePayload = {
+    p_client_id: input.clientId,
+    p_token_hash: input.tokenHash,
+    p_defender_id: input.defenderId,
+    p_seed: input.seed,
+    p_target_score: cleanRival.targetScore,
+    p_challenger_score: verified.score,
+    p_signals: verified.signals,
+    p_turns: verified.turns,
+    p_won: won,
+    p_moves: input.moves,
+    p_defender_brain_snapshot: cleanRival.brain,
+  };
+
+  let res = await supabaseRpc<{ challenge_id?: string }>(
     "submit_rival_challenge_rpc",
-    {
-      p_client_id: input.clientId,
-      p_token_hash: input.tokenHash,
-      p_defender_id: input.defenderId,
-      p_seed: input.seed,
-      p_target_score: cleanRival.targetScore,
-      p_challenger_score: verified.score,
-      p_signals: verified.signals,
-      p_turns: verified.turns,
-      p_won: won,
-      p_moves: input.moves,
-      p_defender_brain_snapshot: cleanRival.brain,
-    },
+    { ...basePayload, p_rules_version: RULES_VERSION },
     true,
   );
+  if (res.status === "live" && isLegacyRpcSignatureError(res.error)) {
+    res = await supabaseRpc<{ challenge_id?: string }>(
+      "submit_rival_challenge_rpc",
+      basePayload,
+      true,
+    );
+  }
 
   if (res.status !== "live" || res.error) {
     return {
@@ -641,11 +693,20 @@ export async function queryOnlineDailyLeaderboard(
   currentPlayerId?: string,
 ): Promise<DailyLeaderboardResponse> {
   const safeSeed = /^\d{4}-\d{2}-\d{2}$/.test(seed) ? seed : dailySeed();
-  const query = `daily_runs?seed=eq.${encodeURIComponent(safeSeed)}&select=id,seed,player_id,handle,avatar_glyph,avatar_hue,score,signals,turns,peak_flow,moves,created_at&order=score.desc,turns.asc&limit=100`;
+  const versionedQuery = `daily_runs?seed=eq.${encodeURIComponent(safeSeed)}&rules_version=eq.${RULES_VERSION}&select=id,seed,player_id,handle,avatar_glyph,avatar_hue,score,signals,turns,peak_flow,moves,rules_version,created_at&order=score.desc,turns.asc&limit=100`;
 
-  const res = await supabaseSelect<RawDailyRow[]>(query, true);
+  let res = await supabaseSelect<RawDailyRow[]>(versionedQuery, true);
+  let usedFallback = false;
+
+  if (res.status === "offline" && res.error?.includes("rules_version")) {
+    usedFallback = true;
+    const legacyQuery = `daily_runs?seed=eq.${encodeURIComponent(safeSeed)}&select=id,seed,player_id,handle,avatar_glyph,avatar_hue,score,signals,turns,peak_flow,moves,created_at&order=score.desc,turns.asc&limit=100`;
+    res = await supabaseSelect<RawDailyRow[]>(legacyQuery, true);
+  }
+
   if (res.status !== "live" || !res.data) {
     return {
+      rulesVersion: RULES_VERSION,
       seed: safeSeed,
       status: res.status,
       totalRuns: 0,
@@ -653,7 +714,17 @@ export async function queryOnlineDailyLeaderboard(
     };
   }
 
-  const entries: DailyEntry[] = res.data.map((r) => ({
+  const compatibleRows = res.data.filter((r) => {
+    if (typeof r.rules_version === "number") {
+      return r.rules_version === RULES_VERSION;
+    }
+    if (!usedFallback) return true;
+    if (r.id.startsWith(`r${RULES_VERSION}:`)) return true;
+    const verified = verifyRun(r.seed, r.moves, "daily", DEFAULT_MUTATORS);
+    return verified.valid && verified.score === r.score;
+  });
+
+  const entries: DailyEntry[] = compatibleRows.map((r) => ({
     id: r.id,
     seed: r.seed,
     playerId: r.player_id,
@@ -665,11 +736,13 @@ export async function queryOnlineDailyLeaderboard(
     turns: r.turns,
     peakFlow: r.peak_flow,
     moves: r.moves,
+    rulesVersion: typeof r.rules_version === "number" ? r.rules_version : RULES_VERSION,
     isCurrentUser: Boolean(currentPlayerId && r.player_id === currentPlayerId),
     createdAt: r.created_at,
   }));
 
   const response: DailyLeaderboardResponse = {
+    rulesVersion: RULES_VERSION,
     seed: safeSeed,
     status: "live",
     totalRuns: entries.length,
@@ -740,20 +813,25 @@ export async function verifyAndSubmitOnlineDailyRun(
     };
   }
 
-  const saved = await supabaseRpc<boolean>(
+  const basePayload = {
+    p_client_id: input.clientId,
+    p_token_hash: input.tokenHash,
+    p_seed: seed,
+    p_score: verified.score,
+    p_signals: verified.signals,
+    p_turns: verified.turns,
+    p_peak_flow: verified.peakFlow,
+    p_moves: input.moves,
+  };
+
+  let saved = await supabaseRpc<boolean>(
     "submit_daily_run_rpc",
-    {
-      p_client_id: input.clientId,
-      p_token_hash: input.tokenHash,
-      p_seed: seed,
-      p_score: verified.score,
-      p_signals: verified.signals,
-      p_turns: verified.turns,
-      p_peak_flow: verified.peakFlow,
-      p_moves: input.moves,
-    },
+    { ...basePayload, p_rules_version: RULES_VERSION },
     true,
   );
+  if (saved.status === "live" && isLegacyRpcSignatureError(saved.error)) {
+    saved = await supabaseRpc<boolean>("submit_daily_run_rpc", basePayload, true);
+  }
 
   const leaderboard = await queryOnlineDailyLeaderboard(seed, currentPlayerId);
   if (saved.status !== "live" || saved.error) {

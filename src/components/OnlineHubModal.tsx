@@ -15,7 +15,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { dailyNumber } from "../engine/echoGrid";
+import { dailyNumber, RULES_VERSION } from "../engine/echoGrid";
 import { ARCHETYPE_META } from "../engine/playerModel";
 import type {
   OnlineAdaptiveEntry,
@@ -355,6 +355,10 @@ export function OnlineHubModal({
         {/* TAB 2: GLOBAL ADAPTIVE LEADERBOARD */}
         {tab === "global" && (
           <div className="option-list" style={{ gap: 8 }}>
+            <div className="rules-reset-banner" data-testid="rules-version-banner">
+              <strong>Rules v{RULES_VERSION} Fresh Rankings</strong>
+              <span>Near-Miss Pot active · v1 scores separated</span>
+            </div>
             {loadingAdaptive ? (
               <div className="empty-mini-card">Loading verified Adaptive Hunt runs…</div>
             ) : adaptiveRuns.length > 0 ? (
@@ -482,6 +486,11 @@ export function OnlineHubModal({
               <div style={{ fontSize: 11, color: "var(--muted)" }}>
                 Same UTC seed for everyone · Ghosts adapt live to your moves · 1-day grace streak
               </div>
+            </div>
+
+            <div className="rules-reset-banner" data-testid="daily-rules-version-banner">
+              <strong>Rules v{RULES_VERSION} Fresh Rankings</strong>
+              <span>Near-Miss Pot active · v1 scores separated</span>
             </div>
 
             <div className="field-label-row">
