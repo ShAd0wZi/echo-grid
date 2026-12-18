@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import {
+  ArrowRight,
+  Award,
   Brain,
   Check,
+  Copy,
   Film,
   Link2,
   RotateCcw,
@@ -12,17 +15,27 @@ import {
   UserPlus,
   X,
 } from "lucide-react";
+import { getChapterById, getNextChapterId } from "../engine/chapters";
 import { DIFFICULTY_CONFIGS, phaseName, type GameState } from "../engine/echoGrid";
-import { deriveLearnedHabitInsight, type RunInsight } from "../engine/playerModel";
-import { THEMES, type ThemeId } from "../engine/storage";
+import {
+  deriveLearnedHabitInsight,
+  type AvatarGlyph,
+  type RunInsight,
+} from "../engine/playerModel";
+import { COLOR_DEFINITIONS, SIGIL_DEFINITIONS, THEMES, type ThemeId } from "../engine/storage";
 
 type RunSummarySheetProps = {
   game: GameState;
   bestForMode: number;
   isNewBest: boolean;
   newlyUnlocked: ThemeId[];
+  newlyUnlockedSigils?: AvatarGlyph[];
+  newlyUnlockedColors?: number[];
   secretNotices?: string[];
   insight?: RunInsight | null;
+  isAdvancedUnlocked?: boolean;
+  isDailyCounted?: boolean;
+  dailyShareCard?: string;
   dailyPercentile?: number;
   dailyRank?: number;
   dailyTotal?: number;
@@ -31,9 +44,11 @@ type RunSummarySheetProps = {
   onQuickSaveHandle?: (handle: string) => Promise<{ ok: boolean; error?: string }>;
   onOpenFullProfileSetup?: () => void;
   onSkipProfilePrompt?: () => void;
+  onNextChapter?: () => void;
   onRestart: () => void;
   onWatchReplay: () => void;
   onShareCard: () => Promise<boolean>;
+  onCopyDailyResult?: (cardText: string) => Promise<boolean>;
   onCopyChallenge: () => Promise<boolean>;
   onOpenOnlineHub: () => void;
   onOpenProfile: () => void;
@@ -45,8 +60,13 @@ export function RunSummarySheet({
   bestForMode,
   isNewBest,
   newlyUnlocked,
+  newlyUnlockedSigils = [],
+  newlyUnlockedColors = [],
   secretNotices = [],
   insight,
+  isAdvancedUnlocked = false,
+  isDailyCounted = true,
+  dailyShareCard,
   dailyPercentile,
   dailyRank,
   dailyTotal,
@@ -55,9 +75,11 @@ export function RunSummarySheet({
   onQuickSaveHandle,
   onOpenFullProfileSetup,
   onSkipProfilePrompt,
+  onNextChapter,
   onRestart,
   onWatchReplay,
   onShareCard,
+  onCopyDailyResult,
   onCopyChallenge,
   onOpenOnlineHub,
   onOpenProfile,
@@ -65,6 +87,7 @@ export function RunSummarySheet({
 }: RunSummarySheetProps) {
   const [armed, setArmed] = useState(false);
   const [copiedCard, setCopiedCard] = useState(false);
+  const [copiedDailyResult, setCopiedDailyResult] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [handleInput, setHandleInput] = useState("");
   const [savingHandle, setSavingHandle] = useState(false);
@@ -76,10 +99,26 @@ export function RunSummarySheet({
   }, []);
 
   const unlockedNames = newlyUnlocked
+    .filter((id) => {
+      const def = THEMES.find((t) => t.id === id);
+      return def && (!def.secret || isAdvancedUnlocked);
+    })
     .map((id) => THEMES.find((t) => t.id === id)?.name)
     .filter(Boolean);
 
+  const unlockedSigilNames = newlyUnlockedSigils
+    .map((id) => SIGIL_DEFINITIONS.find((s) => s.id === id)?.name)
+    .filter(Boolean);
+  const unlockedColorNames = newlyUnlockedColors
+    .map((hue) => COLOR_DEFINITIONS.find((c) => c.hue === hue)?.name)
+    .filter(Boolean);
+
   const isRival = game.mode === "rival" && Boolean(game.rival);
+  const isChapter = game.mode === "chapter" && Boolean(game.chapterId);
+  const chapter = isChapter && game.chapterId ? getChapterById(game.chapterId) : null;
+  const nextChapterId = chapter && game.status === "won" ? getNextChapterId(chapter.id) : null;
+  const isDaily = game.mode === "daily";
+  const isEcho = game.mode === "echo";
   const learnedHabit =
     insight?.learnedHabit || (game.turn >= 1 ? deriveLearnedHabitInsight(game.liveLearner) : null);
 
@@ -106,23 +145,33 @@ export function RunSummarySheet({
                 fontWeight: 700,
                 letterSpacing: "0.08em",
                 color:
-                  isRival && game.rivalCracked
+                  game.status === "won" || (isRival && game.rivalCracked) || isNewBest
                     ? "var(--signal)"
-                    : isNewBest
-                      ? "var(--signal)"
-                      : "var(--echo)",
+                    : "var(--echo)",
                 textTransform: "uppercase",
               }}
             >
-              {isRival && game.rival
-                ? game.rivalCracked
-                  ? `Cracked @${game.rival.handle}'s Ghost!`
-                  : `Stopped by @${game.rival.handle}'s Ghost`
-                : isNewBest
-                  ? "New Personal Best"
-                  : game.fatalSwap
-                    ? "Echo Swap Collision"
-                    : "Run Complete"}{" "}
+              {isChapter && chapter
+                ? game.status === "won"
+                  ? chapter.id === "ch5"
+                    ? "Boss Defeated · All Chapters Cleared!"
+                    : `Chapter ${chapter.number} Cleared!`
+                  : `Chapter ${chapter.number} Attempt`
+                : isDaily
+                  ? isDailyCounted
+                    ? "Daily Attempt Complete"
+                    : "Daily Practice Run · Uncounted"
+                  : isEcho
+                    ? "Race Your Echo Complete"
+                    : isRival && game.rival
+                      ? game.rivalCracked
+                        ? `Cracked @${game.rival.handle}'s Ghost!`
+                        : `Stopped by @${game.rival.handle}'s Ghost`
+                      : isNewBest
+                        ? "New Personal Best"
+                        : game.fatalSwap
+                          ? "Echo Swap Collision"
+                          : "Run Complete"}{" "}
               · {DIFFICULTY_CONFIGS[game.difficulty].label} · {phaseName(game.phase)}
             </div>
             <h2 id="summary-title" className="sheet-title" style={{ marginTop: 2 }}>
@@ -139,6 +188,21 @@ export function RunSummarySheet({
             <X size={18} />
           </button>
         </div>
+
+        {/* Chapter Victory / Progress Banner */}
+        {isChapter && chapter && game.status === "won" && (
+          <div className="chapter-clear-card" data-testid="chapter-clear-banner">
+            <Award size={18} color="var(--signal)" style={{ flexShrink: 0 }} />
+            <div style={{ flex: 1 }}>
+              <div style={{ fontWeight: 700, fontSize: 13 }}>
+                {chapter.subtitle} Complete ({game.signalsCollected}/{chapter.targetSignals} gems)
+              </div>
+              <div style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 2 }}>
+                {chapter.rewardLabel}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Rival Duel Verdict Banner */}
         {isRival && game.rival && (
@@ -163,8 +227,43 @@ export function RunSummarySheet({
           </div>
         )}
 
-        {/* Adaptive Brain Insight Card + Post-Run Learned Habit */}
-        {(insight || learnedHabit) && (
+        {/* Shareable Chat Result Card for Daily Mode */}
+        {isDaily && dailyShareCard && (
+          <div className="daily-share-card-box" data-testid="daily-share-card-box">
+            <div className="daily-share-card-head">
+              <span className="field-label">SHAREABLE DAILY CARD</span>
+              <span
+                className={`daily-counted-tag ${isDailyCounted ? "" : "practice"}`}
+                data-testid="summary-daily-counted-tag"
+              >
+                {isDailyCounted ? "Counted Attempt" : "Practice Mode"}
+              </span>
+            </div>
+            <pre className="daily-share-card-pre" data-testid="daily-share-card">
+              {dailyShareCard}
+            </pre>
+            <button
+              type="button"
+              className="secondary-cta"
+              data-testid="copy-daily-result-btn"
+              onClick={async () => {
+                const ok = onCopyDailyResult
+                  ? await onCopyDailyResult(dailyShareCard)
+                  : await onShareCard();
+                if (ok) {
+                  setCopiedDailyResult(true);
+                  window.setTimeout(() => setCopiedDailyResult(false), 1800);
+                }
+              }}
+            >
+              {copiedDailyResult ? <Check size={15} /> : <Copy size={15} />}
+              {copiedDailyResult ? "Copied Result!" : "Copy Result"}
+            </button>
+          </div>
+        )}
+
+        {/* Learned Habit / Advanced Playstyle DNA Insight */}
+        {(learnedHabit || (isAdvancedUnlocked && insight)) && (
           <button type="button" className="insight-card" onClick={onOpenProfile}>
             <Brain size={17} color="var(--player)" style={{ flexShrink: 0, marginTop: 2 }} />
             <div style={{ textAlign: "left", flex: 1 }}>
@@ -173,7 +272,7 @@ export function RunSummarySheet({
                   <span>Learned habit:</span> {learnedHabit}
                 </div>
               )}
-              {insight && (
+              {isAdvancedUnlocked && insight && (
                 <>
                   <div className="insight-head-row">
                     <strong>{insight.headline}</strong>
@@ -186,26 +285,45 @@ export function RunSummarySheet({
           </button>
         )}
 
-        {unlockedNames.length > 0 && (
+        {(unlockedNames.length > 0 ||
+          unlockedSigilNames.length > 0 ||
+          unlockedColorNames.length > 0) && (
           <div
+            data-testid="summary-cosmetic-unlocks"
             style={{
               padding: "10px 14px",
               borderRadius: 12,
               background: "color-mix(in oklab, var(--prism) 14%, var(--surface))",
               border: "1px solid color-mix(in oklab, var(--prism) 48%, var(--line))",
               display: "flex",
-              alignItems: "center",
-              gap: 8,
+              flexDirection: "column",
+              gap: 4,
               fontSize: 13,
               fontWeight: 600,
             }}
           >
-            <Sparkles size={16} color="var(--prism)" />
-            Unlocked theme: {unlockedNames.join(", ")}
+            {unlockedNames.length > 0 && (
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Sparkles size={15} color="var(--prism)" />
+                Unlocked theme: {unlockedNames.join(", ")}
+              </div>
+            )}
+            {unlockedSigilNames.length > 0 && (
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Sparkles size={15} color="var(--player)" />
+                Unlocked sigil: {unlockedSigilNames.join(", ")}
+              </div>
+            )}
+            {unlockedColorNames.length > 0 && (
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Sparkles size={15} color="var(--signal)" />
+                Unlocked color: {unlockedColorNames.join(", ")}
+              </div>
+            )}
           </div>
         )}
 
-        {(game.secretsTriggered.length > 0 || secretNotices.length > 0) && (
+        {isAdvancedUnlocked && (game.secretsTriggered.length > 0 || secretNotices.length > 0) && (
           <div className="summary-secret-banner" data-testid="summary-secret-banner">
             {secretNotices.length > 0 ? (
               secretNotices.map((msg, idx) => <div key={idx}>{msg}</div>)
@@ -318,7 +436,7 @@ export function RunSummarySheet({
               )}
             </div>
             <p className="post-run-profile-sub">
-              Save your Run 1 Ghost Brain &amp; score, or hit Play Again immediately.
+              Save your Run 1 score &amp; progress, or hit Play Again immediately.
             </p>
             <form
               className="post-run-profile-form"
@@ -382,10 +500,29 @@ export function RunSummarySheet({
           </div>
         )}
 
-        <button type="button" className="primary-cta" disabled={!armed} onClick={onRestart}>
-          <RotateCcw size={16} />
-          {isRival && game.rival ? `Rematch @${game.rival.handle}'s Ghost` : "Play Again"}
-        </button>
+        {nextChapterId && onNextChapter ? (
+          <div className="cta-grid">
+            <button type="button" className="primary-cta" disabled={!armed} onClick={onNextChapter}>
+              <ArrowRight size={16} />
+              Next Chapter
+            </button>
+            <button type="button" className="secondary-cta" disabled={!armed} onClick={onRestart}>
+              <RotateCcw size={15} />
+              Replay Chapter
+            </button>
+          </div>
+        ) : (
+          <button type="button" className="primary-cta" disabled={!armed} onClick={onRestart}>
+            <RotateCcw size={16} />
+            {isRival && game.rival
+              ? `Rematch @${game.rival.handle}'s Ghost`
+              : isDaily && !isDailyCounted
+                ? "Practice Again"
+                : isChapter
+                  ? "Retry Chapter"
+                  : "Play Again"}
+          </button>
+        )}
 
         <div className="cta-grid">
           <button

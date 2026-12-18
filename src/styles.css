@@ -190,6 +190,31 @@
   --shadow-sheet: 0 28px 80px oklch(0.02 0.01 70 / 85%);
 }
 
+/* Goal Theme (Chapter 5 Boss Clear): Aurora Borealis (Deep Indigo & Glacial Aurora) */
+[data-theme="aurora"] {
+  color-scheme: dark;
+  --bg: oklch(0.145 0.032 252);
+  --bg-glow: oklch(0.76 0.17 174 / 15%);
+  --surface: oklch(0.185 0.034 252);
+  --surface-elevated: oklch(0.225 0.038 252);
+  --tile: oklch(0.195 0.034 252);
+  --tile-edge: oklch(0.31 0.048 248);
+  --tile-dot: oklch(0.76 0.12 178 / 26%);
+  --fg: oklch(0.955 0.015 215);
+  --muted: oklch(0.7 0.03 232);
+  --line: oklch(0.31 0.042 246);
+  --player: oklch(0.82 0.155 182);
+  --player-ink: oklch(0.14 0.03 220);
+  --echo: oklch(0.71 0.19 328);
+  --echo-fill: oklch(0.71 0.19 328 / 24%);
+  --signal: oklch(0.84 0.185 152);
+  --prism: oklch(0.84 0.165 78);
+  --danger: oklch(0.67 0.22 20);
+  --phantom: oklch(0.78 0.11 268);
+  --shadow-board: 0 24px 64px oklch(0.04 0.025 252 / 72%);
+  --shadow-sheet: 0 28px 80px oklch(0.03 0.025 252 / 82%);
+}
+
 /* ==========================================================================
    Base & Accessibility
    ========================================================================== */
@@ -2366,6 +2391,7 @@ input:focus-visible {
 }
 
 .sigil-choice {
+  position: relative;
   padding: 6px;
   border-radius: 12px;
   border: 1px solid var(--line);
@@ -2376,6 +2402,11 @@ input:focus-visible {
   transition:
     border-color 140ms ease,
     transform 120ms ease;
+}
+
+.sigil-choice.locked {
+  opacity: 0.68;
+  cursor: not-allowed;
 }
 
 .sigil-choice.selected {
@@ -2391,6 +2422,7 @@ input:focus-visible {
 }
 
 .hue-swatch {
+  position: relative;
   width: 34px;
   height: 34px;
   border-radius: 50%;
@@ -2399,6 +2431,11 @@ input:focus-visible {
   align-items: center;
   justify-content: center;
   transition: transform 130ms ease;
+}
+
+.hue-swatch.locked {
+  opacity: 0.68;
+  cursor: not-allowed;
 }
 
 .hue-swatch.selected {
@@ -3320,6 +3357,262 @@ input:focus-visible {
   color: var(--fg);
 }
 
+/* Phase 4: Chapters, Race Your Echo, Shareable Daily Card, Goal Cosmetics & Advanced Gating */
+.tile-cell.echo-trail-hazard {
+  background: color-mix(in oklab, var(--phantom) 20%, var(--tile));
+  border-color: color-mix(in oklab, var(--phantom) 64%, var(--tile-edge));
+  box-shadow: inset 0 0 12px color-mix(in oklab, var(--phantom) 26%, transparent);
+}
+
+.echo-phantom-entity {
+  z-index: 4;
+}
+
+.echo-phantom-body {
+  width: 50%;
+  height: 50%;
+  border-radius: 11px;
+  background: color-mix(in oklab, var(--phantom) 26%, var(--surface));
+  border: 2px dashed var(--phantom);
+  box-shadow: 0 0 14px color-mix(in oklab, var(--phantom) 36%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.echo-phantom-body .echo-eye {
+  background: var(--phantom);
+}
+
+.echo-phantom-entity.fatal .echo-phantom-body {
+  background: color-mix(in oklab, var(--danger) 30%, var(--surface));
+  border-color: var(--danger);
+}
+
+.chapter-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.chapter-pill {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 11.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.chapter-pill.completed:not(.active) {
+  border-color: color-mix(in oklab, var(--signal) 48%, var(--line));
+  color: var(--signal);
+}
+
+.chapter-pill.active {
+  background: var(--player);
+  border-color: var(--player);
+  color: var(--player-ink);
+}
+
+.chapter-pill:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.chapter-brief {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--surface-elevated) 84%, transparent);
+  border: 1px solid var(--line);
+  font-size: 11.5px;
+  line-height: 1.3;
+}
+
+.chapter-brief-title {
+  font-weight: 700;
+  color: var(--fg);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chapter-brief-goal {
+  color: var(--signal);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.practice-chip,
+.echo-mode-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.practice-chip {
+  background: color-mix(in oklab, var(--prism) 16%, var(--surface));
+  border: 1px solid color-mix(in oklab, var(--prism) 48%, var(--line));
+  color: var(--prism);
+}
+
+.echo-mode-chip {
+  background: color-mix(in oklab, var(--phantom) 15%, var(--surface));
+  border: 1px solid color-mix(in oklab, var(--phantom) 45%, var(--line));
+  color: var(--fg);
+}
+
+.chapter-clear-card {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: color-mix(in oklab, var(--signal) 15%, var(--surface));
+  border: 1px solid color-mix(in oklab, var(--signal) 48%, var(--line));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.daily-share-card-box {
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.daily-share-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.daily-counted-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: color-mix(in oklab, var(--signal) 16%, var(--surface));
+  color: var(--signal);
+  border: 1px solid color-mix(in oklab, var(--signal) 45%, var(--line));
+}
+
+.daily-counted-tag.practice {
+  background: color-mix(in oklab, var(--prism) 15%, var(--surface));
+  color: var(--prism);
+  border-color: color-mix(in oklab, var(--prism) 45%, var(--line));
+}
+
+.daily-share-card-pre {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--bg) 72%, var(--surface));
+  border: 1px solid color-mix(in oklab, var(--line) 80%, transparent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.48;
+  color: var(--fg);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.cosmetic-goal-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cosmetic-goal-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.cosmetic-goal-card.selected {
+  border-color: var(--player);
+  background: color-mix(in oklab, var(--player) 12%, var(--surface));
+}
+
+.cosmetic-goal-card.locked {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.cosmetic-color-dot {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  border: 2px solid color-mix(in oklab, var(--fg) 22%, transparent);
+}
+
+.cosmetic-goal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.cosmetic-goal-sub {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+  line-height: 1.28;
+}
+
+.cosmetic-lock-pill {
+  position: absolute;
+  bottom: 3px;
+  right: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.advanced-toggle-card {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
 @media (max-width: 560px) {
   .echo-shell {
     padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
@@ -3373,6 +3666,10 @@ input:focus-visible {
     width: 100%;
     display: grid;
     grid-template-columns: repeat(4, 1fr);
+  }
+
+  .mode-pills.expanded {
+    grid-template-columns: repeat(3, 1fr);
   }
 
   .mode-pill {

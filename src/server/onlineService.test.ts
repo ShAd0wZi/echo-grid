@@ -488,7 +488,7 @@ describe("Leaderboard Rules v3 Version Isolation & Legacy DB Compatibility", () 
     expect(rpcCalls[0]?.body["p_rules_version"]).toBe(RULES_VERSION);
     expect(rpcCalls[1]?.body["p_rules_version"]).toBeUndefined();
 
-    // Daily RPC also sends p_rules_version
+    // Daily RPC also sends p_rules_version and rejects duplicate same-day submissions
     const dailyGame = step(createGame(dailySeed(), "daily"), "U");
     await verifyAndSubmitOnlineDailyRun({
       seed: dailyGame.seed,
@@ -497,5 +497,39 @@ describe("Leaderboard Rules v3 Version Isolation & Legacy DB Compatibility", () 
       tokenHash: "0123456789abcdef0123456789abcdef",
     });
     expect(rpcCalls.at(-1)?.body["p_rules_version"]).toBe(RULES_VERSION);
+  });
+
+  it("rejects duplicate same-day Daily submissions when player already has a counted run for that seed", async () => {
+    const g = step(createGame(dailySeed(), "daily"), "U");
+    let rpcSubmitted = false;
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/rest/v1/daily_runs?") && url.includes("player_id=eq.")) {
+        return new Response(JSON.stringify([{ id: "existing-daily-1", score: g.score }]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/rest/v1/rpc/submit_daily_run_rpc")) {
+        rpcSubmitted = true;
+        return new Response("true", { status: 200 });
+      }
+      return new Response("[]", { status: 200 });
+    }) as typeof fetch;
+
+    const duplicate = await verifyAndSubmitOnlineDailyRun(
+      {
+        seed: g.seed,
+        moves: g.moves,
+        clientId: "client-123456",
+        tokenHash: "0123456789abcdef0123456789abcdef",
+      },
+      "player-already-submitted",
+    );
+
+    expect(duplicate.accepted).toBe(false);
+    expect(duplicate.reason).toMatch(/1 counted attempt per day/i);
+    expect(rpcSubmitted).toBe(false);
   });
 });

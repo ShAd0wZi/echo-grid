@@ -1,5 +1,5 @@
 -- =============================================================================
--- ECHO GRID v3 — Standalone Supabase Database Schema (Zero Mock Data)
+-- ECHO GRID v4 — Standalone Supabase Database Schema (Zero Mock Data)
 -- =============================================================================
 -- Hardened against Supabase Security & Performance Advisors:
 -- - Private credentials live in locked-down `public.player_secrets` (RLS on,
@@ -467,7 +467,7 @@ begin
 end;
 $$;
 
--- 6e. Submit Daily run (upserts best score for that UTC seed & rules version)
+-- 6e. Submit Daily run (strict 1 counted attempt per UTC seed & rules version)
 drop function if exists public.submit_daily_run_rpc(text, text, text, integer, integer, integer, integer, text);
 create or replace function public.submit_daily_run_rpc(
   p_client_id text,
@@ -478,7 +478,7 @@ create or replace function public.submit_daily_run_rpc(
   p_turns integer,
   p_peak_flow integer,
   p_moves text,
-  p_rules_version integer default 3
+  p_rules_version integer default 4
 )
 returns boolean
 language plpgsql
@@ -487,7 +487,7 @@ set search_path = ''
 as $$
 declare
   v_player public.players%rowtype;
-  v_rules_version integer := greatest(1, coalesce(p_rules_version, 3));
+  v_rules_version integer := greatest(1, coalesce(p_rules_version, 4));
   v_run_id text;
 begin
   select p.* into v_player
@@ -514,34 +514,23 @@ begin
     v_run_id, p_seed, v_player.id, v_player.handle, v_player.avatar_glyph, v_player.avatar_hue,
     p_score, p_signals, p_turns, p_peak_flow, p_moves, v_rules_version
   )
-  on conflict (id) do update
-  set
-    handle = excluded.handle,
-    avatar_glyph = excluded.avatar_glyph,
-    avatar_hue = excluded.avatar_hue,
-    score = excluded.score,
-    signals = excluded.signals,
-    turns = excluded.turns,
-    peak_flow = excluded.peak_flow,
-    moves = excluded.moves,
-    rules_version = excluded.rules_version,
-    created_at = now()
-  where excluded.score > public.daily_runs.score
-     or (excluded.score = public.daily_runs.score and excluded.turns < public.daily_runs.turns);
+  on conflict (id) do nothing;
 
-  update public.players
-  set
-    best_daily_score = case
-      when best_rules_version < v_rules_version then p_score
-      else greatest(best_daily_score, p_score)
-    end,
-    best_adaptive_score = case
-      when best_rules_version < v_rules_version then 0
-      else best_adaptive_score
-    end,
-    best_rules_version = greatest(best_rules_version, v_rules_version),
-    updated_at = now()
-  where id = v_player.id;
+  if found then
+    update public.players
+    set
+      best_daily_score = case
+        when best_rules_version < v_rules_version then p_score
+        else greatest(best_daily_score, p_score)
+      end,
+      best_adaptive_score = case
+        when best_rules_version < v_rules_version then 0
+        else best_adaptive_score
+      end,
+      best_rules_version = greatest(best_rules_version, v_rules_version),
+      updated_at = now()
+    where id = v_player.id;
+  end if;
 
   return true;
 end;
@@ -560,7 +549,7 @@ create or replace function public.submit_adaptive_run_rpc(
   p_adaptation_peak integer,
   p_moves text,
   p_brain_snapshot jsonb,
-  p_rules_version integer default 3
+  p_rules_version integer default 4
 )
 returns boolean
 language plpgsql
@@ -569,7 +558,7 @@ set search_path = ''
 as $$
 declare
   v_player public.players%rowtype;
-  v_rules_version integer := greatest(1, coalesce(p_rules_version, 3));
+  v_rules_version integer := greatest(1, coalesce(p_rules_version, 4));
 begin
   select p.* into v_player
   from public.players p
@@ -645,7 +634,7 @@ create or replace function public.submit_rival_challenge_rpc(
   p_won boolean,
   p_moves text,
   p_defender_brain_snapshot jsonb,
-  p_rules_version integer default 3
+  p_rules_version integer default 4
 )
 returns jsonb
 language plpgsql
@@ -655,7 +644,7 @@ as $$
 declare
   v_challenger public.players%rowtype;
   v_defender public.players%rowtype;
-  v_rules_version integer := greatest(1, coalesce(p_rules_version, 3));
+  v_rules_version integer := greatest(1, coalesce(p_rules_version, 4));
   v_challenge_id uuid;
 begin
   select p.* into v_challenger

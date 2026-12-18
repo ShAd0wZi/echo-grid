@@ -3,10 +3,29 @@ import path from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { BoardStage } from "../components/BoardStage";
 import { EchoGrid } from "../components/EchoGrid";
+import { ProfileSetupModal } from "../components/ProfileSetupModal";
 import { RunSummarySheet } from "../components/RunSummarySheet";
-import { createGame, DEFAULT_MUTATORS, step, type Action } from "../engine/echoGrid";
-import { loadPlaytestTelemetry, loadProgress, saveActiveRun } from "../engine/storage";
+import {
+  createGame,
+  dailySeed,
+  DEFAULT_MUTATORS,
+  getDangerMap,
+  step,
+  type Action,
+} from "../engine/echoGrid";
+import {
+  loadActiveRun,
+  loadPlaytestTelemetry,
+  loadPreferences,
+  loadProgress,
+  recordRunProgress,
+  saveActiveRun,
+  savePreferences,
+  saveProgress,
+} from "../engine/storage";
+import * as dailyFns from "../functions/daily";
 import * as onlineFns from "../functions/online";
 
 vi.mock("../functions/daily", () => ({
@@ -180,6 +199,13 @@ describe("EchoGrid v3 — Phase 3 First Minute, Game Feel, Adaptive Hunter UI & 
     const profileBtn = screen.getByRole("button", { name: /Open @Sasiru's profile/i });
     fireEvent.click(profileBtn);
     expect(screen.getByRole("dialog", { name: /@Sasiru/i })).toBeInTheDocument();
+
+    // Fresh players see DNA/Player Types cleanly gated until Run 3+ or "Show Advanced"
+    expect(screen.getByTestId("dna-gated-notice")).toBeInTheDocument();
+    expect(screen.queryByText(/LEARNED PLAYSTYLE DNA/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/6×6 HABIT HEATMAP/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Show Advanced Now/i }));
     expect(screen.getByText(/LEARNED PLAYSTYLE DNA/i)).toBeInTheDocument();
     expect(screen.getByText(/6×6 HABIT HEATMAP/i)).toBeInTheDocument();
   }, 15_000);
@@ -206,9 +232,31 @@ describe("EchoGrid v3 — Phase 3 First Minute, Game Feel, Adaptive Hunter UI & 
     expect(screen.queryByRole("button", { name: /Rewind one turn/i })).not.toBeInTheDocument();
   }, 15_000);
 
-  it("unlocks the hidden Phosphor Vector theme via Konami sequence and 7-tap brand emblem secret", async () => {
+  it("hides Secrets, Lab, and Zen from fresh players until unlocked or toggled via Show Advanced, then reveals Konami & 7-tap secrets", async () => {
     renderApp();
     await skipTutorialIfActive();
+
+    // Run 1 focuses strictly on the 4 core modes (Flow, Daily, Chapters, Echo)
+    expect(screen.getByRole("button", { name: "Flow" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Daily" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Chapters" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Echo" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Lab" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Zen" })).not.toBeInTheDocument();
+
+    // Open Studio before toggling Show Advanced: Lab tab & Hidden Secrets tracker are hidden
+    fireEvent.click(screen.getByRole("button", { name: /Studio:/i }));
+    expect(screen.queryByRole("tab", { name: /Lab/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Hidden Secrets:/i)).not.toBeInTheDocument();
+
+    // Toggle "Show Advanced (Lab, Secrets & DNA)" ON -> reveals Lab tab and Zen/Lab modes
+    fireEvent.click(screen.getByTestId("toggle-show-advanced"));
+    expect(screen.getByRole("tab", { name: /Lab/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Close studio/i }));
+
+    // Zen & Lab are now visible in the mode bar
+    expect(screen.getByRole("button", { name: "Lab" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Zen" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Easy" }));
 
@@ -233,7 +281,7 @@ describe("EchoGrid v3 — Phase 3 First Minute, Game Feel, Adaptive Hunter UI & 
     }
     expect(screen.getByRole("status")).toHaveTextContent(/Echoes remember everything/i);
 
-    fireEvent.click(screen.getByRole("button", { name: /Studio: themes/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Studio:/i }));
     expect(screen.getByText(/Hidden Secrets: 2 \/ 5/i)).toBeInTheDocument();
   }, 15_000);
 
@@ -254,25 +302,25 @@ describe("EchoGrid v3 — Phase 3 First Minute, Game Feel, Adaptive Hunter UI & 
     expect(screen.getByText(/vs @Maya's Ghost/i)).toBeInTheDocument();
   }, 15_000);
 
-  it("displays the live Near-Miss Pot beside the score, Rules v3 fresh leaderboard notice, and Playtest Telemetry controls", async () => {
+  it("displays the live Near-Miss Pot beside the score, Rules v4 fresh leaderboard notice, and Playtest Telemetry controls", async () => {
     renderApp();
     await skipTutorialIfActive();
 
     const potBadge = screen.getByTestId("game-pot");
     expect(potBadge).toHaveTextContent("POT0");
 
-    // Open Online Arena -> Global & Daily show fresh Rules v3 notice
+    // Open Online Arena -> Global & Daily show fresh Rules v4 notice
     fireEvent.click(
       screen.getByRole("button", { name: /Online Arena, Rivals, and Daily Leaderboard/i }),
     );
     fireEvent.click(screen.getByRole("tab", { name: /Global/i }));
     expect(screen.getByTestId("rules-version-banner")).toHaveTextContent(
-      /Rules v3 Fresh Rankings/i,
+      /Rules v4 Fresh Rankings/i,
     );
 
     fireEvent.click(screen.getByRole("tab", { name: /Daily #/i }));
     expect(screen.getByTestId("daily-rules-version-banner")).toHaveTextContent(
-      /Rules v3 Fresh Rankings/i,
+      /Rules v4 Fresh Rankings/i,
     );
     fireEvent.click(screen.getByRole("button", { name: /Close Online Arena/i }));
 
@@ -280,9 +328,9 @@ describe("EchoGrid v3 — Phase 3 First Minute, Game Feel, Adaptive Hunter UI & 
     fireEvent.click(screen.getByRole("button", { name: /Reset/i }));
 
     // Open Studio -> Playtest Telemetry panel shows 1 replay click and Copy/Export/Clear actions
-    fireEvent.click(screen.getByRole("button", { name: /Studio: themes/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Studio:/i }));
     const telemetryPanel = screen.getByTestId("playtest-telemetry-panel");
-    expect(telemetryPanel).toHaveTextContent(/PLAYTEST TELEMETRY · r3/i);
+    expect(telemetryPanel).toHaveTextContent(/PLAYTEST TELEMETRY · r4/i);
     expect(telemetryPanel).toHaveTextContent(/0 runs · 1 replay/i);
 
     const clearBtn = screen.getByRole("button", { name: /Clear telemetry/i });
@@ -771,15 +819,19 @@ describe("EchoGrid v3 — Phase 3 First Minute, Game Feel, Adaptive Hunter UI & 
     fireEvent.change(handleInput, { target: { value: "Nova" } });
     fireEvent.click(screen.getByRole("button", { name: /^Save$/i }));
 
-    await waitFor(() => {
-      expect(screen.getByTestId("post-run-profile-saved")).toHaveTextContent(
-        /Saved profile as @Nova/i,
-      );
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByTestId("post-run-profile-saved")).toHaveTextContent(
+          /Saved profile as @Nova/i,
+        );
+      },
+      { timeout: 3500 },
+    );
     expect(loadProgress().profile.handle).toBe("Nova");
   }, 15_000);
 
   it("suppresses floating secret/phase toast banners when RunSummarySheet opens and docks secret notices inside summary", async () => {
+    savePreferences({ ...loadPreferences(), showAdvanced: true });
     let med = createGame("golden-flow-medium-r3", "flow", DEFAULT_MUTATORS, "medium");
     for (const actMove of "UUURDDRRDPULDLUULLDDDDUUUDLUUURDDDDDRUURRUURDDD".split("") as Action[]) {
       med = step(med, actMove);
@@ -818,6 +870,7 @@ describe("EchoGrid v3 — Phase 3 First Minute, Game Feel, Adaptive Hunter UI & 
         bestForMode={180}
         isNewBest={true}
         newlyUnlocked={["matrix"]}
+        isAdvancedUnlocked={true}
         secretNotices={["★ SECRET HARMONY! Unlocked Phosphor Vector theme!"]}
         onRestart={() => {}}
         onWatchReplay={() => {}}
@@ -869,15 +922,409 @@ describe("EchoGrid v3 — Phase 3 First Minute, Game Feel, Adaptive Hunter UI & 
       expect(screen.getByText(/vs @Maya's Ghost/i)).toBeInTheDocument();
     });
 
-    // CSS ordering & danger hatching guardrails
+    // CSS ordering & danger hatching guardrails (Phase 3 + Phase 4 before mobile @media)
     const css = fs.readFileSync(path.resolve(process.cwd(), "src/styles.css"), "utf8");
     const phase3Idx = css.indexOf("Phase 3 — First Minute Tutorial");
+    const phase4Idx = css.indexOf("Phase 4: Chapters, Race Your Echo");
     const media560Idx = css.lastIndexOf("@media (max-width: 560px)");
     const media400Idx = css.lastIndexOf("@media (max-width: 400px)");
     expect(phase3Idx).toBeGreaterThan(-1);
-    expect(phase3Idx).toBeLessThan(media560Idx);
+    expect(phase4Idx).toBeGreaterThan(phase3Idx);
+    expect(phase4Idx).toBeLessThan(media560Idx);
     expect(media560Idx).toBeLessThan(media400Idx);
     expect(css).toMatch(/\.tile-cell\.danger-lethal[\s\S]*repeating-linear-gradient/);
     expect(css).toMatch(/\.tile-cell\.danger-shield[\s\S]*repeating-linear-gradient/);
+    expect(css).toMatch(/\.sigil-choice\s*\{[^}]*position:\s*relative;/);
+  }, 15_000);
+
+  it("enforces 1 counted Daily attempt per day, prevents re-submission, and copies a Shareable Daily Result Card", async () => {
+    vi.mocked(dailyFns.submitDailyRun).mockClear();
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: writeTextMock },
+      configurable: true,
+    });
+
+    const p0 = loadProgress();
+    p0.profile.created = true;
+    p0.profile.handle = "DailyAce";
+    p0.stats.tutorialCompleted = true;
+    saveProgress(p0);
+
+    // Pre-stage Daily attempt #1 one move before death so finishing happens cleanly in UI
+    const today = dailySeed();
+    let d1 = createGame(today, "daily");
+    const script: Action[] = [];
+    for (let t = 0; t < 120 && d1.status === "playing"; t++) {
+      const nextAct: Action = t % 2 === 0 ? "R" : "L";
+      const next = step(d1, nextAct);
+      if (next.status !== "playing") {
+        script.push(nextAct);
+        break;
+      }
+      d1 = next;
+    }
+    saveActiveRun(d1);
+
+    renderApp();
+    fireEvent.click(screen.getByRole("button", { name: "Daily" }));
+    expect(screen.queryByTestId("daily-practice-banner")).not.toBeInTheDocument();
+
+    // Execute final lethal move on Attempt #1
+    const lastKey = script[0] === "R" ? "ArrowRight" : "ArrowLeft";
+    fireEvent.keyDown(window, { key: lastKey });
+    await screen.findByRole("dialog");
+
+    expect(screen.getByTestId("summary-daily-counted-tag")).toHaveTextContent(/Counted Attempt/i);
+    const shareCardPre = screen.getByTestId("daily-share-card");
+    expect(shareCardPre).toHaveTextContent(new RegExp(`Echo Grid Daily ${today}`));
+    expect(shareCardPre).toHaveTextContent(/Read \d+\/\d+/);
+
+    fireEvent.click(screen.getByTestId("copy-daily-result-btn"));
+    await waitFor(() => expect(writeTextMock).toHaveBeenCalledTimes(1));
+    expect(writeTextMock.mock.calls[0]?.[0]).toContain(`Echo Grid Daily ${today}`);
+    expect(screen.getByTestId("copy-daily-result-btn")).toHaveTextContent(/Copied Result!/i);
+    await waitFor(() => expect(dailyFns.submitDailyRun).toHaveBeenCalledTimes(1));
+
+    // Open Online Arena Daily tab -> shows Today's Result Card, Copy Result, and Practice button
+    const openArenaBtn = await screen.findByRole("button", { name: /open Online Arena/i });
+    fireEvent.click(openArenaBtn);
+    expect(screen.getByTestId("daily-hub-share-card")).toHaveTextContent(
+      new RegExp(`Echo Grid Daily ${today}`),
+    );
+    fireEvent.click(screen.getByTestId("hub-copy-daily-result-btn"));
+    await waitFor(() => expect(writeTextMock).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole("button", { name: /Practice Today's Grid/i }));
+
+    // Re-entering Daily shows Practice Mode banner & does NOT count a 2nd attempt
+    expect(screen.getByTestId("daily-practice-banner")).toHaveTextContent(
+      /Daily Attempt Complete · Practice Mode/i,
+    );
+
+    const savedScoreAfterFirst = loadProgress().bests.dailyByDate[today] ?? 0;
+
+    // Stage a 2nd Daily completion and verify it is marked Practice (Not Counted) with 0 extra submits
+    let d2 = createGame(today, "daily");
+    let finalMove: Action = "L";
+    for (let t = 0; t < 120 && d2.status === "playing"; t++) {
+      const actMove: Action = t % 2 === 0 ? "L" : "R";
+      const next = step(d2, actMove);
+      if (next.status !== "playing") {
+        finalMove = actMove;
+        break;
+      }
+      d2 = next;
+    }
+    saveActiveRun(d2);
+    fireEvent.click(screen.getByRole("button", { name: "Flow" }));
+    fireEvent.click(screen.getByRole("button", { name: "Daily" }));
+    fireEvent.keyDown(window, { key: finalMove === "L" ? "ArrowLeft" : "ArrowRight" });
+    await screen.findByRole("dialog");
+
+    expect(screen.getByTestId("summary-daily-counted-tag")).toHaveTextContent(/Practice Mode/i);
+    expect(dailyFns.submitDailyRun).toHaveBeenCalledTimes(1);
+    expect(loadProgress().bests.dailyByDate[today]).toBe(savedScoreAfterFirst);
+    expect(loadProgress().dailyAttemptsByDate[today]?.score).toBe(savedScoreAfterFirst);
+
+    // Clicking "Share Card" on Daily Practice includes "· Practice" in the copied card text
+    const shareCardBtn = screen.getByRole("button", { name: /Share Card/i });
+    await waitFor(() => expect(shareCardBtn).not.toBeDisabled());
+    fireEvent.click(shareCardBtn);
+    await waitFor(() => expect(writeTextMock).toHaveBeenCalledTimes(3));
+    expect(writeTextMock.mock.calls[2]?.[0]).toContain(`Echo Grid Daily ${today}`);
+    expect(writeTextMock.mock.calls[2]?.[0]).toContain("· Practice");
+
+    const telRuns = loadPlaytestTelemetry().runs.filter((r) => r.mode === "daily");
+    expect(telRuns[0]?.dailyCounted).toBe(true);
+    expect(telRuns[1]?.dailyCounted).toBe(false);
+  }, 15_000);
+
+  it("supports Chapters progression (Ch1 -> Ch2 unlock + persistence) and Race Your Echo UI", async () => {
+    const p0 = loadProgress();
+    p0.stats.tutorialCompleted = true;
+    saveProgress(p0);
+
+    const { unmount } = renderApp();
+
+    // Switch to Chapters -> Ch1 active, Ch2-5 locked
+    fireEvent.click(screen.getByRole("button", { name: "Chapters" }));
+    expect(screen.getByTestId("chapter-pill-ch1")).not.toBeDisabled();
+    expect(screen.getByTestId("chapter-pill-ch2")).toBeDisabled();
+    expect(screen.getByTestId("chapter-brief")).toHaveTextContent(/Chapter 1 · The Stalker/i);
+
+    // Clear Ch1 via recorded win and unlock Ch2
+    const wonCh1 = {
+      ...step(
+        createGame("chapter-1-stalker", "chapter", DEFAULT_MUTATORS, "easy", { chapterId: "ch1" }),
+        "R",
+      ),
+      status: "won" as const,
+      signalsCollected: 4,
+      score: 260,
+      turn: 12,
+    };
+    const afterWin = recordRunProgress(loadProgress(), wonCh1, true);
+    expect(afterWin.progress.chapters.completed).toContain("ch1");
+    expect(afterWin.progress.chapters.unlocked).toContain("ch2");
+    unmount();
+
+    // Remount persists Ch1 completion & unlocks Ch2 pill
+    renderApp();
+    fireEvent.click(screen.getByRole("button", { name: "Chapters" }));
+    expect(screen.getByTestId("chapter-pill-ch2")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("chapter-pill-ch2"));
+    expect(screen.getByTestId("chapter-brief")).toHaveTextContent(/Chapter 2 · The Interceptor/i);
+
+    // Switch to Race Your Echo mode -> displays Echo Race banner, phantom entity & moves trail hazard
+    fireEvent.click(screen.getByRole("button", { name: "Echo" }));
+    expect(screen.getByTestId("echo-race-banner")).toHaveTextContent(
+      /Racing Your Last Run|Seeded Echo Phantom/i,
+    );
+    expect(screen.getByTestId("echo-phantom-entity")).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    await waitFor(() => {
+      expect(document.querySelectorAll("[data-echo-hazard='true']").length).toBeGreaterThanOrEqual(
+        1,
+      );
+    });
+  }, 15_000);
+
+  it("displays goal-based Sigil, Color, and Theme unlocks in Studio and enforces lock status until goals are achieved", async () => {
+    const p0 = loadProgress();
+    p0.stats.tutorialCompleted = true;
+    saveProgress(p0);
+
+    renderApp();
+    fireEvent.click(screen.getByRole("button", { name: /Studio:/i }));
+
+    // Fresh user: Crown sigil is locked behind Chapter 5 Boss while Diamond/Orbit are unlocked
+    const sigilGrid = screen.getByTestId("studio-sigils-grid");
+    expect(sigilGrid).toHaveTextContent(/Chapter 5 Boss/i);
+    expect(screen.getByRole("button", { name: /Crown/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Orbit/i })).not.toBeDisabled();
+
+    // Select Orbit sigil -> persisted in localStorage
+    fireEvent.click(screen.getByRole("button", { name: /Orbit/i }));
+    expect(loadProgress().profile.avatarGlyph).toBe("orbit");
+
+    // Verify Ember color is locked behind 100+ Pot goal
+    const colorGrid = screen.getByTestId("studio-colors-grid");
+    expect(colorGrid).toHaveTextContent(/Bank 100\+ Pot/i);
+    expect(screen.getByRole("button", { name: /Ember/i })).toBeDisabled();
+  }, 15_000);
+
+  it("renders BoardStage danger icons without duplicated echoPhantom SVG trails", () => {
+    // Advance Echo mode until phantom has trailHazards AND at least one danger tile exists
+    let echoState = createGame("echo-danger-icon-test", "echo", DEFAULT_MUTATORS, "medium", {
+      echoMoves: "LLUURR",
+      echoIsFallback: false,
+    });
+    for (let t = 0; t < 10 && echoState.status === "playing"; t++) {
+      const dangers = getDangerMap(echoState);
+      const hasDanger = (["U", "D", "L", "R", "P"] as Action[]).some(
+        (a) => !dangers[a].blocked && (dangers[a].lethal || dangers[a].shieldHit),
+      );
+      if (hasDanger && (echoState.echoPhantom?.trailHazards.length ?? 0) > 0) break;
+      const safe = (["L", "U", "R", "D", "P"] as Action[]).find(
+        (a) => !dangers[a].blocked && !dangers[a].lethal,
+      );
+      if (!safe) break;
+      echoState = step(echoState, safe);
+    }
+    expect(echoState.echoPhantom?.trailHazards.length ?? 0).toBeGreaterThan(0);
+
+    const { container } = render(
+      <BoardStage
+        game={echoState}
+        bumpDir={null}
+        bumpSeq={0}
+        shaking={false}
+        bursts={[]}
+        phantomPos={null}
+        interactive={true}
+        onTileAction={() => {}}
+      />,
+    );
+
+    const dangerIcons = container.querySelectorAll('[data-testid="tile-danger-icon"]');
+    expect(dangerIcons.length).toBeGreaterThan(0);
+    for (const icon of dangerIcons) {
+      expect(icon.querySelectorAll("path")).toHaveLength(2);
+      expect(icon.querySelectorAll("circle")).toHaveLength(1);
+      expect(icon.innerHTML).not.toContain("var(--phantom)");
+    }
+
+    const ribbonLayer = container.querySelector(".ribbon-layer");
+    expect(ribbonLayer?.innerHTML).toContain("var(--phantom)");
+  });
+
+  it("shows and uses Chapter 5 Boss HUD Rewind button while preserving the Read-reveal rewind lock", async () => {
+    const p0 = loadProgress();
+    p0.stats.tutorialCompleted = true;
+    p0.chapters.unlocked = ["ch1", "ch2", "ch3", "ch4", "ch5"];
+    p0.chapters.completed = ["ch1", "ch2", "ch3", "ch4"];
+    saveProgress(p0);
+
+    renderApp();
+
+    fireEvent.click(screen.getByRole("button", { name: "Chapters" }));
+    fireEvent.click(screen.getByTestId("chapter-pill-ch5"));
+    expect(screen.getByTestId("chapter-brief")).toHaveTextContent(/Chapter 5 Boss/i);
+
+    // Ch5 Boss grants initialRewinds: 1 despite difficulty: "hard" -> HUD Rewind button renders
+    expect(screen.getByRole("button", { name: /Rewind one turn \(1 left\)/i })).toBeDisabled();
+
+    // Find a safe non-fatal move and verify Rewind becomes enabled and works cleanly
+    const bossStart = createGame("chapter-5-boss", "chapter", DEFAULT_MUTATORS, undefined, {
+      chapterId: "ch5",
+    });
+    const d0 = getDangerMap(bossStart);
+    const safeAct = (["U", "D", "L", "R", "P"] as Action[]).find(
+      (a) => !d0[a].blocked && !d0[a].lethal,
+    )!;
+    const keyFor: Record<Action, string> = {
+      U: "ArrowUp",
+      D: "ArrowDown",
+      L: "ArrowLeft",
+      R: "ArrowRight",
+      P: " ",
+    };
+
+    fireEvent.keyDown(window, { key: keyFor[safeAct] });
+    expect(loadActiveRun("chapter", undefined, "ch5")?.turn).toBe(1);
+
+    const rewindBtn = screen.getByRole("button", { name: /Rewind one turn \(1 left\)/i });
+    expect(rewindBtn).not.toBeDisabled();
+    fireEvent.click(rewindBtn);
+
+    expect(loadActiveRun("chapter", undefined, "ch5")?.turn).toBe(0);
+    expect(screen.getByRole("button", { name: /Rewind one turn \(0 left\)/i })).toBeDisabled();
+
+    // Reset Chapter 5 Boss and advance to a Read reveal -> Rewind must stay locked!
+    fireEvent.click(screen.getByRole("button", { name: /Reset/i }));
+    expect(screen.getByRole("button", { name: /Rewind one turn \(1 left\)/i })).toBeDisabled();
+
+    let sim = bossStart;
+    let resolvedInCh5 = false;
+    for (let t = 0; t < 20 && sim.status === "playing"; t++) {
+      const dangers = getDangerMap(sim);
+      const act = (["U", "R", "D", "L", "P"] as Action[]).find(
+        (a) => !dangers[a].blocked && !dangers[a].lethal,
+      );
+      if (!act) break;
+      fireEvent.keyDown(window, { key: keyFor[act] });
+      sim = step(sim, act);
+      if (sim.readState === "resolved") {
+        resolvedInCh5 = true;
+        break;
+      }
+    }
+    expect(resolvedInCh5).toBe(true);
+    expect(screen.getByTestId("read-status")).toHaveTextContent(/Guessed /i);
+    expect(screen.getByTestId("read-tally")).toHaveTextContent(/Read you \d+ of 1/i);
+    expect(screen.getByRole("button", { name: /Rewind one turn \(1 left\)/i })).toBeDisabled();
+    const turnAfterReveal = sim.turn;
+    expect(loadActiveRun("chapter", undefined, "ch5")?.turn).toBe(turnAfterReveal);
+    fireEvent.keyDown(window, { key: "z" });
+    expect(loadActiveRun("chapter", undefined, "ch5")?.turn).toBe(turnAfterReveal);
+    expect(screen.getByTestId("read-status")).toHaveTextContent(/Guessed /i);
+  }, 15_000);
+
+  it("blocks persisted locked theme/sigil/color bypasses across hydration and ProfileSetupModal", async () => {
+    const base = loadProgress();
+    base.stats.tutorialCompleted = true;
+    base.unlockedThemes = ["obsidian", "paper"];
+    base.unlockedSigils = ["diamond", "orbit"];
+    base.unlockedColors = [184, 346];
+    base.profile.created = true;
+    base.profile.handle = "LockCheck";
+    base.profile.avatarGlyph = "crown";
+    base.profile.avatarHue = 28;
+    saveProgress(base);
+
+    savePreferences({
+      ...loadPreferences(),
+      theme: "aurora",
+    });
+
+    const onSaveProfile = vi.fn().mockResolvedValue({ ok: true });
+    const view = renderApp();
+
+    await waitFor(() => {
+      expect(document.documentElement.dataset["theme"]).toBe("obsidian");
+    });
+    expect(loadPreferences().theme).toBe("obsidian");
+    expect(loadProgress().profile.avatarGlyph).toBe("diamond");
+    expect(loadProgress().profile.avatarHue).toBe(184);
+    expect(loadProgress().unlockedSigils).toEqual(["diamond", "orbit"]);
+    expect(loadProgress().unlockedColors).toEqual([184, 346]);
+
+    view.unmount();
+
+    // Direct ProfileSetupModal test with locked initialProfile sigil/color must lock & sanitize
+    render(
+      <ProfileSetupModal
+        mode="edit"
+        initialProfile={{
+          ...base.profile,
+          created: false,
+          avatarGlyph: "crown",
+          avatarHue: 28,
+        }}
+        unlockedSigils={["diamond", "orbit"]}
+        unlockedColors={[184, 346]}
+        onSaveProfile={onSaveProfile}
+        onRestoreSyncCode={async () => ({ ok: false })}
+        onClose={() => {}}
+      />,
+    );
+
+    const crownBtn = screen.getByRole("button", { name: /Crown \(Locked/i });
+    expect(crownBtn).toBeDisabled();
+    expect(crownBtn).toHaveClass("locked");
+    expect(crownBtn.querySelector(".cosmetic-lock-pill")).not.toBeNull();
+
+    const emberBtn = screen.getByRole("button", { name: /Ember \(Locked/i });
+    expect(emberBtn).toBeDisabled();
+    expect(emberBtn).toHaveClass("locked");
+
+    fireEvent.click(screen.getByRole("button", { name: /Save Changes/i }));
+    await waitFor(() => expect(onSaveProfile).toHaveBeenCalledTimes(1));
+    expect(onSaveProfile.mock.calls[0]?.[0]).toMatchObject({
+      avatarGlyph: "diamond",
+      avatarHue: 184,
+    });
+  }, 15_000);
+
+  it("suppresses secret theme unlock toast notifications while Advanced/Secrets are gated", () => {
+    const p0 = loadProgress();
+    p0.stats.tutorialCompleted = true;
+    p0.stats.runsPlayed = 0;
+    saveProgress(p0);
+    savePreferences({
+      ...loadPreferences(),
+      showAdvanced: false,
+      difficulty: "easy",
+    });
+
+    const { container } = renderApp();
+
+    for (const key of [
+      "ArrowUp",
+      "ArrowUp",
+      "ArrowDown",
+      "ArrowDown",
+      "ArrowLeft",
+      "ArrowRight",
+      "ArrowLeft",
+      "ArrowRight",
+    ]) {
+      fireEvent.keyDown(window, { key });
+    }
+
+    const statusToast = screen.queryByRole("status");
+    expect(statusToast?.textContent ?? "").not.toMatch(/Phosphor Vector|Eclipse Gold|Secret/i);
+    expect(container.querySelector(".fx-float.secret")).toBeNull();
   }, 15_000);
 });

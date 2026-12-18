@@ -3,9 +3,14 @@ import { Brain, Play, Shield, Sparkles, Swords, Waves, X } from "lucide-react";
 type GuideModalProps = {
   onClose: () => void;
   onReplayTutorial?: () => void;
+  isAdvancedUnlocked?: boolean;
 };
 
-export function GuideModal({ onClose, onReplayTutorial }: GuideModalProps) {
+export function GuideModal({
+  onClose,
+  onReplayTutorial,
+  isAdvancedUnlocked = false,
+}: GuideModalProps) {
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <section
@@ -91,16 +96,18 @@ export function GuideModal({ onClose, onReplayTutorial }: GuideModalProps) {
             </div>
           </div>
 
-          <div className="option-row">
-            <Shield size={20} color="var(--muted)" style={{ flexShrink: 0 }} />
-            <div>
-              <div style={{ fontWeight: 700, fontSize: 14 }}>Hidden Secrets</div>
-              <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2, lineHeight: 1.5 }}>
-                Five Easter eggs still hide inside the grid — experiment with stillness, corners,
-                close grazes, and classic sequences to unlock secret themes.
+          {isAdvancedUnlocked && (
+            <div className="option-row">
+              <Shield size={20} color="var(--muted)" style={{ flexShrink: 0 }} />
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 14 }}>Hidden Secrets</div>
+                <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2, lineHeight: 1.5 }}>
+                  Five Easter eggs still hide inside the grid — experiment with stillness, corners,
+                  close grazes, and classic sequences to unlock secret themes.
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </div>
 
         <div className="cta-grid">

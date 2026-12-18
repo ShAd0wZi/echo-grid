@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   CalendarDays,
   Check,
+  Copy,
   Database,
   Film,
   Flame,
@@ -17,6 +18,7 @@ import {
 } from "lucide-react";
 import { dailyNumber, RULES_VERSION } from "../engine/echoGrid";
 import { ARCHETYPE_META } from "../engine/playerModel";
+import type { DailyAttemptRecord } from "../engine/storage";
 import type {
   OnlineAdaptiveEntry,
   OnlineConnectionStatus,
@@ -32,6 +34,9 @@ type OnlineHubModalProps = {
   seed: string;
   myProfile: OnlinePlayerProfile;
   hasCreatedProfile: boolean;
+  isAdvancedUnlocked?: boolean;
+  dailyAttemptToday?: DailyAttemptRecord | null;
+  dailyShareCard?: string | null;
   streakCurrent: number;
   streakBest: number;
   streakHistory: string[];
@@ -51,6 +56,7 @@ type OnlineHubModalProps = {
   onWatchAdaptiveRun: (entry: OnlineAdaptiveEntry) => void;
   onWatchDailyEntry: (entry: DailyEntry) => void;
   onRaceDailyEntry: (entry: DailyEntry) => void;
+  onCopyDailyResult?: (cardText: string) => Promise<boolean>;
   onShareInviteLink: () => Promise<boolean>;
   onOpenProfileSetup: () => void;
   onPlayDaily: () => void;
@@ -72,6 +78,9 @@ export function OnlineHubModal({
   seed,
   myProfile,
   hasCreatedProfile,
+  isAdvancedUnlocked = false,
+  dailyAttemptToday = null,
+  dailyShareCard = null,
   streakCurrent,
   streakBest,
   streakHistory,
@@ -91,6 +100,7 @@ export function OnlineHubModal({
   onWatchAdaptiveRun,
   onWatchDailyEntry,
   onRaceDailyEntry,
+  onCopyDailyResult,
   onShareInviteLink,
   onOpenProfileSetup,
   onPlayDaily,
@@ -98,6 +108,7 @@ export function OnlineHubModal({
 }: OnlineHubModalProps) {
   const [tab, setTab] = useState<HubTab>(initialTab);
   const [copiedInvite, setCopiedInvite] = useState(false);
+  const [copiedDailyCard, setCopiedDailyCard] = useState(false);
 
   const days = lastSevenUtcDates(seed);
   const doneSet = new Set(streakHistory);
@@ -280,8 +291,10 @@ export function OnlineHubModal({
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ fontWeight: 700, fontSize: 13 }}>Mirror Duel · Your Own Ghost</div>
                 <div style={{ fontSize: 11, color: "var(--muted)" }}>
-                  {ARCHETYPE_META[myProfile.brain.archetype]?.name ?? "Fresh Signal"} · Lv.
-                  {myProfile.ghostLevel} · Target {Math.max(120, myProfile.bestAdaptiveScore)} pts
+                  {isAdvancedUnlocked
+                    ? `${ARCHETYPE_META[myProfile.brain.archetype]?.name ?? "Fresh Signal"} · Lv.${myProfile.ghostLevel} · `
+                    : ""}
+                  Target {Math.max(120, myProfile.bestAdaptiveScore)} pts
                 </div>
               </div>
               <button
@@ -316,12 +329,14 @@ export function OnlineHubModal({
                       <div style={{ minWidth: 0, flex: 1, textAlign: "left" }}>
                         <div className="rival-name-row">
                           <strong>@{player.handle}</strong>
-                          <span className="ghost-lv-pill sm">Lv.{player.ghostLevel}</span>
+                          {isAdvancedUnlocked && (
+                            <span className="ghost-lv-pill sm">Lv.{player.ghostLevel}</span>
+                          )}
                           {player.isCurrentUser && <span className="you-pill">YOU</span>}
                         </div>
                         <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 2 }}>
-                          {arch.shortName} · {player.bestAdaptiveScore} pts · {player.ghostWins}W–
-                          {player.ghostLosses}L
+                          {isAdvancedUnlocked ? `${arch.shortName} · ` : ""}
+                          {player.bestAdaptiveScore} pts · {player.ghostWins}W–{player.ghostLosses}L
                         </div>
                       </div>
                     </button>
@@ -484,9 +499,38 @@ export function OnlineHubModal({
                 })}
               </div>
               <div style={{ fontSize: 11, color: "var(--muted)" }}>
-                Same UTC seed for everyone · Ghosts adapt live to your moves · 1-day grace streak
+                Same UTC gems for everyone · 1 counted attempt per day · 1-day grace streak
               </div>
             </div>
+
+            {dailyAttemptToday && dailyShareCard && (
+              <div className="daily-share-card-box" data-testid="daily-hub-share-box">
+                <div className="daily-share-card-head">
+                  <span className="field-label">DAILY ATTEMPT COMPLETE · PRACTICE MODE</span>
+                  <span className="daily-counted-tag">
+                    {dailyAttemptToday.score.toLocaleString()} pts locked
+                  </span>
+                </div>
+                <pre className="daily-share-card-pre" data-testid="daily-hub-share-card">
+                  {dailyShareCard}
+                </pre>
+                <button
+                  type="button"
+                  className="secondary-cta"
+                  data-testid="hub-copy-daily-result-btn"
+                  onClick={async () => {
+                    const ok = onCopyDailyResult ? await onCopyDailyResult(dailyShareCard) : false;
+                    if (ok) {
+                      setCopiedDailyCard(true);
+                      window.setTimeout(() => setCopiedDailyCard(false), 1800);
+                    }
+                  }}
+                >
+                  {copiedDailyCard ? <Check size={15} /> : <Copy size={15} />}
+                  {copiedDailyCard ? "Copied Result!" : "Copy Result"}
+                </button>
+              </div>
+            )}
 
             <div className="rules-reset-banner" data-testid="daily-rules-version-banner">
               <strong>Rules v{RULES_VERSION} Fresh Rankings</strong>
@@ -578,7 +622,7 @@ export function OnlineHubModal({
               }}
             >
               <CalendarDays size={16} />
-              Play Today&apos;s Grid
+              {dailyAttemptToday ? "Practice Today's Grid" : "Play Today's Grid"}
             </button>
           </div>
         )}

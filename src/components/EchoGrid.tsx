@@ -13,11 +13,13 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Check,
   CircleHelp,
   Download,
   Film,
   Flame,
   Ghost,
+  Lock,
   Palette,
   Pause,
   Play,
@@ -32,6 +34,13 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import {
+  CHAPTERS,
+  getChapterById,
+  getChapterFromSeed,
+  getNextChapterId,
+  type ChapterId,
+} from "../engine/chapters";
 import {
   createGame,
   currentMaxEchoes,
@@ -69,6 +78,7 @@ import {
   buildShareCard,
   decodeReplayCode,
   encodeReplayCode,
+  formatDailyShareCard,
   type ReplayPayload,
 } from "../engine/replay";
 import {
@@ -87,18 +97,25 @@ import {
   clearPlaytestTelemetry,
   createAuthToken,
   createClientId,
+  COLOR_DEFINITIONS,
+  hasCompletedDailyToday,
   incrementPlaytestReplayClicks,
+  isAdvancedUnlocked,
   loadActiveRun,
   loadPlaytestTelemetry,
   loadPreferences,
   loadProgress,
+  markDailySubmittedOnline,
   markTutorialCompleted,
   recordPlaytestRun,
   recordRunProgress,
   recordSecretDiscovery,
+  sanitizeUnlockedTheme,
   saveActiveRun,
   savePreferences,
   saveProgress,
+  STARTER_COLORS,
+  STARTER_SIGILS,
   THEMES,
   type PlayerProgress,
   type PlaytestTelemetryStore,
@@ -162,9 +179,14 @@ const KEY_ACTION: Record<string, Action> = {
   " ": "P",
 };
 
-const MODES: readonly { id: Exclude<Mode, "rival">; label: string }[] = [
+const CORE_MODES: readonly { id: Exclude<Mode, "rival">; label: string }[] = [
   { id: "flow", label: "Flow" },
   { id: "daily", label: "Daily" },
+  { id: "chapter", label: "Chapters" },
+  { id: "echo", label: "Echo" },
+];
+
+const ADVANCED_MODES: readonly { id: Exclude<Mode, "rival">; label: string }[] = [
   { id: "zen", label: "Zen" },
   { id: "lab", label: "Lab" },
 ];
@@ -302,9 +324,11 @@ export function EchoGrid({
     ambientEnabled: false,
     hapticsEnabled: true,
     showDpad: false,
+    showAdvanced: false,
     handle: "",
   });
   const [progress, setProgress] = useState<PlayerProgress | null>(null);
+  const [activeChapterId, setActiveChapterId] = useState<ChapterId>("ch1");
 
   const [bumpDir, setBumpDir] = useState<Direction | null>(null);
   const [bumpSeq, setBumpSeq] = useState(0);
@@ -339,6 +363,9 @@ export function EchoGrid({
   const [summaryMeta, setSummaryMeta] = useState<{
     isNewBest: boolean;
     newlyUnlocked: ThemeId[];
+    newlyUnlockedSigils?: AvatarGlyph[];
+    newlyUnlockedColors?: number[];
+    dailyCounted?: boolean;
     secretNotices?: string[];
     insight?: RunInsight | null;
     dailyResult?: SubmitDailyResult;
@@ -353,6 +380,7 @@ export function EchoGrid({
   const undoStackRef = useRef<GameState[]>([]);
   const progressRef = useRef<PlayerProgress | null>(progress);
   const prefsRef = useRef<Preferences>(prefs);
+  const activeChapterIdRef = useRef<ChapterId>(activeChapterId);
   const dragOrigin = useRef<{ x: number; y: number; pointerId: number } | null>(null);
   const runCounter = useRef(0);
   const burstIdRef = useRef(1);
@@ -404,6 +432,9 @@ export function EchoGrid({
   useEffect(() => {
     prefsRef.current = prefs;
   }, [prefs]);
+  useEffect(() => {
+    activeChapterIdRef.current = activeChapterId;
+  }, [activeChapterId]);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -416,6 +447,7 @@ export function EchoGrid({
   }, []);
 
   const pushBurstsFromEvents = useCallback((events: StepEvent[]) => {
+    const allowSecrets = isAdvancedUnlocked(progressRef.current, prefsRef.current);
     const created: VisualBurst[] = [];
     const surgeExtra = events
       .filter((e): e is Extract<StepEvent, { type: "harmony_surge" }> => e.type === "harmony_surge")
@@ -503,7 +535,7 @@ export function EchoGrid({
                 : "OUTSMARTED",
           });
         }
-      } else if (evt.type === "secret") {
+      } else if (evt.type === "secret" && allowSecrets) {
         created.push({
           id: burstIdRef.current++,
           at: evt.at,
@@ -622,6 +654,8 @@ export function EchoGrid({
         difficulty?: Difficulty;
         keepGhost?: boolean;
         rival?: RivalProfile | null;
+        chapterId?: ChapterId;
+        echoMoves?: string;
       },
     ) => {
       clearTimeoutRef(summaryTimerRef);
@@ -640,24 +674,50 @@ export function EchoGrid({
       const utcDay = dailySeed();
       setToday(utcDay);
 
+      const resolvedChapterId =
+        targetMode === "chapter" ? (options?.chapterId ?? activeChapterIdRef.current) : undefined;
+      const chapterDef = resolvedChapterId ? getChapterById(resolvedChapterId) : null;
+      if (chapterDef) {
+        setActiveChapterId(chapterDef.id);
+      }
+
       const targetDiff =
-        targetMode === "rival" ? "medium" : (options?.difficulty ?? prefsRef.current.difficulty);
+        targetMode === "rival"
+          ? "medium"
+          : chapterDef
+            ? chapterDef.difficulty
+            : (options?.difficulty ?? prefsRef.current.difficulty);
       const seed =
         options?.seed ??
-        (targetMode === "daily"
-          ? utcDay
-          : targetMode === "flow"
-            ? `flow-${targetDiff}-r${RULES_VERSION}-${Date.now()}-${runCounter.current}`
-            : `${targetMode}-${Date.now()}-${runCounter.current}`);
+        (chapterDef
+          ? chapterDef.seed
+          : targetMode === "daily"
+            ? utcDay
+            : targetMode === "flow"
+              ? `flow-${targetDiff}-r${RULES_VERSION}-${Date.now()}-${runCounter.current}`
+              : targetMode === "echo"
+                ? `echo-r${RULES_VERSION}-${Date.now()}-${runCounter.current}`
+                : `${targetMode}-${Date.now()}-${runCounter.current}`);
       const mutators =
         targetMode === "lab"
           ? (options?.mutators ?? progressRef.current?.labMutators ?? DEFAULT_MUTATORS)
           : DEFAULT_MUTATORS;
 
+      const resolvedEchoMoves =
+        targetMode === "echo"
+          ? (options?.echoMoves ?? progressRef.current?.lastCompletedRun?.moves)
+          : undefined;
+
       const activeRival = options?.rival ?? (targetMode === "rival" ? gameRef.current.rival : null);
       const gameOpts: CreateGameOptions = {
         ...(progressRef.current?.brain ? { playerBrain: progressRef.current.brain } : {}),
         ...(activeRival ? { rival: activeRival } : {}),
+        ...(chapterDef ? { chapterId: chapterDef.id } : {}),
+        ...(targetMode === "echo"
+          ? resolvedEchoMoves
+            ? { echoMoves: resolvedEchoMoves, echoIsFallback: false }
+            : { echoIsFallback: true }
+          : {}),
       };
 
       const fresh = createGame(seed, targetMode, mutators, targetDiff, gameOpts);
@@ -736,13 +796,20 @@ export function EchoGrid({
       const syncCodeHash = await sha256Hex(currentProgress.profile.syncCode);
       const { level } = ghostLevelForBrain(currentProgress.brain);
 
+      const safeDraftGlyph = currentProgress.unlockedSigils.includes(draft.avatarGlyph)
+        ? draft.avatarGlyph
+        : (currentProgress.unlockedSigils[0] ?? STARTER_SIGILS[0] ?? "diamond");
+      const safeDraftHue = currentProgress.unlockedColors.includes(draft.avatarHue)
+        ? draft.avatarHue
+        : (currentProgress.unlockedColors[0] ?? STARTER_COLORS[0] ?? 184);
+
       const res = await saveOnlineProfile({
         data: {
           clientId: currentProgress.clientId,
           tokenHash,
           handle: draft.handle,
-          avatarGlyph: draft.avatarGlyph,
-          avatarHue: draft.avatarHue,
+          avatarGlyph: safeDraftGlyph,
+          avatarHue: safeDraftHue,
           bio: draft.bio,
           syncCodeHash,
           brain: currentProgress.brain,
@@ -773,8 +840,8 @@ export function EchoGrid({
         profile: {
           ...currentProgress.profile,
           handle: draft.handle,
-          avatarGlyph: draft.avatarGlyph,
-          avatarHue: draft.avatarHue,
+          avatarGlyph: safeDraftGlyph,
+          avatarHue: safeDraftHue,
           bio: draft.bio,
           created: true,
           guestSkipped: false,
@@ -829,10 +896,23 @@ export function EchoGrid({
 
     const loadedPrefs = loadPreferences();
     const loadedProgress = loadProgress();
-    setPrefs(loadedPrefs);
-    setDifficulty(loadedPrefs.difficulty);
+    const safeTheme = sanitizeUnlockedTheme(loadedPrefs.theme, loadedProgress.unlockedThemes);
+    const effectivePrefs =
+      safeTheme === loadedPrefs.theme ? loadedPrefs : { ...loadedPrefs, theme: safeTheme };
+    if (safeTheme !== loadedPrefs.theme) {
+      savePreferences(effectivePrefs);
+    }
+    setPrefs(effectivePrefs);
+    setDifficulty(effectivePrefs.difficulty);
     setProgress(loadedProgress);
     setTelemetry(loadPlaytestTelemetry());
+    const nextIncompleteChapter =
+      loadedProgress.chapters.unlocked.find(
+        (id) => !loadedProgress.chapters.completed.includes(id),
+      ) ??
+      loadedProgress.chapters.unlocked.at(-1) ??
+      "ch1";
+    setActiveChapterId(nextIncompleteChapter);
 
     const params = new URLSearchParams(window.location.search);
     const code = initialReplayCode ?? params.get("r");
@@ -856,12 +936,24 @@ export function EchoGrid({
     }
 
     if (decoded && decoded.rulesVersion === RULES_VERSION) {
+      const replayOpts: CreateGameOptions = {
+        ...(decoded.options ?? {}),
+        ...(decoded.echoMoves ? { echoMoves: decoded.echoMoves, echoIsFallback: false } : {}),
+      };
+      if (decoded.mode === "chapter") {
+        const ch = decoded.options?.chapterId ?? getChapterFromSeed(decoded.seed)?.id;
+        if (ch) {
+          replayOpts.chapterId = ch;
+          setActiveChapterId(ch);
+        }
+      }
       const timeline = buildReplayTimeline(
         decoded.seed,
         decoded.moves,
         decoded.mode,
         decoded.mutators,
         decoded.difficulty,
+        replayOpts,
       );
       const finalFrame = timeline.at(-1);
       if (finalFrame) {
@@ -869,7 +961,9 @@ export function EchoGrid({
         setTutorial(null);
         setMode(decoded.mode);
         setDifficulty(decoded.difficulty);
-        setGame(createGame(decoded.seed, decoded.mode, decoded.mutators, decoded.difficulty));
+        setGame(
+          createGame(decoded.seed, decoded.mode, decoded.mutators, decoded.difficulty, replayOpts),
+        );
         setGhostRace({
           handle: decoded.handle ?? "Friend",
           targetScore: finalFrame.score,
@@ -973,7 +1067,12 @@ export function EchoGrid({
   }, []);
 
   useEffect(() => {
-    document.documentElement.dataset["theme"] = prefs.theme;
+    const effectiveTheme = progress
+      ? sanitizeUnlockedTheme(prefs.theme, progress.unlockedThemes)
+      : prefs.theme === "paper"
+        ? "paper"
+        : "obsidian";
+    document.documentElement.dataset["theme"] = effectiveTheme;
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     if (themeMeta) {
       const colors: Record<ThemeId, string> = {
@@ -982,12 +1081,13 @@ export function EchoGrid({
         matcha: "#edf1e7",
         dusk: "#1c172b",
         porcelain: "#eff2f6",
+        aurora: "#0c111d",
         matrix: "#06110a",
         eclipse: "#0a0908",
       };
-      themeMeta.setAttribute("content", colors[prefs.theme]);
+      themeMeta.setAttribute("content", colors[effectiveTheme]);
     }
-  }, [prefs.theme]);
+  }, [prefs.theme, progress]);
 
   useEffect(() => {
     setAmbientPad(prefs.ambientEnabled && prefs.sfxEnabled);
@@ -1021,7 +1121,15 @@ export function EchoGrid({
   const updatePrefs = useCallback(
     (patch: Partial<Preferences>) => {
       setPrefs((prev) => {
-        const next = { ...prev, ...patch };
+        const safeTheme =
+          patch.theme !== undefined && progressRef.current
+            ? sanitizeUnlockedTheme(patch.theme, progressRef.current.unlockedThemes)
+            : patch.theme;
+        const next = {
+          ...prev,
+          ...patch,
+          ...(safeTheme !== undefined ? { theme: safeTheme } : {}),
+        };
         savePreferences(next);
         return next;
       });
@@ -1057,6 +1165,10 @@ export function EchoGrid({
 
     if (count === 7) {
       logoTapsRef.current = { count: 0, lastAt: 0 };
+      if (!isAdvancedUnlocked(progressRef.current, prefsRef.current)) {
+        showToast("Keep playing — advanced secrets unlock after Run 3.");
+        return;
+      }
       playSecretFanfare(prefsRef.current.soundscape, prefsRef.current.sfxEnabled);
       if (progressRef.current) {
         const { progress: updated } = recordSecretDiscovery(progressRef.current, "echo_whisper");
@@ -1089,17 +1201,68 @@ export function EchoGrid({
       setMode(nextMode);
 
       const lookupDiff = nextMode === "flow" ? prefsRef.current.difficulty : undefined;
-      const resumed = loadActiveRun(nextMode, lookupDiff);
+      const lookupChapter = nextMode === "chapter" ? activeChapterIdRef.current : undefined;
+      const resumed = loadActiveRun(nextMode, lookupDiff, lookupChapter);
       if (resumed) {
         setDifficulty(resumed.difficulty);
         gameRef.current = resumed;
         setGame(resumed);
         replaceUndoStack([]);
       } else {
-        startFreshRun(nextMode, { difficulty: prefsRef.current.difficulty });
+        startFreshRun(nextMode, {
+          difficulty: prefsRef.current.difficulty,
+          ...(nextMode === "chapter" ? { chapterId: activeChapterIdRef.current } : {}),
+        });
+      }
+
+      if (nextMode === "daily" && hasCompletedDailyToday(progressRef.current, dailySeed())) {
+        showToast("Daily Attempt Complete · Practice Mode");
+      } else if (nextMode === "echo" && !resumed) {
+        const lastRun = progressRef.current?.lastCompletedRun;
+        showToast(
+          lastRun
+            ? `Racing your last run (${lastRun.turns}t trail) — dodge your past self!`
+            : "Racing seeded Echo phantom — finish a run to race your own path!",
+        );
       }
     },
-    [clearPotFeedback, mode, replaceUndoStack, replay, startFreshRun],
+    [clearPotFeedback, mode, replaceUndoStack, replay, showToast, startFreshRun],
+  );
+
+  const switchChapter = useCallback(
+    (chapterId: ChapterId) => {
+      if (progressRef.current && !progressRef.current.chapters.unlocked.includes(chapterId)) {
+        showToast("Clear the previous chapter first to unlock this stage.");
+        return;
+      }
+      if (tutorialRef.current && progressRef.current) {
+        const updated = markTutorialCompleted(progressRef.current);
+        progressRef.current = updated;
+        setProgress(updated);
+      }
+      clearTimeoutRef(summaryTimerRef);
+      clearTimeoutRef(hitStopTimerRef);
+      clearPotFeedback();
+      tutorialRef.current = null;
+      setTutorial(null);
+      setHitStop(false);
+      setShowSummary(false);
+      setReplay(null);
+      setGhostRace(null);
+      setMode("chapter");
+      setActiveChapterId(chapterId);
+
+      const resumed = loadActiveRun("chapter", undefined, chapterId);
+      if (resumed) {
+        setDifficulty(resumed.difficulty);
+        gameRef.current = resumed;
+        setGame(resumed);
+        replaceUndoStack([]);
+      } else {
+        startFreshRun("chapter", { chapterId });
+      }
+    },
+    [clearPotFeedback, replaceUndoStack, showToast, startFreshRun],
   );
 
   const switchDifficulty = useCallback(
@@ -1137,7 +1300,7 @@ export function EchoGrid({
 
   // Sync finished run + evolved Playstyle Brain to Supabase
   const syncFinishedRunOnline = useCallback(
-    async (finishedGame: GameState, updatedProgress: PlayerProgress) => {
+    async (finishedGame: GameState, updatedProgress: PlayerProgress, dailyCounted = true) => {
       if (!updatedProgress.profile.created || finishedGame.turn === 0) return;
 
       try {
@@ -1169,7 +1332,10 @@ export function EchoGrid({
         });
 
         // 2. Submit mode-specific verified leaderboard / rival record
-        if (finishedGame.mode === "daily") {
+        const alreadySubmittedToday = Boolean(
+          activeProgress.dailyAttemptsByDate[finishedGame.seed]?.submittedOnline,
+        );
+        if (finishedGame.mode === "daily" && dailyCounted && !alreadySubmittedToday) {
           const res = await submitDailyRun({
             data: {
               seed: finishedGame.seed,
@@ -1183,8 +1349,13 @@ export function EchoGrid({
             },
           });
           if (res.accepted) {
+            const marked = markDailySubmittedOnline(activeProgress, finishedGame.seed);
+            setProgress(marked);
             setSummaryMeta((prev) => ({ ...prev, dailyResult: res }));
             void queryClient.invalidateQueries({ queryKey: ["daily-leaderboard"] });
+          } else if (res.reason?.includes("already recorded")) {
+            const marked = markDailySubmittedOnline(activeProgress, finishedGame.seed);
+            setProgress(marked);
           }
         } else if (finishedGame.mode === "flow") {
           const res = await submitAdaptiveRun({
@@ -1407,13 +1578,10 @@ export function EchoGrid({
         triggerShake();
       }
 
-      if (next.status === "dead") {
-        setTelemetry(recordPlaytestRun(next));
-      }
-
       const phaseEvt = next.lastEvents.find((e) => e.type === "phase_shift");
       const rivalEvt = next.lastEvents.find((e) => e.type === "rival_cracked");
       const secretEvt = next.lastEvents.find((e) => e.type === "secret");
+      const finished = next.status !== "playing";
 
       if (rivalEvt && rivalEvt.type === "rival_cracked") {
         playSecretFanfare(prefsRef.current.soundscape, prefsRef.current.sfxEnabled);
@@ -1423,20 +1591,34 @@ export function EchoGrid({
       }
 
       if (progressRef.current) {
-        const finished = next.status === "dead";
+        const allowSecretsBeforeRun = isAdvancedUnlocked(progressRef.current, prefsRef.current);
         const {
           progress: updated,
           newlyUnlocked,
+          newlyUnlockedSigils,
+          newlyUnlockedColors,
           isNewBest,
+          dailyCounted,
           insight,
         } = recordRunProgress(progressRef.current, next, finished);
         setProgress(updated);
 
+        if (finished) {
+          setTelemetry(
+            recordPlaytestRun(next, next.mode === "daily" ? { dailyCounted } : undefined),
+          );
+        }
+
+        const allowSecretsNow = isAdvancedUnlocked(updated, prefsRef.current);
+        const visibleNewlyUnlocked = newlyUnlocked.filter((id) => {
+          const def = THEMES.find((t) => t.id === id);
+          return def && (!def.secret || allowSecretsNow);
+        });
         const secretNotices: string[] = [];
-        if (secretEvt && secretEvt.type === "secret") {
-          const unlockedSecretTheme = newlyUnlocked[0]
-            ? THEMES.find((t) => t.id === newlyUnlocked[0])?.name
-            : null;
+        if (secretEvt && secretEvt.type === "secret" && allowSecretsBeforeRun) {
+          const unlockedSecretTheme =
+            newlyUnlocked.map((id) => THEMES.find((t) => t.id === id)).find((t) => t?.secret)
+              ?.name ?? null;
           const secretMsg = unlockedSecretTheme
             ? `★ ${secretEvt.title}! Unlocked ${unlockedSecretTheme} theme!`
             : `★ Secret found: ${secretEvt.title} (+${secretEvt.points})`;
@@ -1444,9 +1626,14 @@ export function EchoGrid({
           if (!finished) {
             showToast(secretMsg);
           }
-        } else if (newlyUnlocked.length > 0 && !finished) {
-          const themeName = THEMES.find((t) => t.id === newlyUnlocked[0])?.name ?? "New Theme";
+        } else if (visibleNewlyUnlocked.length > 0 && !finished) {
+          const themeName =
+            THEMES.find((t) => t.id === visibleNewlyUnlocked[0])?.name ?? "New Theme";
           showToast(`Unlocked ${themeName} theme in Studio!`);
+        } else if (newlyUnlockedColors.length > 0 && !finished) {
+          const colorName =
+            COLOR_DEFINITIONS.find((c) => c.hue === newlyUnlockedColors[0])?.name ?? "New Color";
+          showToast(`Unlocked ${colorName} color in Studio!`);
         } else if (phaseEvt && phaseEvt.type === "phase_shift" && !finished && !rivalEvt) {
           const desc =
             phaseEvt.phase === 2
@@ -1458,18 +1645,31 @@ export function EchoGrid({
         }
 
         if (finished) {
-          clearActiveRun(next.mode, next.difficulty);
-          setSummaryMeta({ isNewBest, newlyUnlocked, secretNotices, insight });
-          void syncFinishedRunOnline(next, updated);
+          clearActiveRun(next.mode, next.difficulty, next.chapterId);
+          setSummaryMeta({
+            isNewBest,
+            newlyUnlocked,
+            newlyUnlockedSigils,
+            newlyUnlockedColors,
+            dailyCounted,
+            secretNotices: allowSecretsNow ? secretNotices : [],
+            insight,
+          });
+          void syncFinishedRunOnline(next, updated, dailyCounted);
           clearTimeoutRef(summaryTimerRef);
-          summaryTimerRef.current = window.setTimeout(() => {
-            summaryTimerRef.current = null;
-            if (!mountedRef.current) return;
-            clearTimeoutRef(toastTimerRef);
-            setToast(null);
-            setShowSummary(true);
-          }, 450);
+          summaryTimerRef.current = window.setTimeout(
+            () => {
+              summaryTimerRef.current = null;
+              if (!mountedRef.current) return;
+              clearTimeoutRef(toastTimerRef);
+              setToast(null);
+              setShowSummary(true);
+            },
+            next.status === "won" ? 280 : 450,
+          );
         }
+      } else if (finished) {
+        setTelemetry(recordPlaytestRun(next));
       }
     },
     [
@@ -1607,6 +1807,13 @@ export function EchoGrid({
     const opts: CreateGameOptions = {
       playerBrain: stateToWatch.playerBrainSnapshot,
       ...(stateToWatch.rival ? { rival: stateToWatch.rival } : {}),
+      ...(stateToWatch.chapterId ? { chapterId: stateToWatch.chapterId } : {}),
+      ...(stateToWatch.echoPhantom
+        ? {
+            echoMoves: stateToWatch.echoPhantom.sourceMoves,
+            echoIsFallback: stateToWatch.echoPhantom.isFallback,
+          }
+        : {}),
     };
     const payload: ReplayPayload = {
       rulesVersion: stateToWatch.rulesVersion,
@@ -1615,6 +1822,7 @@ export function EchoGrid({
       seed: stateToWatch.seed,
       moves: stateToWatch.moves,
       mutators: stateToWatch.mutators,
+      ...(stateToWatch.echoPhantom ? { echoMoves: stateToWatch.echoPhantom.sourceMoves } : {}),
       options: opts,
       ...(progressRef.current?.profile.handle
         ? { handle: progressRef.current.profile.handle }
@@ -1768,6 +1976,7 @@ export function EchoGrid({
         seed: stateToShare.seed,
         moves: stateToShare.moves,
         mutators: stateToShare.mutators,
+        ...(stateToShare.echoPhantom ? { echoMoves: stateToShare.echoPhantom.sourceMoves } : {}),
         ...(myHandle ? { handle: myHandle } : {}),
       });
       return `${base}?r=${encodeURIComponent(code)}`;
@@ -1820,6 +2029,49 @@ export function EchoGrid({
     displayedGame.mutators.gridSize,
     displayedGame.signalsCollected,
     displayedGame.mode,
+    displayedGame.chapterId,
+  );
+
+  const advancedUnlocked = useMemo(() => isAdvancedUnlocked(progress, prefs), [progress, prefs]);
+
+  const visibleModes = useMemo(
+    () =>
+      advancedUnlocked
+        ? [...CORE_MODES, ...ADVANCED_MODES]
+        : [...CORE_MODES, ...ADVANCED_MODES.filter((entry) => entry.id === mode)],
+    [advancedUnlocked, mode],
+  );
+
+  const dailyAttemptToday = useMemo(
+    () => (progress ? (progress.dailyAttemptsByDate[today] ?? null) : null),
+    [progress, today],
+  );
+
+  const dailyShareCardHub = useMemo(() => {
+    if (!dailyAttemptToday || !progress) return null;
+    return formatDailyShareCard({
+      date: dailyAttemptToday.seed,
+      score: dailyAttemptToday.score,
+      gemsBanked: dailyAttemptToday.signals,
+      potBanked: dailyAttemptToday.potBanked,
+      readHits: dailyAttemptToday.readHits,
+      readAttempts: dailyAttemptToday.readAttempts,
+      turns: dailyAttemptToday.turns,
+      peakFlow: dailyAttemptToday.peakFlow,
+      grazes: dailyAttemptToday.grazes,
+      streak: progress.dailyStreak.current,
+      practice: false,
+    });
+  }, [dailyAttemptToday, progress]);
+
+  const activeChapterDef = useMemo(
+    () =>
+      displayedGame.mode === "chapter"
+        ? getChapterById(displayedGame.chapterId ?? activeChapterId)
+        : mode === "chapter"
+          ? getChapterById(activeChapterId)
+          : null,
+    [displayedGame.mode, displayedGame.chapterId, mode, activeChapterId],
   );
 
   const phantomPos = useMemo(() => {
@@ -1834,12 +2086,17 @@ export function EchoGrid({
     if (!progress) return 0;
     if (mode === "daily") return progress.bests.dailyByDate[today] ?? 0;
     if (mode === "lab") return progress.bests.lab;
+    if (mode === "chapter") return progress.chapters.bestByChapter[activeChapterId]?.score ?? 0;
+    if (mode === "echo") return progress.stats.bestEchoTurns;
     if (mode === "rival") return displayedGame.rival?.targetScore ?? progress.bests.flow;
     return progress.bests.flowByDifficulty[difficulty] ?? progress.bests.flow;
-  }, [progress, mode, today, difficulty, displayedGame.rival]);
+  }, [progress, mode, today, difficulty, activeChapterId, displayedGame.rival]);
 
   const whisper = useMemo(() => {
     if (replay || tutorial) return null;
+    if (displayedGame.status === "won") {
+      return "Chapter cleared! Continue to the next chapter or inspect your winning board.";
+    }
     if (displayedGame.status === "dead") {
       return "Inspect the final board — tap Summary or Again anytime.";
     }
@@ -1847,6 +2104,12 @@ export function EchoGrid({
       return displayedGame.rivalCracked
         ? `You beat @${displayedGame.rival.handle}'s Ghost! Keep climbing!`
         : `Break your habits to outplay @${displayedGame.rival.handle}'s Ghost Squad.`;
+    }
+    if (displayedGame.mode === "chapter" && activeChapterDef && displayedGame.turn < 3) {
+      return activeChapterDef.tip;
+    }
+    if (displayedGame.mode === "echo" && displayedGame.turn < 3) {
+      return "Dodge your Echo phantom and its glowing trail tiles while chasing signals!";
     }
     if (progress?.stats.onboardingCompleted) return null;
     if (displayedGame.turn === 0) {
@@ -1862,7 +2125,7 @@ export function EchoGrid({
       return "Ghosts learn your patterns & telegraph their next tile. Break your loop to juke them!";
     }
     return null;
-  }, [replay, tutorial, displayedGame, progress, upcoming.turnsUntil]);
+  }, [replay, tutorial, displayedGame, progress, upcoming.turnsUntil, activeChapterDef]);
 
   const visibleResDots = Math.min(7, displayedGame.resonanceGoal);
   const filledResDots = Math.min(
@@ -1901,8 +2164,11 @@ export function EchoGrid({
           <span className="brand-word">ECHO</span>
         </button>
 
-        <nav className="mode-pills" aria-label="Game mode">
-          {MODES.map((m) => (
+        <nav
+          className={`mode-pills ${visibleModes.length > 4 ? "expanded" : ""}`}
+          aria-label="Game mode"
+        >
+          {visibleModes.map((m) => (
             <button
               key={m.id}
               type="button"
@@ -1981,9 +2247,11 @@ export function EchoGrid({
           <button
             type="button"
             className="icon-btn"
-            aria-label="Studio: themes, sound, and lab"
-            title="Themes, Sound & Custom Lab"
-            onClick={() => setStudioTab(mode === "lab" ? "lab" : "themes")}
+            aria-label={
+              advancedUnlocked ? "Studio: themes, sound, and lab" : "Studio: themes and sound"
+            }
+            title={advancedUnlocked ? "Themes, Sound & Custom Lab" : "Themes, Cosmetics & Sound"}
+            onClick={() => setStudioTab(mode === "lab" && advancedUnlocked ? "lab" : "themes")}
           >
             <Palette size={18} />
           </button>
@@ -2124,11 +2392,15 @@ export function EchoGrid({
           </div>
         )}
 
-        {/* Inline Difficulty Switcher (Flow) & Phase Badge */}
+        {/* Inline Difficulty Switcher (Flow), Chapters Strip, Daily Practice / Echo Banners & Phase Badge */}
         {!replay &&
           !tutorial &&
           displayedGame.mode !== "rival" &&
-          (mode === "flow" || displayedGame.phase >= 2) && (
+          (mode === "flow" ||
+            mode === "chapter" ||
+            mode === "echo" ||
+            (mode === "daily" && Boolean(dailyAttemptToday)) ||
+            displayedGame.phase >= 2) && (
             <div className="sub-strip">
               {mode === "flow" ? (
                 <div className="diff-pills" role="group" aria-label="Difficulty">
@@ -2144,6 +2416,43 @@ export function EchoGrid({
                     </button>
                   ))}
                 </div>
+              ) : mode === "chapter" && progress ? (
+                <div className="chapter-strip" role="group" aria-label="Chapters">
+                  {CHAPTERS.map((ch) => {
+                    const unlocked = progress.chapters.unlocked.includes(ch.id);
+                    const completed = progress.chapters.completed.includes(ch.id);
+                    const active = activeChapterId === ch.id;
+                    return (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        data-testid={`chapter-pill-${ch.id}`}
+                        className={`chapter-pill ${active ? "active" : ""} ${completed ? "completed" : ""}`}
+                        disabled={!unlocked}
+                        title={
+                          unlocked
+                            ? `${ch.subtitle}: ${ch.title}`
+                            : `Clear Chapter ${ch.number - 1} to unlock`
+                        }
+                        onClick={() => switchChapter(ch.id)}
+                      >
+                        {!unlocked ? <Lock size={11} /> : completed ? <Check size={11} /> : null}
+                        Ch {ch.number}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : mode === "daily" && dailyAttemptToday ? (
+                <span className="practice-chip" data-testid="daily-practice-banner">
+                  Daily Attempt Complete · Practice Mode
+                </span>
+              ) : mode === "echo" && displayedGame.echoPhantom ? (
+                <span className="echo-mode-chip" data-testid="echo-race-banner">
+                  <Ghost size={12} />
+                  {displayedGame.echoPhantom.isFallback
+                    ? "Seeded Echo Phantom · Finish a run to race yours"
+                    : `Racing Your Last Run (${progress?.lastCompletedRun?.turns ?? displayedGame.echoPhantom.trajectory.length}t trail)`}
+                </span>
               ) : (
                 <span className="status-chip">
                   {DIFFICULTY_CONFIGS[displayedGame.difficulty].label}
@@ -2159,6 +2468,19 @@ export function EchoGrid({
             </div>
           )}
 
+        {!replay && !tutorial && mode === "chapter" && activeChapterDef && (
+          <div className="chapter-brief" data-testid="chapter-brief">
+            <span className="chapter-brief-title">
+              {activeChapterDef.subtitle} — {activeChapterDef.title}
+            </span>
+            <span className="chapter-brief-goal">
+              Goal: Collect{" "}
+              {Math.min(displayedGame.signalsCollected, activeChapterDef.targetSignals)}/
+              {activeChapterDef.targetSignals} signals
+            </span>
+          </div>
+        )}
+
         {/* Compact HUD Strip */}
         <div className="hud-strip">
           <div className="hud-score-block">
@@ -2166,12 +2488,16 @@ export function EchoGrid({
               {mode === "rival" && displayedGame.rival
                 ? `Target ${displayedGame.rival.targetScore}`
                 : mode === "daily"
-                  ? `Daily #${dailyNumber(today)}`
-                  : mode === "zen"
-                    ? "Zen Flow"
-                    : mode === "lab"
-                      ? `Lab ${displayedGame.mutators.gridSize}×${displayedGame.mutators.gridSize}`
-                      : "Score"}
+                  ? `Daily #${dailyNumber(today)}${dailyAttemptToday ? " · Practice" : ""}`
+                  : mode === "chapter" && activeChapterDef
+                    ? `Chapter ${activeChapterDef.number}/5`
+                    : mode === "echo"
+                      ? "Echo Race"
+                      : mode === "zen"
+                        ? "Zen Flow"
+                        : mode === "lab"
+                          ? `Lab ${displayedGame.mutators.gridSize}×${displayedGame.mutators.gridSize}`
+                          : "Score"}
             </span>
             <div className="hud-score-row">
               <strong
@@ -2287,7 +2613,11 @@ export function EchoGrid({
           <div className="hud-right">
             {displayedGame.mode !== "zen" &&
               !displayedGame.mutators.purist &&
-              DIFFICULTY_CONFIGS[displayedGame.difficulty].initialRewinds > 0 && (
+              (displayedGame.rewindsLeft > 0 ||
+                displayedGame.rewindsUsed > 0 ||
+                (displayedGame.mode === "chapter" && displayedGame.chapterId
+                  ? getChapterById(displayedGame.chapterId).initialRewinds > 0
+                  : DIFFICULTY_CONFIGS[displayedGame.difficulty].initialRewinds > 0)) && (
                 <button
                   type="button"
                   className="icon-btn"
@@ -2437,7 +2767,8 @@ export function EchoGrid({
           ) : (
             <div className="status-pills">
               <span className="status-chip">
-                {mode === "rival" ? "Target" : "Best"} <strong>{bestForMode}</strong>
+                {mode === "echo" ? "Best Trail" : mode === "rival" ? "Target" : "Best"}{" "}
+                <strong>{mode === "echo" ? `${bestForMode}t` : bestForMode}</strong>
               </span>
               <span className="status-chip" data-testid="game-turn">
                 Turn <strong>{displayedGame.turn}</strong>
@@ -2458,7 +2789,7 @@ export function EchoGrid({
           )}
 
           <div style={{ display: "inline-flex", gap: 6, flexShrink: 0 }}>
-            {displayedGame.status === "dead" && !replay ? (
+            {(displayedGame.status === "dead" || displayedGame.status === "won") && !replay ? (
               <>
                 <button
                   type="button"
@@ -2472,7 +2803,11 @@ export function EchoGrid({
                   className="quick-action-btn"
                   onClick={() => {
                     trackReplayClick();
-                    startFreshRun(mode, { difficulty, rival: game.rival });
+                    startFreshRun(mode, {
+                      difficulty,
+                      rival: game.rival,
+                      ...(mode === "chapter" ? { chapterId: activeChapterId } : {}),
+                    });
                   }}
                 >
                   <RotateCcw size={14} />
@@ -2493,7 +2828,11 @@ export function EchoGrid({
                       return;
                     }
                     trackReplayClick();
-                    startFreshRun(mode, { difficulty, rival: game.rival });
+                    startFreshRun(mode, {
+                      difficulty,
+                      rival: game.rival,
+                      ...(mode === "chapter" ? { chapterId: activeChapterId } : {}),
+                    });
                   }}
                 >
                   <RotateCcw size={14} />
@@ -2561,6 +2900,9 @@ export function EchoGrid({
           mode={profileSetupMode}
           initialProfile={progress.profile}
           pendingRivalHandle={pendingRivalHandle}
+          unlockedSigils={progress.unlockedSigils}
+          unlockedColors={progress.unlockedColors}
+          isAdvancedUnlocked={advancedUnlocked}
           onSaveProfile={async (draft) => {
             const res = await syncProfileToSupabase(progress, draft);
             if (!res.ok) {
@@ -2634,12 +2976,15 @@ export function EchoGrid({
             inspectedProfile.id === progress.profile.playerId ||
             inspectedProfile.id.startsWith("local-")
           }
+          isAdvancedUnlocked={advancedUnlocked}
+          progress={progress}
           syncCode={progress.profile.syncCode}
           onlineSynced={progress.profile.onlineSynced}
           challenges={challengesQuery.data?.challenges ?? []}
           loadingChallenges={challengesQuery.isLoading}
           telemetry={telemetry}
           onClearTelemetry={() => setTelemetry(clearPlaytestTelemetry())}
+          onToggleAdvanced={() => updatePrefs({ showAdvanced: !prefs.showAdvanced })}
           onChallengeGhost={startRivalChallenge}
           onShareGhostLink={(handle) => copyText(buildRivalInviteUrl(handle))}
           onEditProfile={() => {
@@ -2667,6 +3012,9 @@ export function EchoGrid({
           seed={today}
           myProfile={mySelfProfile}
           hasCreatedProfile={progress.profile.created}
+          isAdvancedUnlocked={advancedUnlocked}
+          dailyAttemptToday={dailyAttemptToday}
+          dailyShareCard={dailyShareCardHub}
           streakCurrent={progress.dailyStreak.current}
           streakBest={progress.dailyStreak.best}
           streakHistory={progress.dailyStreak.history}
@@ -2691,6 +3039,7 @@ export function EchoGrid({
           onWatchAdaptiveRun={watchAdaptiveEntry}
           onWatchDailyEntry={watchDailyEntry}
           onRaceDailyEntry={raceDailyEntry}
+          onCopyDailyResult={(cardText) => copyText(cardText)}
           onShareInviteLink={() =>
             copyText(
               progress.profile.handle
@@ -2709,12 +3058,43 @@ export function EchoGrid({
         <StudioDrawer
           initialTab={studioTab}
           prefs={prefs}
+          progress={progress}
           unlockedThemes={progress.unlockedThemes}
           discoveredSecrets={progress.discoveredSecrets}
           labMutators={progress.labMutators}
+          isAdvancedUnlocked={advancedUnlocked}
           telemetry={telemetry}
           onClearTelemetry={() => setTelemetry(clearPlaytestTelemetry())}
-          onUpdatePrefs={updatePrefs}
+          onUpdatePrefs={(patch) => {
+            updatePrefs(patch);
+            if (
+              patch.showAdvanced === false &&
+              progress.stats.runsPlayed < 3 &&
+              !progress.chapters.completed.includes("ch5") &&
+              (mode === "lab" || mode === "zen")
+            ) {
+              switchMode("flow");
+            }
+          }}
+          onSelectCosmetic={({ avatarGlyph, avatarHue }) => {
+            const safeGlyph =
+              avatarGlyph !== undefined && progress.unlockedSigils.includes(avatarGlyph)
+                ? avatarGlyph
+                : undefined;
+            const safeHue =
+              avatarHue !== undefined && progress.unlockedColors.includes(avatarHue)
+                ? avatarHue
+                : undefined;
+            if (safeGlyph === undefined && safeHue === undefined) return;
+            const nextProfile = {
+              ...progress.profile,
+              ...(safeGlyph !== undefined ? { avatarGlyph: safeGlyph } : {}),
+              ...(safeHue !== undefined ? { avatarHue: safeHue } : {}),
+            };
+            const updated: PlayerProgress = { ...progress, profile: nextProfile };
+            saveProgress(updated);
+            setProgress(updated);
+          }}
           onUpdateLab={(mutators) => {
             const updated: PlayerProgress = { ...progress, labMutators: mutators };
             setProgress(updated);
@@ -2726,23 +3106,48 @@ export function EchoGrid({
             saveProgress(updated);
             startFreshRun("lab", { mutators, difficulty: labDiff });
           }}
+          onLaunchZen={() => switchMode("zen")}
           onClose={() => setStudioTab(null)}
         />
       )}
 
       {showGuide && (
-        <GuideModal onClose={() => setShowGuide(false)} onReplayTutorial={startTutorial} />
+        <GuideModal
+          onClose={() => setShowGuide(false)}
+          onReplayTutorial={startTutorial}
+          isAdvancedUnlocked={advancedUnlocked}
+        />
       )}
 
       {/* Run Summary Sheet with Rival Verdict & AI Coach Insight */}
-      {showSummary && game.status === "dead" && (
+      {showSummary && (game.status === "dead" || game.status === "won") && (
         <RunSummarySheet
           game={game}
           bestForMode={bestForMode}
           isNewBest={summaryMeta.isNewBest}
           newlyUnlocked={summaryMeta.newlyUnlocked}
+          newlyUnlockedSigils={summaryMeta.newlyUnlockedSigils ?? []}
+          newlyUnlockedColors={summaryMeta.newlyUnlockedColors ?? []}
           secretNotices={summaryMeta.secretNotices ?? []}
           insight={summaryMeta.insight ?? null}
+          isAdvancedUnlocked={advancedUnlocked}
+          isDailyCounted={summaryMeta.dailyCounted ?? true}
+          {...(game.mode === "daily"
+            ? {
+                dailyShareCard: formatDailyShareCard(game, {
+                  ...(progress?.dailyStreak.current
+                    ? { streak: progress.dailyStreak.current }
+                    : {}),
+                  ...(summaryMeta.dailyResult?.rank !== undefined
+                    ? { rank: summaryMeta.dailyResult.rank }
+                    : {}),
+                  ...(summaryMeta.dailyResult?.percentile !== undefined
+                    ? { percentile: summaryMeta.dailyResult.percentile }
+                    : {}),
+                  practice: summaryMeta.dailyCounted === false,
+                }),
+              }
+            : {})}
           showProfilePrompt={Boolean(
             progress && !progress.profile.created && !progress.profile.guestSkipped,
           )}
@@ -2760,7 +3165,11 @@ export function EchoGrid({
             }
             setPostRunSavedHandle(handle);
             if (res.updatedProgress && game.turn > 0) {
-              void syncFinishedRunOnline(game, res.updatedProgress);
+              void syncFinishedRunOnline(
+                game,
+                res.updatedProgress,
+                summaryMeta.dailyCounted ?? false,
+              );
             }
             const reaction = SECRET_HANDLE_REACTIONS[handle.toLowerCase()];
             showToast(reaction ? `★ ${reaction}` : `Welcome @${handle} — your Ghost is awake!`);
@@ -2788,9 +3197,24 @@ export function EchoGrid({
           {...(summaryMeta.dailyResult?.totalRuns !== undefined
             ? { dailyTotal: summaryMeta.dailyResult.totalRuns }
             : {})}
+          {...(game.mode === "chapter" && game.chapterId && getNextChapterId(game.chapterId)
+            ? {
+                onNextChapter: () => {
+                  const nextId = getNextChapterId(game.chapterId!);
+                  if (nextId) {
+                    setShowSummary(false);
+                    switchChapter(nextId);
+                  }
+                },
+              }
+            : {})}
           onRestart={() => {
             trackReplayClick();
-            startFreshRun(mode, { difficulty, rival: game.rival });
+            startFreshRun(mode, {
+              difficulty,
+              rival: game.rival,
+              ...(mode === "chapter" ? { chapterId: activeChapterId } : {}),
+            });
           }}
           onWatchReplay={() => {
             trackReplayClick();
@@ -2804,10 +3228,12 @@ export function EchoGrid({
               ...(summaryMeta.dailyResult?.percentile !== undefined
                 ? { percentile: summaryMeta.dailyResult.percentile }
                 : {}),
+              ...(game.mode === "daily" ? { practice: summaryMeta.dailyCounted === false } : {}),
               shareUrl: buildChallengeUrl(game),
             });
             return copyText(card);
           }}
+          onCopyDailyResult={(cardText) => copyText(cardText)}
           onCopyChallenge={() => copyText(buildChallengeUrl(game))}
           onOpenOnlineHub={() => {
             setShowSummary(false);

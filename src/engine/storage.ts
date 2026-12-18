@@ -1,3 +1,4 @@
+import { getNextChapterId, isChapterId, type ChapterId } from "./chapters";
 import {
   createGame,
   dailySeed,
@@ -10,6 +11,8 @@ import {
   type SecretId,
 } from "./echoGrid";
 import {
+  AVATAR_GLYPHS,
+  AVATAR_HUES,
   createDefaultBrain,
   generateRunInsight,
   ghostLevelForBrain,
@@ -23,7 +26,8 @@ import {
 import { verifyRun } from "./replay";
 import type { OnlinePlayerProfile } from "./supabaseClient";
 
-export type ThemeId = "obsidian" | "paper" | "matcha" | "dusk" | "porcelain" | "matrix" | "eclipse";
+export type ThemeId =
+  "obsidian" | "paper" | "matcha" | "dusk" | "porcelain" | "aurora" | "matrix" | "eclipse";
 
 export type SoundscapeId = "kalimba" | "rhodes" | "marimba" | "synth";
 
@@ -55,7 +59,7 @@ export const THEMES: readonly ThemeDefinition[] = [
     id: "matcha",
     name: "Kyoto Matcha",
     tagline: "Quiet sage linen and terracotta warmth",
-    unlockHint: "Collect 5 signals in any run",
+    unlockHint: "Collect 5 gems in any run (or 12 total)",
     swatches: ["#edf1e7", "#2e6f56", "#c65d3b", "#d99b26"],
   },
   {
@@ -69,8 +73,15 @@ export const THEMES: readonly ThemeDefinition[] = [
     id: "porcelain",
     name: "Porcelain",
     tagline: "Soft architectural clay and sunlit geometry",
-    unlockHint: "Clear an echo with a Prism or finish a Daily",
+    unlockHint: "Complete a Daily run or clear a ghost with Prism",
     swatches: ["#eff2f6", "#2563eb", "#db4f8c", "#14a38b"],
+  },
+  {
+    id: "aurora",
+    name: "Solar Aurora",
+    tagline: "Polar indigo velvet lit with aurora teal & gold",
+    unlockHint: "Beat Chapter 5 Boss",
+    swatches: ["#0c1420", "#42f5d1", "#ffd166", "#7c6bff"],
   },
   {
     id: "matrix",
@@ -89,6 +100,39 @@ export const THEMES: readonly ThemeDefinition[] = [
     swatches: ["#0a0908", "#f3c76b", "#d97a6c", "#fff1c9"],
   },
 ];
+
+export type SigilDefinition = {
+  id: AvatarGlyph;
+  name: string;
+  unlockHint: string;
+};
+
+export const SIGIL_DEFINITIONS: readonly SigilDefinition[] = [
+  { id: "diamond", name: "Diamond", unlockHint: "Unlocked from the start" },
+  { id: "orbit", name: "Orbit", unlockHint: "Unlocked from the start" },
+  { id: "prism", name: "Prism", unlockHint: "Clear Chapter 1 (The Stalker)" },
+  { id: "wave", name: "Wave", unlockHint: "Survive 15+ turns in Race Your Echo" },
+  { id: "hex", name: "Hex", unlockHint: "Bank 100+ Pot in one gem" },
+  { id: "crown", name: "Crown", unlockHint: "Beat Chapter 5 Boss" },
+];
+
+export type ColorDefinition = {
+  hue: number;
+  name: string;
+  unlockHint: string;
+};
+
+export const COLOR_DEFINITIONS: readonly ColorDefinition[] = [
+  { hue: 184, name: "Cyan", unlockHint: "Unlocked from the start" },
+  { hue: 346, name: "Rose", unlockHint: "Unlocked from the start" },
+  { hue: 132, name: "Signal", unlockHint: "Complete a Daily run" },
+  { hue: 82, name: "Gold", unlockHint: "Outsmart 3 Reads" },
+  { hue: 285, name: "Violet", unlockHint: "Clear Chapters 1–3" },
+  { hue: 28, name: "Ember", unlockHint: "Bank 100+ Pot in one gem" },
+];
+
+export const STARTER_SIGILS: readonly AvatarGlyph[] = ["diamond", "orbit"];
+export const STARTER_COLORS: readonly number[] = [184, 346];
 
 export const TOTAL_SECRETS = 5;
 
@@ -113,7 +157,40 @@ export type Preferences = {
   ambientEnabled: boolean;
   hapticsEnabled: boolean;
   showDpad: boolean;
+  showAdvanced: boolean;
   handle: string;
+};
+
+export type DailyAttemptRecord = {
+  seed: string;
+  score: number;
+  signals: number;
+  potBanked: number;
+  readHits: number;
+  readAttempts: number;
+  turns: number;
+  peakFlow: number;
+  grazes: number;
+  moves: string;
+  completedAt: string;
+  submittedOnline: boolean;
+};
+
+export type LastCompletedRunRecord = {
+  seed: string;
+  mode: Mode;
+  difficulty: Difficulty;
+  moves: string;
+  mutators: Mutators;
+  score: number;
+  signals: number;
+  turns: number;
+};
+
+export type ChapterProgress = {
+  unlocked: ChapterId[];
+  completed: ChapterId[];
+  bestByChapter: Partial<Record<ChapterId, { score: number; turns: number; signals: number }>>;
 };
 
 export type LocalProfile = {
@@ -159,12 +236,21 @@ export type PlayerProgress = {
     history: string[];
   };
   unlockedThemes: ThemeId[];
+  unlockedSigils: AvatarGlyph[];
+  unlockedColors: number[];
   discoveredSecrets: SecretId[];
+  dailyAttemptsByDate: Record<string, DailyAttemptRecord>;
+  chapters: ChapterProgress;
+  lastCompletedRun: LastCompletedRunRecord | null;
   stats: {
     runsPlayed: number;
     totalSignals: number;
     totalEchoesCleared: number;
     bestFlowEver: number;
+    bestSinglePotBanked: number;
+    totalReadsOutsmarted: number;
+    bestEchoTurns: number;
+    echoRacesCompleted: number;
     onboardingCompleted: boolean;
     tutorialCompleted: boolean;
   };
@@ -185,6 +271,9 @@ export type SavedActiveRun = {
   moves: string;
   mutators: Mutators;
   rewindsUsed: number;
+  chapterId?: ChapterId | null;
+  echoMoves?: string;
+  echoIsFallback?: boolean;
   playerBrainSnapshot?: PlayerBrain;
   rival?: RivalProfile | null;
   savedAt: number;
@@ -197,6 +286,8 @@ export type PlaytestRunRecord = {
   mode: Mode;
   difficulty: Difficulty;
   seed: string;
+  dailyCounted?: boolean;
+  chapterId?: ChapterId | null;
   score: number;
   turns: number;
   gemsBanked: number;
@@ -243,6 +334,7 @@ const DEFAULT_PREFS: Preferences = {
   ambientEnabled: false,
   hapticsEnabled: true,
   showDpad: false,
+  showAdvanced: false,
   handle: "",
 };
 
@@ -332,12 +424,25 @@ function defaultProgress(): PlayerProgress {
     bestRunReplay: { flow: null, dailyByDate: {} },
     dailyStreak: { current: 0, best: 0, lastPlayedDate: null, history: [] },
     unlockedThemes: ["obsidian", "paper"],
+    unlockedSigils: [...STARTER_SIGILS],
+    unlockedColors: [...STARTER_COLORS],
     discoveredSecrets: [],
+    dailyAttemptsByDate: {},
+    chapters: {
+      unlocked: ["ch1"],
+      completed: [],
+      bestByChapter: {},
+    },
+    lastCompletedRun: null,
     stats: {
       runsPlayed: 0,
       totalSignals: 0,
       totalEchoesCleared: 0,
       bestFlowEver: 1,
+      bestSinglePotBanked: 0,
+      totalReadsOutsmarted: 0,
+      bestEchoTurns: 0,
+      echoRacesCompleted: 0,
       onboardingCompleted: false,
       tutorialCompleted: false,
     },
@@ -366,6 +471,11 @@ function safeWriteJson(key: string, value: unknown): void {
   }
 }
 
+export function sanitizeUnlockedTheme(theme: ThemeId, unlockedThemes: readonly ThemeId[]): ThemeId {
+  if (unlockedThemes.includes(theme)) return theme;
+  return unlockedThemes.includes("obsidian") ? "obsidian" : (unlockedThemes[0] ?? "obsidian");
+}
+
 export function loadPreferences(): Preferences {
   const stored = safeReadJson<Partial<Preferences>>(PREFS_KEY);
   let legacyMuted = false;
@@ -380,7 +490,11 @@ export function loadPreferences(): Preferences {
     ...DEFAULT_PREFS,
     sfxEnabled: !legacyMuted,
     ...stored,
+    showAdvanced: Boolean(stored?.showAdvanced),
   };
+  if (!THEMES.some((t) => t.id === merged.theme)) {
+    merged.theme = "obsidian";
+  }
   if (
     merged.difficulty !== "easy" &&
     merged.difficulty !== "medium" &&
@@ -415,16 +529,64 @@ export function loadProgress(): PlayerProgress {
 
   const storedRulesVersion = stored.rulesVersion ?? 1;
   const rulesChanged = storedRulesVersion !== RULES_VERSION;
+  const isLegacyRulesMigration = storedRulesVersion < 4;
 
   const clientId = stored.clientId || base.clientId;
   const storedProfile = stored.profile;
-  const profile: LocalProfile = {
+  const rawProfile: LocalProfile = {
     ...defaultProfile(clientId),
     ...storedProfile,
     clientId,
     authToken: storedProfile?.authToken || createAuthToken(),
     syncCode: storedProfile?.syncCode || generateSyncCode(),
   };
+
+  const validThemes = new Set(THEMES.map((t) => t.id));
+  const validGlyphs = new Set(AVATAR_GLYPHS.map((g) => g.id));
+  const validHues = new Set(AVATAR_HUES.map((h) => h.hue));
+  const migratedSigils = new Set<AvatarGlyph>([
+    ...STARTER_SIGILS,
+    ...(Array.isArray(stored.unlockedSigils)
+      ? stored.unlockedSigils.filter((g): g is AvatarGlyph => validGlyphs.has(g))
+      : []),
+    ...(isLegacyRulesMigration && rawProfile.created && validGlyphs.has(rawProfile.avatarGlyph)
+      ? [rawProfile.avatarGlyph]
+      : []),
+  ]);
+  const migratedColors = new Set<number>([
+    ...STARTER_COLORS,
+    ...(Array.isArray(stored.unlockedColors)
+      ? stored.unlockedColors.filter((h): h is number => validHues.has(h))
+      : []),
+    ...(isLegacyRulesMigration && rawProfile.created && validHues.has(rawProfile.avatarHue)
+      ? [rawProfile.avatarHue]
+      : []),
+  ]);
+  const safeGlyph: AvatarGlyph = migratedSigils.has(rawProfile.avatarGlyph)
+    ? rawProfile.avatarGlyph
+    : (STARTER_SIGILS[0] ?? "diamond");
+  const safeHue: number = migratedColors.has(rawProfile.avatarHue)
+    ? rawProfile.avatarHue
+    : (STARTER_COLORS[0] ?? 184);
+  const profileSanitized = safeGlyph !== rawProfile.avatarGlyph || safeHue !== rawProfile.avatarHue;
+  const profile: LocalProfile = {
+    ...rawProfile,
+    avatarGlyph: safeGlyph,
+    avatarHue: safeHue,
+  };
+  const storedChapters = stored.chapters;
+  const completedChapters = Array.isArray(storedChapters?.completed)
+    ? Array.from(new Set(storedChapters.completed.filter(isChapterId)))
+    : [];
+  const unlockedChapters = Array.from(
+    new Set<ChapterId>([
+      "ch1",
+      ...(Array.isArray(storedChapters?.unlocked)
+        ? storedChapters.unlocked.filter(isChapterId)
+        : []),
+      ...completedChapters,
+    ]),
+  );
 
   const loaded: PlayerProgress = {
     ...base,
@@ -462,12 +624,31 @@ export function loadProgress(): PlayerProgress {
       ...stored.dailyStreak,
     },
     unlockedThemes: Array.from(
-      new Set<ThemeId>(["obsidian", "paper", ...(stored.unlockedThemes ?? [])]),
+      new Set<ThemeId>([
+        "obsidian",
+        "paper",
+        ...(Array.isArray(stored.unlockedThemes)
+          ? stored.unlockedThemes.filter((id): id is ThemeId => validThemes.has(id))
+          : []),
+      ]),
     ),
+    unlockedSigils: Array.from(migratedSigils),
+    unlockedColors: Array.from(migratedColors),
     discoveredSecrets: Array.from(new Set<SecretId>(stored.discoveredSecrets ?? [])),
+    dailyAttemptsByDate: rulesChanged ? {} : { ...(stored.dailyAttemptsByDate ?? {}) },
+    chapters: {
+      unlocked: unlockedChapters,
+      completed: completedChapters,
+      bestByChapter: storedChapters?.bestByChapter ?? {},
+    },
+    lastCompletedRun: stored.lastCompletedRun ?? null,
     stats: {
       ...base.stats,
       ...stored.stats,
+      bestSinglePotBanked: stored.stats?.bestSinglePotBanked ?? 0,
+      totalReadsOutsmarted: stored.stats?.totalReadsOutsmarted ?? 0,
+      bestEchoTurns: stored.stats?.bestEchoTurns ?? 0,
+      echoRacesCompleted: stored.stats?.echoRacesCompleted ?? 0,
       tutorialCompleted:
         stored.stats?.tutorialCompleted ??
         Boolean(stored.stats?.onboardingCompleted || (stored.stats?.runsPlayed ?? 0) > 0),
@@ -480,7 +661,7 @@ export function loadProgress(): PlayerProgress {
     pendingDailySubmissions: rulesChanged ? [] : (stored.pendingDailySubmissions ?? []),
   };
 
-  if (rulesChanged) {
+  if (rulesChanged || profileSanitized) {
     saveProgress(loaded);
   }
 
@@ -512,6 +693,7 @@ export function saveProgress(progress: PlayerProgress): void {
       ...progress.bestRunReplay,
       dailyByDate: trimDailyMap(progress.bestRunReplay.dailyByDate),
     },
+    dailyAttemptsByDate: trimDailyMap(progress.dailyAttemptsByDate),
     dailyStreak: {
       ...progress.dailyStreak,
       history: progress.dailyStreak.history.slice(-14),
@@ -519,6 +701,116 @@ export function saveProgress(progress: PlayerProgress): void {
     pendingDailySubmissions: progress.pendingDailySubmissions.slice(-5),
   };
   safeWriteJson(PROGRESS_KEY, cleaned);
+}
+
+export function isAdvancedUnlocked(
+  progress: PlayerProgress | null | undefined,
+  prefs: Preferences,
+): boolean {
+  if (prefs.showAdvanced) return true;
+  if (!progress) return false;
+  return progress.stats.runsPlayed >= 3 || progress.chapters.completed.includes("ch5");
+}
+
+export function hasCompletedDailyToday(
+  progress: PlayerProgress | null | undefined,
+  seed: string,
+): boolean {
+  if (!progress) return false;
+  return Boolean(progress.dailyAttemptsByDate[seed]);
+}
+
+export type CosmeticProgressEntry<T> = {
+  id: T;
+  name: string;
+  goalLabel: string;
+  progressLabel: string;
+  unlocked: boolean;
+  secret?: boolean;
+};
+
+export function getCosmeticCatalog(progress: PlayerProgress): {
+  themes: CosmeticProgressEntry<ThemeId>[];
+  sigils: CosmeticProgressEntry<AvatarGlyph>[];
+  colors: CosmeticProgressEntry<number>[];
+} {
+  const dailyCount = Object.keys(progress.dailyAttemptsByDate).length;
+  const completedChCount = progress.chapters.completed.filter((id) =>
+    ["ch1", "ch2", "ch3"].includes(id),
+  ).length;
+  const bossDone = progress.chapters.completed.includes("ch5");
+
+  const themeProgress: Record<ThemeId, string> = {
+    obsidian: "Starter",
+    paper: "Starter",
+    matcha: progress.unlockedThemes.includes("matcha")
+      ? "Complete"
+      : `${Math.min(12, progress.stats.totalSignals)}/12 gems`,
+    dusk: progress.unlockedThemes.includes("dusk")
+      ? "Complete"
+      : `×${progress.stats.bestFlowEver}/×3 Flow`,
+    porcelain: progress.unlockedThemes.includes("porcelain")
+      ? "Complete"
+      : `${dailyCount > 0 || progress.stats.totalEchoesCleared > 0 ? 1 : 0}/1`,
+    aurora: bossDone ? "Complete" : `${progress.chapters.completed.length}/5 chapters`,
+    matrix: progress.unlockedThemes.includes("matrix") ? "Found" : "Hidden",
+    eclipse: progress.unlockedThemes.includes("eclipse") ? "Found" : "Hidden",
+  };
+
+  const sigilProgress: Record<AvatarGlyph, string> = {
+    diamond: "Starter",
+    orbit: "Starter",
+    prism: progress.chapters.completed.includes("ch1") ? "Complete" : "0/1 Ch.1",
+    wave:
+      progress.stats.bestEchoTurns >= 15
+        ? "Complete"
+        : `${Math.min(15, progress.stats.bestEchoTurns)}/15 turns`,
+    hex:
+      progress.stats.bestSinglePotBanked >= 100
+        ? "Complete"
+        : `${Math.min(100, progress.stats.bestSinglePotBanked)}/100 pot`,
+    crown: bossDone ? "Complete" : `${progress.chapters.completed.length}/5 chapters`,
+  };
+
+  const colorProgress: Record<number, string> = {
+    184: "Starter",
+    346: "Starter",
+    132: dailyCount >= 1 ? "Complete" : "0/1 Daily",
+    82:
+      progress.stats.totalReadsOutsmarted >= 3
+        ? "Complete"
+        : `${Math.min(3, progress.stats.totalReadsOutsmarted)}/3 reads`,
+    285: completedChCount >= 3 ? "Complete" : `${completedChCount}/3 chapters`,
+    28:
+      progress.stats.bestSinglePotBanked >= 100
+        ? "Complete"
+        : `${Math.min(100, progress.stats.bestSinglePotBanked)}/100 pot`,
+  };
+
+  return {
+    themes: THEMES.map((t) => ({
+      id: t.id,
+      name: t.name,
+      goalLabel: t.unlockHint,
+      progressLabel: themeProgress[t.id],
+      unlocked: progress.unlockedThemes.includes(t.id),
+      ...(t.secret ? { secret: true } : {}),
+    })),
+    sigils: SIGIL_DEFINITIONS.map((s) => ({
+      id: s.id,
+      name: s.name,
+      goalLabel: s.unlockHint,
+      progressLabel: sigilProgress[s.id] ?? "Starter",
+      unlocked: progress.unlockedSigils.includes(s.id),
+    })),
+    colors: COLOR_DEFINITIONS.map((c) => ({
+      id: c.hue,
+      name: c.name,
+      goalLabel: c.unlockHint,
+      progressLabel: colorProgress[c.hue] ?? "Starter",
+      unlocked: progress.unlockedColors.includes(c.hue),
+    })),
+  };
 }
 
 export function applyOnlineProfileToProgress(
@@ -657,6 +949,23 @@ export function markTutorialCompleted(current: PlayerProgress): PlayerProgress {
   return next;
 }
 
+export function markDailySubmittedOnline(current: PlayerProgress, seed: string): PlayerProgress {
+  const existing = current.dailyAttemptsByDate[seed];
+  if (!existing || existing.submittedOnline) return current;
+  const next: PlayerProgress = {
+    ...current,
+    dailyAttemptsByDate: {
+      ...current.dailyAttemptsByDate,
+      [seed]: {
+        ...existing,
+        submittedOnline: true,
+      },
+    },
+  };
+  saveProgress(next);
+  return next;
+}
+
 export function recordRunProgress(
   current: PlayerProgress,
   state: GameState,
@@ -664,8 +973,11 @@ export function recordRunProgress(
 ): {
   progress: PlayerProgress;
   newlyUnlocked: ThemeId[];
+  newlyUnlockedSigils: AvatarGlyph[];
+  newlyUnlockedColors: number[];
   newSecrets: SecretId[];
   isNewBest: boolean;
+  dailyCounted: boolean;
   insight: RunInsight | null;
 } {
   const next: PlayerProgress = {
@@ -690,12 +1002,22 @@ export function recordRunProgress(
       history: [...current.dailyStreak.history],
     },
     unlockedThemes: [...current.unlockedThemes],
+    unlockedSigils: [...current.unlockedSigils],
+    unlockedColors: [...current.unlockedColors],
     discoveredSecrets: [...current.discoveredSecrets],
+    dailyAttemptsByDate: { ...current.dailyAttemptsByDate },
+    chapters: {
+      unlocked: [...current.chapters.unlocked],
+      completed: [...current.chapters.completed],
+      bestByChapter: { ...current.chapters.bestByChapter },
+    },
     stats: { ...current.stats },
     pendingDailySubmissions: [...current.pendingDailySubmissions],
   };
 
   let isNewBest = false;
+  let dailyCounted = false;
+
   if (state.mode === "flow") {
     const prevDiffBest = next.bests.flowByDifficulty[state.difficulty] ?? 0;
     if (state.score > prevDiffBest) {
@@ -715,33 +1037,55 @@ export function recordRunProgress(
       next.bestSignals.flow = state.signalsCollected;
     }
   } else if (state.mode === "daily") {
-    const prev = next.bests.dailyByDate[state.seed] ?? 0;
-    if (state.score > prev) {
-      next.bests.dailyByDate[state.seed] = state.score;
-      next.bestRunReplay.dailyByDate[state.seed] = {
-        seed: state.seed,
-        moves: state.moves,
-        score: state.score,
-      };
-      isNewBest = state.score > 0;
-    }
-    const prevSig = next.bestSignals.dailyByDate[state.seed] ?? 0;
-    if (state.signalsCollected > prevSig) {
-      next.bestSignals.dailyByDate[state.seed] = state.signalsCollected;
-    }
+    const alreadyCountedToday = hasCompletedDailyToday(current, state.seed);
+    dailyCounted = !alreadyCountedToday;
 
-    const today = state.seed;
-    if (state.turn >= 5 && !next.dailyStreak.history.includes(today)) {
-      next.dailyStreak.history.push(today);
-      const last = next.dailyStreak.lastPlayedDate;
-      const gap = last ? daysBetweenUtc(last, today) : 0;
-      if (!last || gap > 2) {
-        next.dailyStreak.current = 1;
-      } else if (gap >= 1) {
-        next.dailyStreak.current += 1;
+    if (!alreadyCountedToday && finished && state.turn > 0) {
+      const prev = next.bests.dailyByDate[state.seed] ?? 0;
+      if (state.score > prev) {
+        next.bests.dailyByDate[state.seed] = state.score;
+        next.bestRunReplay.dailyByDate[state.seed] = {
+          seed: state.seed,
+          moves: state.moves,
+          score: state.score,
+        };
+        isNewBest = state.score > 0;
+      } else if (next.bests.dailyByDate[state.seed] === undefined) {
+        next.bests.dailyByDate[state.seed] = state.score;
       }
-      next.dailyStreak.best = Math.max(next.dailyStreak.best, next.dailyStreak.current);
-      next.dailyStreak.lastPlayedDate = today;
+      const prevSig = next.bestSignals.dailyByDate[state.seed] ?? 0;
+      if (state.signalsCollected > prevSig) {
+        next.bestSignals.dailyByDate[state.seed] = state.signalsCollected;
+      }
+
+      next.dailyAttemptsByDate[state.seed] = {
+        seed: state.seed,
+        score: state.score,
+        signals: state.signalsCollected,
+        potBanked: state.totalPotBanked,
+        readHits: state.readHits,
+        readAttempts: state.readAttempts,
+        turns: state.turn,
+        peakFlow: state.peakFlow,
+        grazes: state.grazes,
+        moves: state.moves,
+        completedAt: new Date().toISOString(),
+        submittedOnline: false,
+      };
+
+      const today = state.seed;
+      if (!next.dailyStreak.history.includes(today)) {
+        next.dailyStreak.history.push(today);
+        const last = next.dailyStreak.lastPlayedDate;
+        const gap = last ? daysBetweenUtc(last, today) : 0;
+        if (!last || gap > 2) {
+          next.dailyStreak.current = 1;
+        } else if (gap >= 1) {
+          next.dailyStreak.current += 1;
+        }
+        next.dailyStreak.best = Math.max(next.dailyStreak.best, next.dailyStreak.current);
+        next.dailyStreak.lastPlayedDate = today;
+      }
     }
   } else if (state.mode === "lab") {
     if (state.score > next.bests.lab) {
@@ -752,6 +1096,30 @@ export function recordRunProgress(
     if (state.score > next.bests.flow) {
       isNewBest = state.score > 0;
     }
+  } else if (state.mode === "chapter" && state.chapterId) {
+    if (finished && state.status === "won") {
+      if (!next.chapters.completed.includes(state.chapterId)) {
+        next.chapters.completed.push(state.chapterId);
+      }
+      const nextChapter = getNextChapterId(state.chapterId);
+      if (nextChapter && !next.chapters.unlocked.includes(nextChapter)) {
+        next.chapters.unlocked.push(nextChapter);
+      }
+      const prevCh = next.chapters.bestByChapter[state.chapterId];
+      if (!prevCh || state.score > prevCh.score) {
+        next.chapters.bestByChapter[state.chapterId] = {
+          score: state.score,
+          turns: state.turn,
+          signals: state.signalsCollected,
+        };
+        isNewBest = true;
+      }
+    }
+  }
+
+  const singlePot = Math.max(state.maxPotBanked ?? 0, state.lastPotBanked ?? 0);
+  if (singlePot > next.stats.bestSinglePotBanked) {
+    next.stats.bestSinglePotBanked = singlePot;
   }
 
   if (state.peakFlow > next.stats.bestFlowEver) {
@@ -767,6 +1135,25 @@ export function recordRunProgress(
     next.stats.tutorialCompleted = true;
     next.stats.totalSignals += state.signalsCollected;
     next.stats.totalEchoesCleared += state.echoesCleared;
+    next.stats.totalReadsOutsmarted += Math.max(0, state.readAttempts - state.readHits);
+
+    if (state.mode === "echo" && state.turn > 0) {
+      next.stats.echoRacesCompleted += 1;
+      next.stats.bestEchoTurns = Math.max(next.stats.bestEchoTurns, state.turn);
+    }
+
+    if (state.mode !== "zen" && state.turn >= 2 && state.moves.length >= 2) {
+      next.lastCompletedRun = {
+        seed: state.seed,
+        mode: state.mode,
+        difficulty: state.difficulty,
+        moves: state.moves,
+        mutators: state.mutators,
+        score: state.score,
+        signals: state.signalsCollected,
+        turns: state.turn,
+      };
+    }
 
     // Evolve the player's Playstyle Brain from every finished non-Zen run (>= 4 turns)
     // and always compute a concrete learned-habit insight when any moves were played.
@@ -780,7 +1167,7 @@ export function recordRunProgress(
       deathCause: state.deathCause,
       adaptationPeak: state.adaptationPeak,
     };
-    if (state.mode !== "zen" && state.turn >= 4) {
+    if (state.mode !== "zen" && state.mode !== "echo" && state.turn >= 4) {
       next.brain = updateBrainFromRun(current.brain, telemetry);
     }
     if (state.turn >= 1) {
@@ -789,6 +1176,8 @@ export function recordRunProgress(
   }
 
   const newlyUnlocked: ThemeId[] = [];
+  const newlyUnlockedSigils: AvatarGlyph[] = [];
+  const newlyUnlockedColors: number[] = [];
   const newSecrets: SecretId[] = [];
 
   for (const secret of state.secretsTriggered) {
@@ -798,39 +1187,86 @@ export function recordRunProgress(
     }
   }
 
-  const tryUnlock = (id: ThemeId, condition: boolean) => {
+  const tryUnlockTheme = (id: ThemeId, condition: boolean) => {
     if (condition && !next.unlockedThemes.includes(id)) {
       next.unlockedThemes.push(id);
       newlyUnlocked.push(id);
     }
   };
+  const tryUnlockSigil = (id: AvatarGlyph, condition: boolean) => {
+    if (condition && !next.unlockedSigils.includes(id)) {
+      next.unlockedSigils.push(id);
+      newlyUnlockedSigils.push(id);
+    }
+  };
+  const tryUnlockColor = (hue: number, condition: boolean) => {
+    if (condition && !next.unlockedColors.includes(hue)) {
+      next.unlockedColors.push(hue);
+      newlyUnlockedColors.push(hue);
+    }
+  };
 
-  tryUnlock("matcha", state.signalsCollected >= 5 || next.stats.totalSignals >= 12);
-  tryUnlock("dusk", state.peakFlow >= 3 || next.stats.bestFlowEver >= 3);
-  tryUnlock(
+  const dailyDoneCount = Object.keys(next.dailyAttemptsByDate).length;
+  const ch1Done = next.chapters.completed.includes("ch1");
+  const ch123Done =
+    next.chapters.completed.includes("ch1") &&
+    next.chapters.completed.includes("ch2") &&
+    next.chapters.completed.includes("ch3");
+  const bossDone = next.chapters.completed.includes("ch5");
+
+  tryUnlockTheme("matcha", state.signalsCollected >= 5 || next.stats.totalSignals >= 12);
+  tryUnlockTheme("dusk", state.peakFlow >= 3 || next.stats.bestFlowEver >= 3);
+  tryUnlockTheme(
     "porcelain",
     state.echoesCleared >= 1 ||
       next.stats.totalEchoesCleared >= 1 ||
+      dailyDoneCount >= 1 ||
       (state.mode === "daily" && state.turn >= 12),
   );
-  tryUnlock("matrix", next.discoveredSecrets.includes("konami"));
-  tryUnlock("eclipse", next.discoveredSecrets.includes("stillness"));
+  tryUnlockTheme("aurora", bossDone);
+  tryUnlockTheme("matrix", next.discoveredSecrets.includes("konami"));
+  tryUnlockTheme("eclipse", next.discoveredSecrets.includes("stillness"));
+
+  tryUnlockSigil("prism", ch1Done);
+  tryUnlockSigil("wave", next.stats.bestEchoTurns >= 15);
+  tryUnlockSigil("hex", next.stats.bestSinglePotBanked >= 100);
+  tryUnlockSigil("crown", bossDone);
+
+  tryUnlockColor(
+    132,
+    dailyDoneCount >= 1 || (state.mode === "daily" && finished && state.turn > 0),
+  );
+  tryUnlockColor(82, next.stats.totalReadsOutsmarted >= 3);
+  tryUnlockColor(285, ch123Done);
+  tryUnlockColor(28, next.stats.bestSinglePotBanked >= 100);
 
   saveProgress(next);
-  return { progress: next, newlyUnlocked, newSecrets, isNewBest, insight };
+  return {
+    progress: next,
+    newlyUnlocked,
+    newlyUnlockedSigils,
+    newlyUnlockedColors,
+    newSecrets,
+    isNewBest,
+    dailyCounted,
+    insight,
+  };
 }
 
-function runStorageKey(mode: Mode, difficulty?: Difficulty): string {
+function runStorageKey(mode: Mode, difficulty?: Difficulty, chapterId?: ChapterId | null): string {
   if (mode === "flow" && difficulty) {
     return `${ACTIVE_RUN_PREFIX}flow:${difficulty}`;
+  }
+  if (mode === "chapter" && chapterId) {
+    return `${ACTIVE_RUN_PREFIX}chapter:${chapterId}`;
   }
   return `${ACTIVE_RUN_PREFIX}${mode}`;
 }
 
 export function saveActiveRun(state: GameState): void {
-  const key = runStorageKey(state.mode, state.difficulty);
+  const key = runStorageKey(state.mode, state.difficulty, state.chapterId);
   if (state.status !== "playing") {
-    clearActiveRun(state.mode, state.difficulty);
+    clearActiveRun(state.mode, state.difficulty, state.chapterId);
     return;
   }
   const payload: SavedActiveRun = {
@@ -841,6 +1277,13 @@ export function saveActiveRun(state: GameState): void {
     moves: state.moves,
     mutators: state.mutators,
     rewindsUsed: state.rewindsUsed,
+    ...(state.chapterId ? { chapterId: state.chapterId } : {}),
+    ...(state.echoPhantom
+      ? {
+          echoMoves: state.echoPhantom.sourceMoves,
+          echoIsFallback: state.echoPhantom.isFallback,
+        }
+      : {}),
     playerBrainSnapshot: state.playerBrainSnapshot,
     rival: state.rival,
     savedAt: Date.now(),
@@ -848,20 +1291,28 @@ export function saveActiveRun(state: GameState): void {
   safeWriteJson(key, payload);
 }
 
-export function clearActiveRun(mode: Mode, difficulty?: Difficulty): void {
+export function clearActiveRun(
+  mode: Mode,
+  difficulty?: Difficulty,
+  chapterId?: ChapterId | null,
+): void {
   try {
     if (typeof localStorage === "undefined") return;
-    localStorage.removeItem(runStorageKey(mode, difficulty));
+    localStorage.removeItem(runStorageKey(mode, difficulty, chapterId));
   } catch {
     // ignore
   }
 }
 
-export function loadActiveRun(mode: Mode, difficulty?: Difficulty): GameState | null {
-  const saved = safeReadJson<SavedActiveRun>(runStorageKey(mode, difficulty));
+export function loadActiveRun(
+  mode: Mode,
+  difficulty?: Difficulty,
+  chapterId?: ChapterId | null,
+): GameState | null {
+  const saved = safeReadJson<SavedActiveRun>(runStorageKey(mode, difficulty, chapterId));
   if (!saved || saved.mode !== mode) return null;
   if ((saved.rulesVersion ?? 1) !== RULES_VERSION) {
-    clearActiveRun(mode, difficulty);
+    clearActiveRun(mode, difficulty, chapterId);
     return null;
   }
   if (mode === "daily" && saved.seed !== dailySeed()) {
@@ -871,6 +1322,9 @@ export function loadActiveRun(mode: Mode, difficulty?: Difficulty): GameState | 
   const options = {
     ...(saved.playerBrainSnapshot ? { playerBrain: saved.playerBrainSnapshot } : {}),
     ...(saved.rival ? { rival: saved.rival } : {}),
+    ...(saved.chapterId ? { chapterId: saved.chapterId } : {}),
+    ...(saved.echoMoves ? { echoMoves: saved.echoMoves } : {}),
+    ...(saved.echoIsFallback !== undefined ? { echoIsFallback: saved.echoIsFallback } : {}),
   };
   if (!saved.moves) {
     return createGame(saved.seed, mode, saved.mutators, saved.difficulty, options);
@@ -884,7 +1338,7 @@ export function loadActiveRun(mode: Mode, difficulty?: Difficulty): GameState | 
     options,
   );
   if (!verified.valid || verified.finished) {
-    clearActiveRun(mode, difficulty);
+    clearActiveRun(mode, difficulty, chapterId);
     return null;
   }
   return {
@@ -938,7 +1392,10 @@ function savePlaytestTelemetry(store: PlaytestTelemetryStore): void {
   });
 }
 
-export function recordPlaytestRun(state: GameState): PlaytestTelemetryStore {
+export function recordPlaytestRun(
+  state: GameState,
+  options?: { dailyCounted?: boolean },
+): PlaytestTelemetryStore {
   const current = loadPlaytestTelemetry();
   const readAccuracy =
     state.readAttempts > 0 ? Math.round((state.readHits / state.readAttempts) * 1000) / 10 : null;
@@ -949,6 +1406,10 @@ export function recordPlaytestRun(state: GameState): PlaytestTelemetryStore {
     mode: state.mode,
     difficulty: state.difficulty,
     seed: state.seed,
+    ...(state.mode === "daily" && options?.dailyCounted !== undefined
+      ? { dailyCounted: options.dailyCounted }
+      : {}),
+    ...(state.chapterId ? { chapterId: state.chapterId } : {}),
     score: state.score,
     turns: state.turn,
     gemsBanked: state.signalsCollected,

@@ -38,7 +38,11 @@ export const Route = createFileRoute("/")({
         decoded.mode,
         decoded.mutators,
         decoded.difficulty,
-        { rulesVersion: decoded.rulesVersion },
+        {
+          ...(decoded.options ?? {}),
+          ...(decoded.echoMoves ? { echoMoves: decoded.echoMoves, echoIsFallback: false } : {}),
+          rulesVersion: decoded.rulesVersion,
+        },
       );
       if (verified.valid) {
         const who = decoded.handle ? `@${decoded.handle} scored` : "Challenge:";

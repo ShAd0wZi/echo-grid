@@ -1,3 +1,4 @@
+import { getChapterById, isChapterId } from "./chapters";
 import {
   createGame,
   dailyNumber,
@@ -28,6 +29,7 @@ export type ReplayPayload = {
   moves: string;
   mutators: Mutators;
   handle?: string;
+  echoMoves?: string;
   options?: CreateGameOptions;
 };
 
@@ -86,7 +88,7 @@ function buildVerifiedResult(
     echoesCleared: options?.zeroMetrics ? 0 : state.echoesCleared,
     adaptationPeak: options?.zeroMetrics ? 0 : state.adaptationPeak,
     rivalCracked: options?.zeroMetrics ? false : state.rivalCracked,
-    finished: options?.zeroMetrics ? false : state.status === "dead",
+    finished: options?.zeroMetrics ? false : state.status !== "playing",
   };
 }
 
@@ -98,6 +100,8 @@ const MODE_TO_CODE: Record<Mode, string> = {
   zen: "z",
   lab: "l",
   rival: "r",
+  chapter: "c",
+  echo: "e",
 };
 const CODE_TO_MODE: Record<string, Mode> = {
   f: "flow",
@@ -105,6 +109,8 @@ const CODE_TO_MODE: Record<string, Mode> = {
   z: "zen",
   l: "lab",
   r: "rival",
+  c: "chapter",
+  e: "echo",
 };
 
 function bytesToBase64Url(bytes: Uint8Array): string {
@@ -219,6 +225,10 @@ export function encodeReplayCode(payload: ReplayPayload): string {
     : "";
   const parts = ["v3", `r${rulesVersion}`, modeCode, payload.seed, cfgCode, packed];
   if (cleanHandle) parts.push(cleanHandle);
+  const echoMoves = payload.echoMoves ?? payload.options?.echoMoves;
+  if (echoMoves) {
+    parts.push(`~${packMoves(echoMoves)}`);
+  }
   return parts.join(".");
 }
 
@@ -230,6 +240,7 @@ export function decodeReplayCode(code: string): ReplayPayload | null {
   let cfgCode: string;
   let packed: string;
   let handle: string | undefined;
+  let echoMoves: string | undefined;
 
   if (parts[0] === "v3") {
     if (parts.length < 6) return null;
@@ -240,7 +251,16 @@ export function decodeReplayCode(code: string): ReplayPayload | null {
     seed = parts[3] ?? "";
     cfgCode = parts[4] ?? "";
     packed = parts[5] ?? "";
-    handle = parts[6];
+    const extraParts = parts.slice(6);
+    for (const part of extraParts) {
+      if (part.startsWith("~")) {
+        const unpackedEcho = unpackMoves(part.slice(1));
+        if (unpackedEcho === null) return null;
+        echoMoves = unpackedEcho;
+      } else if (!handle && part.length > 0) {
+        handle = part;
+      }
+    }
   } else if (parts[0] === "v2") {
     if (parts.length < 5) return null;
     rulesVersion = 1;
@@ -260,6 +280,10 @@ export function decodeReplayCode(code: string): ReplayPayload | null {
   const { mutators, difficulty } = unpackConfig(cfgCode, mode);
   const result: ReplayPayload = { rulesVersion, mode, difficulty, seed, moves, mutators };
   if (handle) result.handle = handle.slice(0, 14);
+  if (echoMoves !== undefined) {
+    result.echoMoves = echoMoves;
+    result.options = { echoMoves };
+  }
   return result;
 }
 
@@ -328,22 +352,120 @@ export function buildReplayTimeline(
   return frames;
 }
 
+export type DailyShareCardInput = {
+  date: string;
+  score: number;
+  gemsBanked: number;
+  potBanked: number;
+  readHits: number;
+  readAttempts: number;
+  turns: number;
+  peakFlow: number;
+  grazes?: number;
+  streak?: number;
+  rank?: number;
+  percentile?: number;
+  practice?: boolean;
+  shareUrl?: string;
+};
+
+function isGameStateInput(input: GameState | DailyShareCardInput): input is GameState {
+  return "signalsCollected" in input;
+}
+
+export function formatDailyShareCard(
+  input: GameState | DailyShareCardInput,
+  options?: {
+    streak?: number;
+    rank?: number;
+    percentile?: number;
+    practice?: boolean;
+    shareUrl?: string;
+  },
+): string {
+  const data: DailyShareCardInput = isGameStateInput(input)
+    ? {
+        date: input.seed,
+        score: input.score,
+        gemsBanked: input.signalsCollected,
+        potBanked: input.totalPotBanked,
+        readHits: input.readHits,
+        readAttempts: input.readAttempts,
+        turns: input.turn,
+        peakFlow: input.peakFlow,
+        grazes: input.grazes,
+      }
+    : input;
+
+  const streak = options?.streak ?? data.streak;
+  const rank = options?.rank ?? data.rank;
+  const percentile = options?.percentile ?? data.percentile;
+  const practice = options?.practice ?? data.practice ?? false;
+  const shareUrl = options?.shareUrl ?? data.shareUrl;
+
+  const num = dailyNumber(data.date);
+  const headerTag = practice ? " · Practice" : "";
+  const header = `Echo Grid Daily ${data.date} (#${num})${headerTag}`;
+  const rowScore = `Score ${data.score.toLocaleString("en-US")} · Gems ${data.gemsBanked} · Pot +${data.potBanked}`;
+
+  const metaParts = [
+    `Read ${data.readHits}/${data.readAttempts}`,
+    `×${data.peakFlow} Flow`,
+    `${data.turns}t`,
+  ];
+  if (rank !== undefined) metaParts.push(`#${rank}`);
+  if (percentile !== undefined) metaParts.push(`Top ${Math.max(1, 100 - percentile)}%`);
+  if (streak && streak > 1) metaParts.push(`${streak}d streak`);
+
+  // Compact Wordle-style visual mini-summary row (Gems + Pot + Read outcomes)
+  const gemIcons =
+    data.gemsBanked > 0
+      ? `${"🟩".repeat(Math.min(5, data.gemsBanked))}${data.gemsBanked > 5 ? `+${data.gemsBanked - 5}` : ""}`
+      : "⬜";
+  const potIcon = data.potBanked > 0 ? "🟨" : "▫️";
+
+  let readIcons = "👁️";
+  if (data.readAttempts > 0) {
+    const outsmarts = Math.max(0, data.readAttempts - data.readHits);
+    const maxPips = 5;
+    if (data.readAttempts <= maxPips) {
+      readIcons = `${"🟦".repeat(outsmarts)}${"🟥".repeat(data.readHits)}`;
+    } else {
+      const scaledOut = Math.round((outsmarts / data.readAttempts) * maxPips);
+      const scaledHit = Math.max(0, maxPips - scaledOut);
+      readIcons = `${"🟦".repeat(scaledOut)}${"🟥".repeat(scaledHit)}`;
+    }
+  }
+
+  const miniRow = `${gemIcons} ${potIcon} ${readIcons}`;
+  const lines = [header, rowScore, metaParts.join(" · "), miniRow];
+  if (shareUrl) lines.push(shareUrl);
+  return lines.join("\n");
+}
+
 export function buildShareCard(
   state: GameState,
-  options?: { streak?: number; percentile?: number; shareUrl?: string },
+  options?: { streak?: number; percentile?: number; practice?: boolean; shareUrl?: string },
 ): string {
+  if (state.mode === "daily") {
+    return formatDailyShareCard(state, options);
+  }
   const size = state.mutators.gridSize;
   const diffLabel = DIFFICULTY_CONFIGS[state.difficulty].label;
+  const chapter =
+    state.chapterId && isChapterId(state.chapterId) ? getChapterById(state.chapterId) : null;
   const header =
     state.mode === "rival" && state.rival
       ? `ECHO GRID · ${state.rivalCracked ? "Cracked" : "Challenged"} @${state.rival.handle}'s Ghost`
-      : state.mode === "daily"
-        ? `ECHO GRID · Daily #${dailyNumber(state.seed)}`
-        : state.mode === "lab"
-          ? `ECHO GRID · Lab ${size}×${size} (${diffLabel})`
-          : state.mode === "zen"
-            ? `ECHO GRID · Zen`
-            : `ECHO GRID · Flow (${diffLabel})`;
+      : state.mode === "chapter" && chapter
+        ? `ECHO GRID · Ch.${chapter.number} ${chapter.title} (${state.status === "won" ? "CLEARED" : "Attempt"})`
+        : state.mode === "echo"
+          ? `ECHO GRID · Race Your Echo`
+          : state.mode === "lab"
+            ? `ECHO GRID · Lab ${size}×${size} (${diffLabel})`
+            : state.mode === "zen"
+              ? `ECHO GRID · Zen`
+              : `ECHO GRID · Flow (${diffLabel})`;
 
   const statsParts = [
     `${state.score} pts`,
@@ -367,9 +489,11 @@ export function buildShareCard(
     for (let x = 0; x < size; x++) {
       const pt = { x, y };
       if (sameTile(state.player, pt)) {
-        row += state.status === "dead" ? "💥" : "🩵";
+        row += state.status === "dead" ? "💥" : state.status === "won" ? "🏆" : "🩵";
       } else if (state.monoliths.some((m) => sameTile(m.position, pt))) {
         row += "⬛";
+      } else if (state.echoPhantom && sameTile(state.echoPhantom.position, pt)) {
+        row += "👻";
       } else if (state.echoes.some((e) => sameTile(e.position, pt))) {
         const echo = state.echoes.find((e) => sameTile(e.position, pt));
         row +=

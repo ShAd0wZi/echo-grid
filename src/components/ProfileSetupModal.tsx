@@ -1,7 +1,14 @@
 import { useEffect, useState } from "react";
-import { Check, Dices, KeyRound, Sparkles, UserCheck, X } from "lucide-react";
+import { Check, Dices, KeyRound, Lock, Sparkles, UserCheck, X } from "lucide-react";
 import { AVATAR_GLYPHS, AVATAR_HUES, type AvatarGlyph } from "../engine/playerModel";
-import { normalizeSyncCode, type LocalProfile } from "../engine/storage";
+import {
+  COLOR_DEFINITIONS,
+  normalizeSyncCode,
+  SIGIL_DEFINITIONS,
+  STARTER_COLORS,
+  STARTER_SIGILS,
+  type LocalProfile,
+} from "../engine/storage";
 import { checkHandleAvailable } from "../functions/online";
 import { AvatarSigil } from "./AvatarSigil";
 
@@ -26,6 +33,9 @@ type ProfileSetupModalProps = {
   mode: "onboarding" | "edit";
   initialProfile: LocalProfile;
   pendingRivalHandle?: string | null;
+  unlockedSigils?: AvatarGlyph[];
+  unlockedColors?: number[];
+  isAdvancedUnlocked?: boolean;
   onSaveProfile: (draft: {
     handle: string;
     avatarGlyph: AvatarGlyph;
@@ -41,6 +51,9 @@ export function ProfileSetupModal({
   mode,
   initialProfile,
   pendingRivalHandle,
+  unlockedSigils = [...STARTER_SIGILS],
+  unlockedColors = [...STARTER_COLORS],
+  isAdvancedUnlocked = false,
   onSaveProfile,
   onRestoreSyncCode,
   onSkipGuest,
@@ -48,8 +61,14 @@ export function ProfileSetupModal({
 }: ProfileSetupModalProps) {
   const [tab, setTab] = useState<"create" | "restore">("create");
   const [handle, setHandle] = useState(initialProfile.handle);
-  const [glyph, setGlyph] = useState<AvatarGlyph>(initialProfile.avatarGlyph);
-  const [hue, setHue] = useState<number>(initialProfile.avatarHue);
+  const safeInitialGlyph = unlockedSigils.includes(initialProfile.avatarGlyph)
+    ? initialProfile.avatarGlyph
+    : (unlockedSigils[0] ?? STARTER_SIGILS[0] ?? "diamond");
+  const safeInitialHue = unlockedColors.includes(initialProfile.avatarHue)
+    ? initialProfile.avatarHue
+    : (unlockedColors[0] ?? STARTER_COLORS[0] ?? 184);
+  const [glyph, setGlyph] = useState<AvatarGlyph>(safeInitialGlyph);
+  const [hue, setHue] = useState<number>(safeInitialHue);
   const [bio, setBio] = useState(initialProfile.bio);
   const [syncInput, setSyncInput] = useState("");
 
@@ -112,10 +131,16 @@ export function ProfileSetupModal({
     setSubmitting(true);
     setErrorMsg(null);
     try {
+      const safeGlyph = unlockedSigils.includes(glyph)
+        ? glyph
+        : (unlockedSigils[0] ?? STARTER_SIGILS[0] ?? "diamond");
+      const safeHue = unlockedColors.includes(hue)
+        ? hue
+        : (unlockedColors[0] ?? STARTER_COLORS[0] ?? 184);
       const result = await onSaveProfile({
         handle: cleanHandle,
-        avatarGlyph: glyph,
-        avatarHue: hue,
+        avatarGlyph: safeGlyph,
+        avatarHue: safeHue,
         bio: bio.trim().slice(0, 48),
       });
       if (!result.ok) {
@@ -163,7 +188,7 @@ export function ProfileSetupModal({
           <div>
             <div className="eyebrow-tag">
               <Sparkles size={12} />
-              {mode === "edit" ? "Edit Echo Identity" : "Echo Grid v2 · Living Ghosts"}
+              {mode === "edit" ? "Edit Echo Identity" : "Echo Grid · Player Profile"}
             </div>
             <h2 id="profile-setup-title" className="sheet-title" style={{ marginTop: 3 }}>
               {mode === "edit" ? "Customize Your Profile" : "Create Your Echo Profile"}
@@ -171,7 +196,9 @@ export function ProfileSetupModal({
             <p className="sheet-subtitle">
               {pendingRivalHandle
                 ? `Claim your tag before challenging @${pendingRivalHandle}'s Ghost.`
-                : "Your Ghost learns how you play — friends can challenge your style online."}
+                : isAdvancedUnlocked
+                  ? "Your Ghost learns how you play — friends can challenge your style online."
+                  : "Save your high scores, Daily streak, and unlockable cosmetics across devices."}
             </p>
           </div>
           {mode === "edit" && onClose && (
@@ -225,10 +252,13 @@ export function ProfileSetupModal({
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div className="preview-handle">@{cleanHandle || "YourHandle"}</div>
                 <div className="preview-bio">
-                  {bio.trim() || "Adaptive Ghost · Ready to learn your rhythm"}
+                  {bio.trim() ||
+                    (isAdvancedUnlocked
+                      ? "Adaptive Ghost · Ready to learn your rhythm"
+                      : "Echo Grid Challenger")}
                 </div>
               </div>
-              <span className="ghost-lv-pill">Lv. 1</span>
+              {isAdvancedUnlocked && <span className="ghost-lv-pill">Lv. 1</span>}
             </div>
 
             {/* Handle Input + Availability */}
@@ -284,18 +314,41 @@ export function ProfileSetupModal({
                 GHOST SIGIL
               </div>
               <div className="sigil-grid">
-                {AVATAR_GLYPHS.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className={`sigil-choice ${glyph === item.id ? "selected" : ""}`}
-                    aria-label={item.label}
-                    aria-pressed={glyph === item.id}
-                    onClick={() => setGlyph(item.id)}
-                  >
-                    <AvatarSigil glyph={item.id} hue={hue} size={34} />
-                  </button>
-                ))}
+                {AVATAR_GLYPHS.map((item) => {
+                  const isUnlocked = unlockedSigils.includes(item.id);
+                  const goalDef = SIGIL_DEFINITIONS.find((s) => s.id === item.id);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      disabled={!isUnlocked}
+                      title={
+                        isUnlocked
+                          ? item.label
+                          : `${item.label} — Unlock: ${goalDef?.unlockHint ?? "Goal"}`
+                      }
+                      className={`sigil-choice ${glyph === item.id ? "selected" : ""} ${
+                        !isUnlocked ? "locked" : ""
+                      }`}
+                      aria-label={
+                        isUnlocked
+                          ? item.label
+                          : `${item.label} (Locked: ${goalDef?.unlockHint ?? "Goal"})`
+                      }
+                      aria-pressed={glyph === item.id}
+                      onClick={() => {
+                        if (isUnlocked) setGlyph(item.id);
+                      }}
+                    >
+                      <AvatarSigil glyph={item.id} hue={hue} size={34} />
+                      {!isUnlocked && (
+                        <span className="cosmetic-lock-pill">
+                          <Lock size={10} />
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -305,19 +358,34 @@ export function ProfileSetupModal({
                 GHOST AURA
               </div>
               <div className="hue-row">
-                {AVATAR_HUES.map((c) => (
-                  <button
-                    key={c.hue}
-                    type="button"
-                    className={`hue-swatch ${hue === c.hue ? "selected" : ""}`}
-                    aria-label={c.name}
-                    aria-pressed={hue === c.hue}
-                    style={{ background: `oklch(0.75 0.17 ${c.hue})` }}
-                    onClick={() => setHue(c.hue)}
-                  >
-                    {hue === c.hue && <Check size={14} color="#0b0f17" strokeWidth={3} />}
-                  </button>
-                ))}
+                {AVATAR_HUES.map((c) => {
+                  const isUnlocked = unlockedColors.includes(c.hue);
+                  const goalDef = COLOR_DEFINITIONS.find((d) => d.hue === c.hue);
+                  return (
+                    <button
+                      key={c.hue}
+                      type="button"
+                      disabled={!isUnlocked}
+                      title={
+                        isUnlocked ? c.name : `${c.name} — Unlock: ${goalDef?.unlockHint ?? "Goal"}`
+                      }
+                      className={`hue-swatch ${hue === c.hue ? "selected" : ""} ${
+                        !isUnlocked ? "locked" : ""
+                      }`}
+                      aria-label={
+                        isUnlocked ? c.name : `${c.name} (Locked: ${goalDef?.unlockHint ?? "Goal"})`
+                      }
+                      aria-pressed={hue === c.hue}
+                      style={{ background: `oklch(0.75 0.17 ${c.hue})` }}
+                      onClick={() => {
+                        if (isUnlocked) setHue(c.hue);
+                      }}
+                    >
+                      {hue === c.hue && <Check size={14} color="#0b0f17" strokeWidth={3} />}
+                      {!isUnlocked && <Lock size={12} color="#0b0f17" />}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 

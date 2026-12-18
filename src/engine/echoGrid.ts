@@ -1,3 +1,10 @@
+import {
+  getChapterById,
+  getChapterFromSeed,
+  selectChapterSpawnRole,
+  type ChapterDefinition,
+  type ChapterId,
+} from "./chapters";
 import { selectAdaptiveMonolithCandidate, selectAdaptiveSignalCandidate } from "./director";
 import {
   computeBackgroundPressure,
@@ -23,7 +30,7 @@ import {
   type RivalProfile,
 } from "./playerModel";
 
-export const RULES_VERSION = 3 as const;
+export const RULES_VERSION = 4 as const;
 export const DEFAULT_GRID_SIZE = 6 as const;
 export const ECHO_INTERVAL = 9;
 export const PRISM_CADENCE = 5;
@@ -34,9 +41,10 @@ export const INITIAL_REWINDS = 3;
 export const RESONANCE_GOAL = 3;
 export const MONOLITH_LIFETIME = 14;
 export const OVERDRIVE_FLOW = 5;
+export const DEFAULT_ECHO_FALLBACK_MOVES = "URRDLUURRDLDDLLUURRDLUDL";
 
 export type GridSize = 5 | 6 | 7;
-export type Mode = "flow" | "daily" | "zen" | "lab" | "rival";
+export type Mode = "flow" | "daily" | "zen" | "lab" | "rival" | "chapter" | "echo";
 export type Difficulty = "easy" | "medium" | "hard";
 export type Direction = "U" | "D" | "L" | "R";
 export type Action = Direction | "P";
@@ -253,11 +261,27 @@ export type StepEvent =
   | { type: "shield_break"; at: Point; echoId: number; shieldsLeft: number; potLost: number }
   | { type: "zen_phase"; at: Point; echoId: number }
   | { type: "secret"; id: SecretId; at: Point; title: string; points: number }
+  | { type: "chapter_clear"; chapterId: ChapterId; score: number; turns: number }
   | { type: "death"; at: Point; echoId: number; swap: boolean; potLost: number };
+
+export type EchoPhantomState = {
+  position: Point;
+  previous: Point | null;
+  next: Point | null;
+  trajectory: Point[];
+  cursor: number;
+  stepDir: 1 | -1;
+  trailHazards: Point[];
+  sourceMoves: string;
+  isFallback: boolean;
+};
 
 export type CreateGameOptions = {
   playerBrain?: PlayerBrain;
   rival?: RivalProfile | null;
+  chapterId?: ChapterId;
+  echoMoves?: string;
+  echoIsFallback?: boolean;
 };
 
 export type GameState = {
@@ -266,6 +290,8 @@ export type GameState = {
   mode: Mode;
   difficulty: Difficulty;
   mutators: Mutators;
+  chapterId: ChapterId | null;
+  chapterTargetSignals: number;
   hunterActive: boolean;
   playerBrainSnapshot: PlayerBrain;
   rival: RivalProfile | null;
@@ -282,6 +308,7 @@ export type GameState = {
   signalStreamIndex: number;
   nextSignalId: number;
   echoes: Echo[];
+  echoPhantom: EchoPhantomState | null;
   nextEchoId: number;
   nextEchoSpawnTurn: number;
   echoSpawnCount: number;
@@ -295,6 +322,7 @@ export type GameState = {
   totalPotBanked: number;
   totalPotLost: number;
   maxPot: number;
+  maxPotBanked: number;
   lastPotBanked: number;
   lastPotLost: number;
   signalsCollected: number;
@@ -321,7 +349,7 @@ export type GameState = {
   readHits: number;
   readAttempts: number;
   readOutsmartStreak: number;
-  status: "playing" | "dead";
+  status: "playing" | "dead" | "won";
   fatalEchoId: number | null;
   fatalSwap: boolean;
   deathCause: DeathCause | null;
@@ -361,12 +389,31 @@ export function isHunterEchoKind(kind: EchoKind): kind is HunterRole {
 }
 
 /**
- * In ALL competitive levels and modes (Easy, Medium, Hard, Daily, Lab, Rival),
- * every ghost silently learns from the player and adapts in the background.
- * Only Zen stays purely calm/passive.
+ * In competitive levels and modes (Easy, Medium, Hard, Daily, Lab, Rival, Chapter),
+ * ghosts adapt cleanly. Zen and Race Your Echo stay focused on trail phantoms.
  */
 export function isHunterModeActive(mode: Mode): boolean {
-  return mode !== "zen";
+  return mode !== "zen" && mode !== "echo";
+}
+
+export function traceEchoTrajectory(
+  moves: string,
+  gridSize: GridSize = DEFAULT_GRID_SIZE,
+  wrapGrid = false,
+): Point[] {
+  const start = startPosition(gridSize);
+  const trajectory: Point[] = [start];
+  let cur = start;
+  for (let i = 0; i < moves.length && trajectory.length < 4000; i++) {
+    const ch = moves[i] ?? "";
+    if (!isValidActionChar(ch)) continue;
+    const next = resolveDestination(cur, ch, gridSize, wrapGrid);
+    if (next) {
+      cur = next;
+      trajectory.push(cur);
+    }
+  }
+  return trajectory;
 }
 
 export function sameTile(a: Point, b: Point): boolean {
@@ -407,9 +454,14 @@ export function mulberry32(seed: number): () => number {
   };
 }
 
-export function effectiveDifficulty(mode: Mode, requested?: Difficulty): Difficulty {
+export function effectiveDifficulty(
+  mode: Mode,
+  requested?: Difficulty,
+  chapter?: ChapterDefinition | null,
+): Difficulty {
   if (mode === "zen") return "easy";
-  if (mode === "daily" || mode === "rival") return "medium";
+  if (mode === "daily" || mode === "rival" || mode === "echo") return "medium";
+  if (mode === "chapter" && chapter) return chapter.difficulty;
   if (requested === "easy" || requested === "medium" || requested === "hard") {
     return requested;
   }
@@ -469,8 +521,10 @@ export function currentEchoInterval(
   signalsCollected: number,
   mode: Mode,
   cadenceOffset = 0,
+  chapterId?: ChapterId | null,
 ): number {
-  if (mode === "zen") return 9;
+  if (mode === "zen" || mode === "echo") return 9;
+  if (mode === "chapter" && chapterId) return getChapterById(chapterId).echoInterval;
   const cfg = DIFFICULTY_CONFIGS[difficulty];
   const phase = phaseForState(signalsCollected, difficulty, mode);
   let base = cfg.baseEchoInterval;
@@ -484,8 +538,11 @@ export function currentMaxEchoes(
   gridSize: GridSize,
   signalsCollected: number,
   mode: Mode,
+  chapterId?: ChapterId | null,
 ): number {
   if (mode === "zen") return MAX_ECHOES_BY_SIZE[gridSize];
+  if (mode === "echo") return 3;
+  if (mode === "chapter" && chapterId) return getChapterById(chapterId).maxEchoes;
   const cfg = DIFFICULTY_CONFIGS[difficulty];
   const sizeOffset = gridSize === 5 ? -2 : gridSize === 7 ? 2 : 0;
   const phase = phaseForState(signalsCollected, difficulty, mode);
@@ -837,6 +894,7 @@ function findNextDelaySlot(
 }
 
 export function upcomingEchoSpawn(state: GameState): UpcomingSpawn {
+  const chapter = state.mode === "chapter" ? getChapterById(state.chapterId) : null;
   const effectiveBrain = state.hunterActive
     ? computeEffectiveBrain(state.playerBrainSnapshot, state.liveLearner)
     : state.playerBrainSnapshot;
@@ -856,14 +914,17 @@ export function upcomingEchoSpawn(state: GameState): UpcomingSpawn {
       })
     : null;
   const cadenceOffset =
-    (state.mode === "rival" && squadProfile ? squadProfile.cadenceOffset : 0) +
-    (pressure ? pressure.cadenceShift : 0);
+    chapter !== null
+      ? 0
+      : (state.mode === "rival" && squadProfile ? squadProfile.cadenceOffset : 0) +
+        (pressure ? pressure.cadenceShift : 0);
 
   const interval = currentEchoInterval(
     state.difficulty,
     state.signalsCollected,
     state.mode,
     cadenceOffset,
+    state.chapterId,
   );
   const turnsUntil = Math.max(1, state.nextEchoSpawnTurn - state.turn);
   const spawnTurn = state.nextEchoSpawnTurn;
@@ -872,6 +933,7 @@ export function upcomingEchoSpawn(state: GameState): UpcomingSpawn {
     state.mutators.gridSize,
     state.signalsCollected,
     state.mode,
+    state.chapterId,
   );
   const { delay } = findNextDelaySlot(state.echoes, spawnTurn, maxEchoes, interval);
 
@@ -879,14 +941,16 @@ export function upcomingEchoSpawn(state: GameState): UpcomingSpawn {
     const existingRoles = state.echoes.map((e) =>
       isHunterEchoKind(e.kind) ? e.kind : ("stalker" as HunterRole),
     );
-    const role = selectNextHunterRole({
-      spawnCount: state.echoSpawnCount + 1,
-      existingRoles,
-      squadProfile,
-      signalsCollected: state.signalsCollected,
-      difficulty: state.difficulty,
-      isRivalMode: state.mode === "rival",
-    });
+    const role = chapter
+      ? selectChapterSpawnRole(chapter, existingRoles, state.echoSpawnCount + 1)
+      : selectNextHunterRole({
+          spawnCount: state.echoSpawnCount + 1,
+          existingRoles,
+          squadProfile,
+          signalsCollected: state.signalsCollected,
+          difficulty: state.difficulty,
+          isRivalMode: state.mode === "rival",
+        });
     const tile = pickHunterSpawnTile({
       seed: state.seed,
       turn: spawnTurn,
@@ -929,8 +993,14 @@ export function createGame(
   difficultyOverride?: Difficulty,
   options?: CreateGameOptions,
 ): GameState {
+  const chapter =
+    mode === "chapter"
+      ? options?.chapterId
+        ? getChapterById(options.chapterId)
+        : (getChapterFromSeed(seed) ?? getChapterById("ch1"))
+      : null;
   const mutators = normalizeMutators(mode, mutatorOverrides);
-  const difficulty = effectiveDifficulty(mode, difficultyOverride);
+  const difficulty = effectiveDifficulty(mode, difficultyOverride, chapter);
   const hunterActive = isHunterModeActive(mode);
 
   // Daily starts from a clean neutral prior so every player starts on the exact same fair board
@@ -990,12 +1060,37 @@ export function createGame(
   streamIndex += 1;
 
   const isZen = mode === "zen";
-  const shields = mutators.purist ? 0 : isZen ? MAX_SHIELDS : cfg.initialShields;
-  const maxShields = mutators.purist ? 0 : isZen ? MAX_SHIELDS : cfg.maxShields;
-  const rewindsLeft = mutators.purist ? 0 : isZen ? 999 : cfg.initialRewinds;
+  const shields = chapter
+    ? chapter.initialShields
+    : mutators.purist
+      ? 0
+      : isZen
+        ? MAX_SHIELDS
+        : cfg.initialShields;
+  const maxShields = chapter
+    ? chapter.maxShields
+    : mutators.purist
+      ? 0
+      : isZen
+        ? MAX_SHIELDS
+        : cfg.maxShields;
+  const rewindsLeft = chapter
+    ? chapter.initialRewinds
+    : mutators.purist
+      ? 0
+      : isZen
+        ? 999
+        : cfg.initialRewinds;
   const squadProfile = hunterActive ? computeSquadProfile(playerBrainSnapshot, rival?.brain) : null;
-  const cadenceOffset = mode === "rival" && squadProfile ? squadProfile.cadenceOffset : 0;
-  const initialCadence = currentEchoInterval(difficulty, 0, mode, cadenceOffset);
+  const cadenceOffset =
+    !chapter && mode === "rival" && squadProfile ? squadProfile.cadenceOffset : 0;
+  const initialCadence = currentEchoInterval(
+    difficulty,
+    0,
+    mode,
+    cadenceOffset,
+    chapter?.id ?? null,
+  );
 
   const liveLearner = createLiveLearner();
   const initialPressure = hunterActive
@@ -1011,12 +1106,117 @@ export function createGame(
       })
     : null;
 
+  let initialEchoes: Echo[] = [];
+  let nextEchoId = 1;
+  let echoSpawnCount = 0;
+  let nextEchoSpawnTurn = initialCadence;
+
+  if (chapter && squadProfile && initialPressure) {
+    const initialRoles: HunterRole[] =
+      chapter.id === "ch5" ? ["predictor", "interceptor"] : [chapter.allowedRoles[0] ?? "stalker"];
+    for (const role of initialRoles) {
+      echoSpawnCount += 1;
+      const spawnPos = pickHunterSpawnTile({
+        seed,
+        turn: echoSpawnCount,
+        delay: 4 + echoSpawnCount,
+        gridSize: mutators.gridSize,
+        wrapGrid: mutators.wrapGrid,
+        player,
+        history,
+        echoPositions: initialEchoes.map((e) => e.position),
+        monoliths: [],
+        signals: signals.map((s) => s.position),
+        mirrored: false,
+      });
+      initialEchoes.push({
+        id: nextEchoId,
+        kind: role,
+        delay: 4 + echoSpawnCount,
+        historyIndex: 0,
+        stepDir: 1,
+        swiftCharge: 0,
+        position: spawnPos,
+        previous: null,
+        next: null,
+        next2: null,
+        bornTurn: 0,
+        mirrored: false,
+        intent:
+          role === "predictor"
+            ? "predict"
+            : role === "interceptor"
+              ? "guard"
+              : role === "herder"
+                ? "flank"
+                : "trail",
+        trail: [],
+      });
+      nextEchoId += 1;
+    }
+
+    const planned = planHunterSquadMoves({
+      seed,
+      turn: 0,
+      gridSize: mutators.gridSize,
+      wrapGrid: mutators.wrapGrid,
+      player,
+      history,
+      signals,
+      nextSignal,
+      monoliths: [],
+      echoes: initialEchoes.map((e) => ({
+        id: e.id,
+        role: e.kind as HunterRole,
+        position: e.position,
+        previous: e.previous,
+        swiftCharge: e.swiftCharge,
+        bornTurn: e.bornTurn,
+      })),
+      learner: liveLearner,
+      effectiveBrain: playerBrainSnapshot,
+      squadProfile,
+      pressure: initialPressure,
+      phase: 1,
+      difficulty,
+      isRivalMode: false,
+    });
+    initialEchoes = initialEchoes.map((e) => {
+      const plan = planned.get(e.id);
+      return plan ? { ...e, next: plan.next, next2: plan.next2, intent: plan.intent } : e;
+    });
+    nextEchoSpawnTurn = chapter.id === "ch5" ? 3 : chapter.echoInterval;
+  }
+
+  let echoPhantom: EchoPhantomState | null = null;
+  if (mode === "echo") {
+    const cleanMoves =
+      options?.echoMoves && options.echoMoves.trim().length > 0 ? options.echoMoves.trim() : "";
+    const hasCustom = cleanMoves.length > 0;
+    const resolvedMoves = hasCustom ? cleanMoves : DEFAULT_ECHO_FALLBACK_MOVES;
+    const trajectory = traceEchoTrajectory(resolvedMoves, mutators.gridSize, mutators.wrapGrid);
+    const nextIdx = trajectory.length > 1 ? 1 : 0;
+    echoPhantom = {
+      position: trajectory[0] ?? player,
+      previous: null,
+      next: trajectory[nextIdx] ?? trajectory[0] ?? player,
+      trajectory,
+      cursor: 0,
+      stepDir: 1,
+      trailHazards: [],
+      sourceMoves: resolvedMoves,
+      isFallback: options?.echoIsFallback ?? !hasCustom,
+    };
+  }
+
   return {
     rulesVersion: RULES_VERSION,
     seed,
     mode,
     difficulty,
     mutators,
+    chapterId: chapter?.id ?? null,
+    chapterTargetSignals: chapter?.targetSignals ?? 0,
     hunterActive,
     playerBrainSnapshot,
     rival,
@@ -1031,10 +1231,11 @@ export function createGame(
     nextSignal,
     signalStreamIndex: streamIndex,
     nextSignalId,
-    echoes: [],
-    nextEchoId: 1,
-    nextEchoSpawnTurn: initialCadence,
-    echoSpawnCount: 0,
+    echoes: initialEchoes,
+    echoPhantom,
+    nextEchoId,
+    nextEchoSpawnTurn,
+    echoSpawnCount,
     monoliths: [],
     pendingMonolith: null,
     nextMonolithId: 1,
@@ -1045,6 +1246,7 @@ export function createGame(
     totalPotBanked: 0,
     totalPotLost: 0,
     maxPot: 0,
+    maxPotBanked: 0,
     lastPotBanked: 0,
     lastPotLost: 0,
     signalsCollected: 0,
@@ -1168,8 +1370,9 @@ export function step(state: GameState, action: Action): GameState {
   let readAttempts = state.readAttempts;
   let readOutsmartStreak = state.readOutsmartStreak;
   let lastReadReveal = state.lastReadReveal;
+  const chapter = state.mode === "chapter" ? getChapterById(state.chapterId) : null;
 
-  // 1. Advance existing ghosts (committed Living Hunter Ghosts in all levels; calm trails in Zen)
+  // 1. Advance existing ghosts (committed Living Hunter Ghosts in all levels; calm trails in Zen/Echo)
   const swiftMidpoints = new Map<number, Point>();
   let activeEchoes: Echo[] = state.echoes.map((echo) => {
     if (isHunterEchoKind(echo.kind)) {
@@ -1222,6 +1425,30 @@ export function step(state: GameState, action: Action): GameState {
     };
   });
 
+  // 1b. Advance Player Echo phantom in Race Your Echo mode
+  let nextEchoPhantom: EchoPhantomState | null = state.echoPhantom;
+  if (state.mode === "echo" && state.echoPhantom) {
+    const ph = state.echoPhantom;
+    const maxTraj = Math.max(0, ph.trajectory.length - 1);
+    const adv = advanceEchoHistory(ph.cursor, ph.stepDir, maxTraj);
+    const newPos = ph.trajectory[adv.index] ?? ph.position;
+    const nextAdv = advanceEchoHistory(adv.index, adv.stepDir, maxTraj);
+    const nextPreview = ph.trajectory[nextAdv.index] ?? newPos;
+    const nextTrail = [ph.position, ...ph.trailHazards.filter((t) => !sameTile(t, newPos))].slice(
+      0,
+      3,
+    );
+    nextEchoPhantom = {
+      ...ph,
+      position: newPos,
+      previous: ph.position,
+      next: nextPreview,
+      cursor: adv.index,
+      stepDir: adv.stepDir,
+      trailHazards: nextTrail,
+    };
+  }
+
   // 2. Spawn a new ghost on dynamically scaled cadence beats
   let nextEchoId = state.nextEchoId;
   let nextEchoSpawnTurn = state.nextEchoSpawnTurn;
@@ -1241,9 +1468,10 @@ export function step(state: GameState, action: Action): GameState {
         ...(state.rival ? { rivalGhostLevel: state.rival.ghostLevel } : {}),
       })
     : null;
-  const cadenceOffset =
-    (state.mode === "rival" && squadProfilePre ? squadProfilePre.cadenceOffset : 0) +
-    (prePressure ? prePressure.cadenceShift : 0);
+  const cadenceOffset = chapter
+    ? 0
+    : (state.mode === "rival" && squadProfilePre ? squadProfilePre.cadenceOffset : 0) +
+      (prePressure ? prePressure.cadenceShift : 0);
 
   if (nextTurn >= state.nextEchoSpawnTurn) {
     const interval = currentEchoInterval(
@@ -1251,12 +1479,14 @@ export function step(state: GameState, action: Action): GameState {
       state.signalsCollected,
       state.mode,
       cadenceOffset,
+      state.chapterId,
     );
     const maxEchoes = currentMaxEchoes(
       state.difficulty,
       gridSize,
       state.signalsCollected,
       state.mode,
+      state.chapterId,
     );
     const { delay, fadeEcho } = findNextDelaySlot(activeEchoes, nextTurn, maxEchoes, interval);
     if (fadeEcho) {
@@ -1270,14 +1500,16 @@ export function step(state: GameState, action: Action): GameState {
       const existingRoles = activeEchoes.map((e) =>
         isHunterEchoKind(e.kind) ? e.kind : ("stalker" as HunterRole),
       );
-      const role = selectNextHunterRole({
-        spawnCount: echoSpawnCount,
-        existingRoles,
-        squadProfile: squadProfilePre,
-        signalsCollected: state.signalsCollected,
-        difficulty: state.difficulty,
-        isRivalMode: state.mode === "rival",
-      });
+      const role = chapter
+        ? selectChapterSpawnRole(chapter, existingRoles, echoSpawnCount)
+        : selectNextHunterRole({
+            spawnCount: echoSpawnCount,
+            existingRoles,
+            squadProfile: squadProfilePre,
+            signalsCollected: state.signalsCollected,
+            difficulty: state.difficulty,
+            isRivalMode: state.mode === "rival",
+          });
       const spawnPos = pickHunterSpawnTile({
         seed: state.seed,
         turn: nextTurn,
@@ -1352,7 +1584,7 @@ export function step(state: GameState, action: Action): GameState {
     }
   }
 
-  // 3. Evaluate collisions (direct hit, surge pass-through, or head-on swap)
+  // 3. Evaluate collisions (direct hit, surge pass-through, head-on swap, or Echo phantom trail)
   const colliding: Array<{ echo: Echo; swap: boolean }> = [];
   for (const echo of activeEchoes) {
     const mid = swiftMidpoints.get(echo.id);
@@ -1368,11 +1600,44 @@ export function step(state: GameState, action: Action): GameState {
     }
   }
 
+  if (nextEchoPhantom) {
+    const phantomDirect = sameTile(nextPlayer, nextEchoPhantom.position);
+    const phantomSwap =
+      !phantomDirect &&
+      nextEchoPhantom.previous !== null &&
+      sameTile(state.player, nextEchoPhantom.position) &&
+      sameTile(nextPlayer, nextEchoPhantom.previous);
+    const phantomTrail =
+      !phantomDirect &&
+      !phantomSwap &&
+      nextEchoPhantom.trailHazards.some((t) => sameTile(nextPlayer, t));
+    if (phantomDirect || phantomSwap || phantomTrail) {
+      colliding.push({
+        echo: {
+          id: 0,
+          kind: "standard",
+          delay: 0,
+          historyIndex: nextEchoPhantom.cursor,
+          stepDir: nextEchoPhantom.stepDir,
+          swiftCharge: 0,
+          position: nextEchoPhantom.position,
+          previous: nextEchoPhantom.previous,
+          next: nextEchoPhantom.next,
+          next2: null,
+          bornTurn: 0,
+          mirrored: false,
+        },
+        swap: phantomSwap,
+      });
+    }
+  }
+
   let score = state.score;
   let nearMissPot = state.nearMissPot;
   let totalPotBanked = state.totalPotBanked;
   let totalPotLost = state.totalPotLost;
   let maxPot = state.maxPot;
+  let maxPotBanked = state.maxPotBanked;
   let lastPotBanked = 0;
   let lastPotLost = 0;
   let signalsCollected = state.signalsCollected;
@@ -1419,7 +1684,10 @@ export function step(state: GameState, action: Action): GameState {
       }
       const hitIds = new Set(colliding.map((c) => c.echo.id));
       activeEchoes = activeEchoes.filter((e) => !hitIds.has(e.id));
-      echoesCleared += colliding.length;
+      if (hitIds.has(0) && nextEchoPhantom) {
+        nextEchoPhantom = { ...nextEchoPhantom, trailHazards: [] };
+      }
+      echoesCleared += colliding.filter((c) => c.echo.id !== 0).length;
       colliding.forEach((hit, idx) => {
         events.push({
           type: "shield_break",
@@ -1428,13 +1696,15 @@ export function step(state: GameState, action: Action): GameState {
           shieldsLeft: shields,
           potLost: idx === 0 ? lastPotLost : 0,
         });
-        events.push({
-          type: "echo_clear",
-          at: hit.echo.position,
-          echoId: hit.echo.id,
-          reason: "shield",
-          bonus: 0,
-        });
+        if (hit.echo.id !== 0) {
+          events.push({
+            type: "echo_clear",
+            at: hit.echo.position,
+            echoId: hit.echo.id,
+            reason: "shield",
+            bonus: 0,
+          });
+        }
       });
     } else if (first) {
       if (nearMissPot > 0) {
@@ -1536,6 +1806,7 @@ export function step(state: GameState, action: Action): GameState {
         history: nextHistory,
         moves: nextMoves,
         echoes: activeEchoes,
+        echoPhantom: nextEchoPhantom,
         nextEchoId,
         nextEchoSpawnTurn,
         echoSpawnCount,
@@ -1543,6 +1814,7 @@ export function step(state: GameState, action: Action): GameState {
         totalPotBanked,
         totalPotLost,
         maxPot,
+        maxPotBanked,
         lastPotBanked: 0,
         lastPotLost,
         grazeStreak: 0,
@@ -1565,7 +1837,20 @@ export function step(state: GameState, action: Action): GameState {
     }
   } else {
     // 4. Echo Graze detection (routes near-miss points into the unbanked bankable pot)
-    for (const echo of activeEchoes) {
+    const grazeTargets: Array<{ id: number; position: Point; previous: Point | null }> = [
+      ...activeEchoes.map((e) => ({ id: e.id, position: e.position, previous: e.previous })),
+      ...(nextEchoPhantom
+        ? [
+            {
+              id: 0,
+              position: nextEchoPhantom.position,
+              previous: nextEchoPhantom.previous,
+            },
+          ]
+        : []),
+    ];
+
+    for (const echo of grazeTargets) {
       if (turnGrazes >= 2) break;
       const nowAdj = distance(nextPlayer, echo.position, gridSize, wrapGrid) === 1;
       const slipstream =
@@ -1777,6 +2062,7 @@ export function step(state: GameState, action: Action): GameState {
     const potBanked = nearMissPot;
     if (potBanked > 0) {
       lastPotBanked = potBanked;
+      maxPotBanked = Math.max(maxPotBanked, potBanked);
       totalPotBanked += potBanked;
       nearMissPot = 0;
     }
@@ -1871,18 +2157,90 @@ export function step(state: GameState, action: Action): GameState {
 
   const adaptationPeak = Math.max(state.adaptationPeak, Math.round(nextPressure.intensity * 100));
 
+  if (chapter && signalsCollected >= state.chapterTargetSignals) {
+    events.push({
+      type: "chapter_clear",
+      chapterId: chapter.id,
+      score,
+      turns: nextTurn,
+    });
+    return {
+      ...state,
+      liveLearner: nextLearner,
+      adaptationPeak,
+      turn: nextTurn,
+      player: nextPlayer,
+      history: nextHistory,
+      moves: nextMoves,
+      signals: remainingSignals,
+      nextSignal,
+      signalStreamIndex,
+      nextSignalId,
+      echoes: activeEchoes,
+      echoPhantom: nextEchoPhantom,
+      nextEchoId,
+      nextEchoSpawnTurn,
+      echoSpawnCount,
+      monoliths,
+      pendingMonolith,
+      nextMonolithId,
+      monolithStreamIndex,
+      score,
+      nearMissPot,
+      totalPotBanked,
+      totalPotLost,
+      maxPot,
+      maxPotBanked,
+      lastPotBanked,
+      lastPotLost,
+      signalsCollected,
+      flow,
+      peakFlow,
+      resonance,
+      resonanceGoal,
+      shieldsEarned,
+      pendingPrism,
+      shields,
+      grazes,
+      grazeStreak,
+      pulseStreak,
+      visitedCorners,
+      secretsTriggered,
+      echoesCleared,
+      readState: wasReadActive
+        ? "resolved"
+        : state.readState === "resolved"
+          ? "idle"
+          : state.readState,
+      pendingReadGuess: null,
+      lastReadReveal,
+      readHits,
+      readAttempts,
+      readOutsmartStreak,
+      status: "won",
+      fatalEchoId: null,
+      fatalSwap: false,
+      deathCause: null,
+      lastEvents: events,
+    };
+  }
+
   const nextPhase = phaseForState(signalsCollected, state.difficulty, state.mode);
   if (nextPhase > state.phase) {
     events.push({ type: "phase_shift", phase: nextPhase, name: phaseName(nextPhase) });
   }
 
   const monolithTriggerMod = state.difficulty === "hard" ? 5 : 6;
+  const chapterMonolithMax = chapter ? (chapter.enableMonoliths ? 1 : 0) : cfg.monolithMax;
   const monolithAllowed =
     state.mode !== "zen" &&
-    cfg.monolithMax > 0 &&
-    (nextPhase >= 2 || (state.mode === "rival" && nextTurn >= 15)) &&
+    state.mode !== "echo" &&
+    chapterMonolithMax > 0 &&
+    (nextPhase >= 2 ||
+      (state.mode === "rival" && nextTurn >= 15) ||
+      Boolean(chapter?.enableMonoliths && nextTurn >= 10)) &&
     !pendingMonolith &&
-    monoliths.length < cfg.monolithMax &&
+    monoliths.length < chapterMonolithMax &&
     nextTurn % monolithTriggerMod === 0;
 
   if (monolithAllowed) {
@@ -2066,7 +2424,8 @@ export function step(state: GameState, action: Action): GameState {
   }
 
   // 9. Advance Predictor Read cycle (1-turn warning -> secret hidden guess commit -> post-move reveal)
-  const predictorEcho = state.hunterActive
+  const readAllowed = state.hunterActive && (!chapter || chapter.enableRead);
+  const predictorEcho = readAllowed
     ? (activeEchoes.find((e) => e.kind === "predictor") ?? null)
     : null;
   let nextReadState: ReadPhase = "idle";
@@ -2145,6 +2504,7 @@ export function step(state: GameState, action: Action): GameState {
     signalStreamIndex,
     nextSignalId,
     echoes: activeEchoes,
+    echoPhantom: nextEchoPhantom,
     nextEchoId,
     nextEchoSpawnTurn,
     echoSpawnCount,
@@ -2158,6 +2518,7 @@ export function step(state: GameState, action: Action): GameState {
     totalPotBanked,
     totalPotLost,
     maxPot,
+    maxPotBanked,
     lastPotBanked,
     lastPotLost,
     signalsCollected,

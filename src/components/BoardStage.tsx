@@ -174,6 +174,9 @@ export function BoardStage({
             const danger = tileDangerMap.get(key);
             const isFatal = game.status === "dead" && sameTile(pt, game.player);
             const isMonolith = game.monoliths.some((m) => sameTile(m.position, pt));
+            const isEchoHazard = Boolean(
+              game.echoPhantom?.trailHazards.some((h) => sameTile(h, pt)),
+            );
 
             return (
               <button
@@ -181,6 +184,7 @@ export function BoardStage({
                 type="button"
                 tabIndex={-1}
                 data-danger={danger ?? undefined}
+                data-echo-hazard={isEchoHazard ? "true" : undefined}
                 aria-label={
                   isMonolith
                     ? `Blocked monolith ${x + 1}, ${y + 1}`
@@ -194,6 +198,7 @@ export function BoardStage({
                   "tile-cell",
                   action ? "interactive" : "",
                   isMonolith ? "monolith-tile" : "",
+                  isEchoHazard ? "echo-trail-hazard" : "",
                   danger === "lethal" ? "danger-lethal" : "",
                   danger === "shield" ? "danger-shield" : "",
                   isFatal ? "fatal-tile" : "",
@@ -324,6 +329,49 @@ export function BoardStage({
               </g>
             );
           })}
+          {game.echoPhantom && (
+            <g>
+              {game.echoPhantom.trailHazards.length > 0 && (
+                <path
+                  d={pointsToSvgPath(
+                    [...game.echoPhantom.trailHazards.slice().reverse(), game.echoPhantom.position],
+                    size,
+                    wrap,
+                  )}
+                  fill="none"
+                  stroke="var(--phantom)"
+                  strokeWidth="1.15"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeOpacity="0.45"
+                />
+              )}
+              {game.echoPhantom.next && (
+                <>
+                  <path
+                    d={pointsToSvgPath(
+                      [game.echoPhantom.position, game.echoPhantom.next],
+                      size,
+                      wrap,
+                    )}
+                    fill="none"
+                    stroke="var(--phantom)"
+                    strokeWidth="1.25"
+                    strokeDasharray="1.8 1.6"
+                    strokeLinecap="round"
+                    strokeOpacity="0.82"
+                  />
+                  <circle
+                    cx={centerCoord(game.echoPhantom.next.x, size)}
+                    cy={centerCoord(game.echoPhantom.next.y, size)}
+                    r="1.45"
+                    fill="var(--phantom)"
+                    fillOpacity="0.86"
+                  />
+                </>
+              )}
+            </g>
+          )}
         </svg>
 
         {/* Pending Monolith 2-Turn Telegraph */}
@@ -378,6 +426,22 @@ export function BoardStage({
         {phantomPos && (
           <div className="entity phantom-entity" style={entityStyle(phantomPos)}>
             <span className="phantom-body" />
+          </div>
+        )}
+
+        {/* Active Player Echo Phantom (Race Your Echo Mode) */}
+        {game.echoPhantom && (
+          <div
+            data-testid="echo-phantom-entity"
+            className={`entity echo-phantom-entity ${
+              game.status === "dead" && game.fatalEchoId === 0 ? "fatal" : ""
+            }`}
+            style={entityStyle(game.echoPhantom.position)}
+          >
+            <span className="echo-phantom-body" title="Your Echo — leaves hazard trail tiles">
+              <i className="echo-eye" />
+              <i className="echo-eye" />
+            </span>
           </div>
         )}
 

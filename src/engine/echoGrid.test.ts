@@ -5,6 +5,7 @@ import {
   currentMaxEchoes,
   dailyNumber,
   dailySeed,
+  DEFAULT_ECHO_FALLBACK_MOVES,
   DEFAULT_MUTATORS,
   DIFFICULTY_CONFIGS,
   distance,
@@ -24,6 +25,7 @@ import {
   buildShareCard,
   decodeReplayCode,
   encodeReplayCode,
+  formatDailyShareCard,
   packMoves,
   unpackMoves,
   verifyRun,
@@ -467,7 +469,7 @@ describe("Echo Grid v3 — Unified Background Learning & The Read Across All Lev
 
   it("runs The Read lifecycle (1-turn warning -> secret active commit -> post-move reveal) without leaking in getDangerMap()", () => {
     let state = createGame("read-lifecycle-seed", "flow", undefined, "medium");
-    expect(state.rulesVersion).toBe(3);
+    expect(state.rulesVersion).toBe(RULES_VERSION);
     expect(state.readState).toBe("idle");
     expect(state.pendingReadGuess).toBeNull();
 
@@ -619,5 +621,101 @@ describe("Echo Grid v3 — Unified Background Learning & The Read Across All Lev
     }
     expect(zen.readState).toBe("idle");
     expect(zen.readAttempts).toBe(0);
+  });
+
+  it("runs Race Your Echo mode deterministically with trail hazards, collisions, fallback path, and replay round-trip", () => {
+    // 1. No prior run -> uses deterministic seeded fallback trajectory
+    const fallbackEcho = createGame("echo-fallback-seed", "echo");
+    expect(fallbackEcho.echoPhantom).not.toBeNull();
+    expect(fallbackEcho.echoPhantom?.isFallback).toBe(true);
+    expect(fallbackEcho.echoPhantom?.sourceMoves).toBe(DEFAULT_ECHO_FALLBACK_MOVES);
+
+    // 2. Custom last-run trajectory steps deterministically and leaves trail hazard tiles
+    const lastRunMoves = "UURRDD";
+    const echoRun = createGame("echo-custom-seed", "echo", DEFAULT_MUTATORS, "medium", {
+      echoMoves: lastRunMoves,
+    });
+    expect(echoRun.echoPhantom?.isFallback).toBe(false);
+    expect(echoRun.echoPhantom?.position).toEqual({ x: 2, y: 3 });
+
+    // Move left while echo phantom moves Up -> (2, 2), leaving trail hazard at (2, 3)
+    const afterOne = step(echoRun, "L");
+    expect(afterOne.echoPhantom?.position).toEqual({ x: 2, y: 2 });
+    expect(afterOne.echoPhantom?.trailHazards.some((t) => t.x === 2 && t.y === 3)).toBe(true);
+
+    // Stepping back onto the glowing trail hazard breaks shield / triggers hazard hit
+    const shieldsBefore = afterOne.shields;
+    const hitTrail = step(afterOne, "R");
+    expect(hitTrail.shields).toBeLessThan(shieldsBefore);
+
+    // Verify replay code round-trip preserves echoPhantom trajectory & final score identically
+    const fullRun = playActions(
+      createGame("echo-replay-seed", "echo", DEFAULT_MUTATORS, "medium", {
+        echoMoves: "RRRDDD",
+      }),
+      ["L", "L", "U", "U", "R", "R"],
+    );
+    const code = encodeReplayCode({
+      rulesVersion: RULES_VERSION,
+      mode: "echo",
+      difficulty: fullRun.difficulty,
+      seed: fullRun.seed,
+      moves: fullRun.moves,
+      mutators: fullRun.mutators,
+      echoMoves: fullRun.echoPhantom!.sourceMoves,
+    });
+    const decoded = decodeReplayCode(code);
+    expect(decoded?.mode).toBe("echo");
+    expect(decoded?.echoMoves).toBe("RRRDDD");
+
+    const timeline = buildReplayTimeline(
+      decoded!.seed,
+      decoded!.moves,
+      "echo",
+      decoded!.mutators,
+      decoded!.difficulty,
+      decoded?.echoMoves ? { echoMoves: decoded.echoMoves } : undefined,
+    );
+    expect(timeline.at(-1)).toEqual(fullRun);
+  });
+
+  it("formats compact shareable Daily chat result cards for both counted and practice attempts", () => {
+    const countedCard = formatDailyShareCard({
+      date: "2026-12-18",
+      score: 1240,
+      gemsBanked: 7,
+      potBanked: 215,
+      readHits: 3,
+      readAttempts: 8,
+      turns: 44,
+      peakFlow: 5,
+      grazes: 11,
+      streak: 4,
+      rank: 3,
+      percentile: 91,
+      practice: false,
+    });
+    expect(countedCard).toContain("Echo Grid Daily 2026-12-18");
+    expect(countedCard).toContain("Score 1,240");
+    expect(countedCard).toContain("Gems 7");
+    expect(countedCard).toContain("Pot +215");
+    expect(countedCard).toContain("Read 3/8");
+    expect(countedCard).toContain("#3");
+    expect(countedCard).toContain("Top 9%");
+    expect(countedCard).toContain("4d streak");
+    expect(countedCard).not.toContain("Practice");
+
+    const practiceCard = formatDailyShareCard({
+      date: "2026-12-18",
+      score: 480,
+      gemsBanked: 3,
+      potBanked: 40,
+      readHits: 2,
+      readAttempts: 4,
+      turns: 20,
+      peakFlow: 2,
+      practice: true,
+    });
+    expect(practiceCard).toContain("· Practice");
   });
 });

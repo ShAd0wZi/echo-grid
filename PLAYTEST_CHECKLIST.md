@@ -70,10 +70,11 @@
 ---
 
 ## Phase 4 — Reasons to Come Back
-- **Engineering Gate:** `UNLOCKED (In Progress)`
+- **Engineering Gate:** `TECH PASS` (`RULES_VERSION = 4`)
 - **Human Gate:** `PENDING`
 - **Done When (Roadmap):** *At least 3 of 10 testers are still playing a week later, without reminders.*
 - **Human Playtest Checks:**
+  - [ ] Live mobile browser visual check (`390x844` & `360x800`): verify Daily Practice banner, chat share card, Chapters/Boss progression strip, Echo phantom trail visibility, and Studio/Profile unlock badges have zero overlap/clipping *(deferred from automated browser check per user directive)*.
   - [ ] Share the Daily run result card in a group chat; verify 2+ friends get identical gem layouts and exactly 1 counted Daily attempt.
   - [ ] Play through all ghost-introduction chapters through the combined boss encounter; verify pacing and difficulty curve feel rewarding.
   - [ ] Play "Race your echo" mode; confirm dodging your previous run's replay feels readable and fun.
@@ -83,7 +84,7 @@
 ---
 
 ## Phase 5 — Online Security & Launch Readiness
-- **Engineering Gate:** `LOCKED`
+- **Engineering Gate:** `UNLOCKED (In Progress)`
 - **Human Gate:** `PENDING`
 - **Done When (Roadmap):** *A faked score is rejected in a test, and a stranger can install and play.*
 - **Human Playtest & Launch Checks:**

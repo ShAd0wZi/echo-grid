@@ -1,5 +1,15 @@
 import { useState } from "react";
-import { Check, Lock, Palette, Play, SlidersHorizontal, Sparkles, Volume2, X } from "lucide-react";
+import {
+  Check,
+  Lock,
+  Palette,
+  Play,
+  SlidersHorizontal,
+  Sparkles,
+  Volume2,
+  Waves,
+  X,
+} from "lucide-react";
 import {
   DIFFICULTY_CONFIGS,
   type Difficulty,
@@ -7,16 +17,20 @@ import {
   type Mutators,
   type SecretId,
 } from "../engine/echoGrid";
+import type { AvatarGlyph } from "../engine/playerModel";
 import { playPreviewChime } from "../engine/sound";
 import {
+  getCosmeticCatalog,
   SOUNDSCAPES,
   THEMES,
   TOTAL_SECRETS,
+  type PlayerProgress,
   type PlaytestTelemetryStore,
   type Preferences,
   type SoundscapeId,
   type ThemeId,
 } from "../engine/storage";
+import { AvatarSigil } from "./AvatarSigil";
 import { PlaytestTelemetryPanel } from "./PlaytestTelemetryPanel";
 
 type StudioTab = "themes" | "sound" | "lab";
@@ -24,14 +38,18 @@ type StudioTab = "themes" | "sound" | "lab";
 type StudioDrawerProps = {
   initialTab?: StudioTab;
   prefs: Preferences;
+  progress: PlayerProgress;
   unlockedThemes: ThemeId[];
   discoveredSecrets: SecretId[];
   labMutators: Mutators;
+  isAdvancedUnlocked: boolean;
   telemetry?: PlaytestTelemetryStore;
   onClearTelemetry?: () => void;
   onUpdatePrefs: (patch: Partial<Preferences>) => void;
+  onSelectCosmetic?: (patch: { avatarGlyph?: AvatarGlyph; avatarHue?: number }) => void;
   onUpdateLab: (mutators: Mutators) => void;
   onLaunchLab: (mutators: Mutators, difficulty: Difficulty) => void;
+  onLaunchZen?: () => void;
   onClose: () => void;
 };
 
@@ -46,17 +64,23 @@ const SECRET_WHISPERS: Record<SecretId, string> = {
 export function StudioDrawer({
   initialTab = "themes",
   prefs,
+  progress,
   unlockedThemes,
   discoveredSecrets,
   labMutators,
+  isAdvancedUnlocked,
   telemetry,
   onClearTelemetry,
   onUpdatePrefs,
+  onSelectCosmetic,
   onUpdateLab,
   onLaunchLab,
+  onLaunchZen,
   onClose,
 }: StudioDrawerProps) {
-  const [tab, setTab] = useState<StudioTab>(initialTab);
+  const [tab, setTab] = useState<StudioTab>(
+    initialTab === "lab" && !isAdvancedUnlocked ? "themes" : initialTab,
+  );
   const [labDifficulty, setLabDifficulty] = useState<Difficulty>(prefs.difficulty);
   const [showSecretLog, setShowSecretLog] = useState(false);
 
@@ -68,7 +92,13 @@ export function StudioDrawer({
     onUpdateLab({ ...labMutators, gridSize });
   };
 
-  const visibleThemes = THEMES.filter((t) => !t.secret || unlockedThemes.includes(t.id));
+  const activeTab: StudioTab = tab === "lab" && !isAdvancedUnlocked ? "themes" : tab;
+  const catalog = getCosmeticCatalog(progress);
+  const visibleThemes = THEMES.filter(
+    (t) => !t.secret || (isAdvancedUnlocked && unlockedThemes.includes(t.id)),
+  );
+  const activeGlyph = progress.profile.avatarGlyph;
+  const activeHue = progress.profile.avatarHue;
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -84,7 +114,9 @@ export function StudioDrawer({
             <h2 id="studio-title" className="sheet-title">
               Studio
             </h2>
-            <p className="sheet-subtitle">Make the board look, sound, and play your way.</p>
+            <p className="sheet-subtitle">
+              Themes, sigils, colors, and sound tailored to your runs.
+            </p>
           </div>
           <button type="button" className="icon-btn" aria-label="Close Studio" onClick={onClose}>
             <X size={18} />
@@ -95,40 +127,44 @@ export function StudioDrawer({
           <button
             type="button"
             role="tab"
-            aria-selected={tab === "themes"}
-            className={`tab-btn ${tab === "themes" ? "active" : ""}`}
+            aria-selected={activeTab === "themes"}
+            className={`tab-btn ${activeTab === "themes" ? "active" : ""}`}
             onClick={() => setTab("themes")}
           >
             <Palette size={14} style={{ display: "inline", marginRight: 5 }} />
-            Themes
+            Style
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected={tab === "sound"}
-            className={`tab-btn ${tab === "sound" ? "active" : ""}`}
+            aria-selected={activeTab === "sound"}
+            className={`tab-btn ${activeTab === "sound" ? "active" : ""}`}
             onClick={() => setTab("sound")}
           >
             <Volume2 size={14} style={{ display: "inline", marginRight: 5 }} />
             Sound
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "lab"}
-            className={`tab-btn ${tab === "lab" ? "active" : ""}`}
-            onClick={() => setTab("lab")}
-          >
-            <SlidersHorizontal size={14} style={{ display: "inline", marginRight: 5 }} />
-            Lab
-          </button>
+          {isAdvancedUnlocked && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "lab"}
+              className={`tab-btn ${activeTab === "lab" ? "active" : ""}`}
+              onClick={() => setTab("lab")}
+            >
+              <SlidersHorizontal size={14} style={{ display: "inline", marginRight: 5 }} />
+              Lab
+            </button>
+          )}
         </div>
 
-        {tab === "themes" && (
+        {activeTab === "themes" && (
           <div className="theme-list">
+            <div className="field-label">BOARD THEMES</div>
             {visibleThemes.map((theme) => {
               const unlocked = unlockedThemes.includes(theme.id);
               const selected = prefs.theme === theme.id;
+              const entry = catalog.themes.find((c) => c.id === theme.id);
               return (
                 <button
                   key={theme.id}
@@ -157,7 +193,9 @@ export function StudioDrawer({
                       {!unlocked && <Lock size={13} color="var(--muted)" />}
                     </div>
                     <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
-                      {unlocked ? theme.tagline : `Unlock: ${theme.unlockHint}`}
+                      {unlocked
+                        ? theme.tagline
+                        : `Goal: ${theme.unlockHint} (${entry?.progressLabel ?? "Locked"})`}
                     </div>
                   </div>
                   <div className="swatches" aria-hidden="true">
@@ -173,7 +211,90 @@ export function StudioDrawer({
               );
             })}
 
-            {discoveredSecrets.length > 0 && (
+            <div className="field-label" style={{ marginTop: 6 }}>
+              GHOST SIGILS ({catalog.sigils.filter((s) => s.unlocked).length}/
+              {catalog.sigils.length})
+            </div>
+            <div className="cosmetic-goal-grid" data-testid="studio-sigils-grid">
+              {catalog.sigils.map((sigil) => {
+                const selected = activeGlyph === sigil.id;
+                return (
+                  <button
+                    key={sigil.id}
+                    type="button"
+                    disabled={!sigil.unlocked}
+                    aria-label={`Sigil ${sigil.name}`}
+                    className={`cosmetic-goal-card ${selected ? "selected" : ""} ${
+                      !sigil.unlocked ? "locked" : ""
+                    }`}
+                    onClick={() => {
+                      if (sigil.unlocked && onSelectCosmetic) {
+                        onSelectCosmetic({ avatarGlyph: sigil.id });
+                      }
+                    }}
+                  >
+                    <AvatarSigil glyph={sigil.id} hue={activeHue} size={30} />
+                    <div style={{ minWidth: 0, flex: 1, textAlign: "left" }}>
+                      <div className="cosmetic-goal-head">
+                        <span>{sigil.name}</span>
+                        {selected && <Check size={13} color="var(--player)" />}
+                        {!sigil.unlocked && <Lock size={12} color="var(--muted)" />}
+                      </div>
+                      <div className="cosmetic-goal-sub">
+                        {sigil.unlocked
+                          ? sigil.goalLabel
+                          : `${sigil.goalLabel} (${sigil.progressLabel})`}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="field-label" style={{ marginTop: 6 }}>
+              ACCENT COLORS ({catalog.colors.filter((c) => c.unlocked).length}/
+              {catalog.colors.length})
+            </div>
+            <div className="cosmetic-goal-grid" data-testid="studio-colors-grid">
+              {catalog.colors.map((color) => {
+                const selected = activeHue === color.id;
+                return (
+                  <button
+                    key={color.id}
+                    type="button"
+                    disabled={!color.unlocked}
+                    aria-label={`Color ${color.name}`}
+                    className={`cosmetic-goal-card ${selected ? "selected" : ""} ${
+                      !color.unlocked ? "locked" : ""
+                    }`}
+                    onClick={() => {
+                      if (color.unlocked && onSelectCosmetic) {
+                        onSelectCosmetic({ avatarHue: color.id });
+                      }
+                    }}
+                  >
+                    <span
+                      className="cosmetic-color-dot"
+                      style={{ background: `oklch(0.75 0.17 ${color.id})` }}
+                    />
+                    <div style={{ minWidth: 0, flex: 1, textAlign: "left" }}>
+                      <div className="cosmetic-goal-head">
+                        <span>{color.name}</span>
+                        {selected && <Check size={13} color="var(--player)" />}
+                        {!color.unlocked && <Lock size={12} color="var(--muted)" />}
+                      </div>
+                      <div className="cosmetic-goal-sub">
+                        {color.unlocked
+                          ? color.goalLabel
+                          : `${color.goalLabel} (${color.progressLabel})`}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {isAdvancedUnlocked && discoveredSecrets.length > 0 && (
               <div
                 style={{
                   marginTop: 4,
@@ -235,7 +356,7 @@ export function StudioDrawer({
           </div>
         )}
 
-        {tab === "sound" && (
+        {activeTab === "sound" && (
           <div className="option-list">
             <div style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)" }}>
               INSTRUMENT SOUNDSCAPE
@@ -333,7 +454,7 @@ export function StudioDrawer({
           </div>
         )}
 
-        {tab === "lab" && (
+        {activeTab === "lab" && isAdvancedUnlocked && (
           <div className="option-list">
             <div>
               <div
@@ -457,8 +578,44 @@ export function StudioDrawer({
               <Play size={16} />
               Play Custom Grid
             </button>
+
+            {onLaunchZen && (
+              <button
+                type="button"
+                className="secondary-cta"
+                onClick={() => {
+                  onLaunchZen();
+                  onClose();
+                }}
+              >
+                <Waves size={15} />
+                Launch Calm Zen Mode
+              </button>
+            )}
           </div>
         )}
+
+        <div className="option-row advanced-toggle-card">
+          <div>
+            <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+              Show Advanced (Lab, Secrets &amp; DNA)
+            </div>
+            <div style={{ fontSize: 11.5, color: "var(--muted)" }}>
+              {isAdvancedUnlocked && !prefs.showAdvanced
+                ? "Unlocked via progression — Lab, Secrets & Playstyle DNA active"
+                : "Reveal custom Lab mutators, Secret logs & Playstyle DNA panels"}
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            data-testid="toggle-show-advanced"
+            aria-checked={prefs.showAdvanced || isAdvancedUnlocked}
+            aria-label="Show Advanced (Lab, Secrets & DNA)"
+            className={`toggle-pill ${prefs.showAdvanced || isAdvancedUnlocked ? "on" : ""}`}
+            onClick={() => onUpdatePrefs({ showAdvanced: !prefs.showAdvanced })}
+          />
+        </div>
 
         {telemetry && onClearTelemetry && (
           <PlaytestTelemetryPanel telemetry={telemetry} onClear={onClearTelemetry} />

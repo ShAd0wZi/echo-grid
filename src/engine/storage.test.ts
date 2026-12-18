@@ -5,20 +5,27 @@ import {
   applyOnlineProfileToProgress,
   buildPlaytestTelemetryExport,
   clearPlaytestTelemetry,
+  getCosmeticCatalog,
+  hasCompletedDailyToday,
   incrementPlaytestReplayClicks,
+  isAdvancedUnlocked,
   loadPlaytestTelemetry,
+  loadPreferences,
   loadProgress,
   recordPlaytestRun,
+  recordRunProgress,
+  sanitizeUnlockedTheme,
+  savePreferences,
   saveProgress,
   summarizePlaytestTelemetry,
 } from "./storage";
 
-describe("Storage Versioning (Rules v3 Reset) & Playtest Telemetry", () => {
+describe("Storage Versioning (Rules v4 Reset), Phase 4 Unlocks, Daily Lock & Telemetry", () => {
   beforeEach(() => {
     localStorage.clear();
   });
 
-  it("resets incompatible v1/v2 scores/replays when upgrading to RULES_VERSION = 3 while preserving profile & brain", () => {
+  it("resets incompatible v1/v2/v3 scores/replays when upgrading to RULES_VERSION = 4 while preserving profile & brain", () => {
     const legacyBrain = {
       ...createDefaultBrain(),
       runsAnalyzed: 9,
@@ -29,7 +36,7 @@ describe("Storage Versioning (Rules v3 Reset) & Playtest Telemetry", () => {
       "echo-grid:v2:progress",
       JSON.stringify({
         clientId: "legacy-client-1",
-        rulesVersion: 2,
+        rulesVersion: 3,
         profile: {
           playerId: "player-uuid-1",
           clientId: "legacy-client-1",
@@ -138,19 +145,228 @@ describe("Storage Versioning (Rules v3 Reset) & Playtest Telemetry", () => {
       updatedAt: "2026-12-14T00:00:00Z",
     };
 
-    const withV2 = applyOnlineProfileToProgress(progress, {
+    const withOldV3 = applyOnlineProfileToProgress(progress, {
       ...baseOnline,
-      bestRulesVersion: 2,
+      bestRulesVersion: 3,
     });
-    expect(withV2.bests.flow).toBe(0);
+    expect(withOldV3.bests.flow).toBe(0);
 
-    const withV3 = applyOnlineProfileToProgress(withV2, {
+    const withCurrent = applyOnlineProfileToProgress(withOldV3, {
       ...baseOnline,
       bestAdaptiveScore: 1300,
       bestRulesVersion: RULES_VERSION,
     });
-    expect(withV3.bests.flow).toBe(1300);
-    expect(withV3.bests.flowByDifficulty.medium).toBe(1300);
+    expect(withCurrent.bests.flow).toBe(1300);
+    expect(withCurrent.bests.flowByDifficulty.medium).toBe(1300);
+  });
+
+  it("enforces 1 counted Daily attempt per UTC date and isolates 2nd practice attempts", () => {
+    const p0 = loadProgress();
+    const seed = "2026-12-18";
+    expect(hasCompletedDailyToday(p0, seed)).toBe(false);
+
+    const firstAttempt = {
+      ...step(createGame(seed, "daily"), "U"),
+      status: "dead" as const,
+      score: 340,
+      signalsCollected: 4,
+      totalPotBanked: 80,
+      turn: 18,
+      peakFlow: 3,
+      grazes: 9,
+      readHits: 2,
+      readAttempts: 3,
+    };
+    const r1 = recordRunProgress(p0, firstAttempt, true);
+    expect(r1.dailyCounted).toBe(true);
+    expect(r1.isNewBest).toBe(true);
+    expect(hasCompletedDailyToday(r1.progress, seed)).toBe(true);
+    expect(r1.progress.bests.dailyByDate[seed]).toBe(340);
+    expect(r1.progress.unlockedColors).toContain(132);
+
+    const tel1 = recordPlaytestRun(firstAttempt, { dailyCounted: r1.dailyCounted });
+    expect(tel1.runs[0]?.dailyCounted).toBe(true);
+
+    // 2nd completed Daily run on same day with higher score is strictly practice (not counted!)
+    const practiceAttempt = {
+      ...step(createGame(seed, "daily"), "R"),
+      status: "dead" as const,
+      score: 9999,
+      signalsCollected: 12,
+      turn: 42,
+    };
+    const r2 = recordRunProgress(r1.progress, practiceAttempt, true);
+    expect(r2.dailyCounted).toBe(false);
+    expect(r2.isNewBest).toBe(false);
+    expect(loadProgress().bests.dailyByDate[seed]).toBe(340);
+    expect(loadProgress().dailyAttemptsByDate[seed]?.score).toBe(340);
+
+    const tel2 = recordPlaytestRun(practiceAttempt, { dailyCounted: r2.dailyCounted });
+    expect(tel2.runs[1]?.dailyCounted).toBe(false);
+  });
+
+  it("isolates Daily mid-run steps and mid-run Reset from mutating bests, replay, or dailyStreak before finish", () => {
+    const p0 = loadProgress();
+    const seed = "2026-12-19";
+
+    // Intermediate mid-run Daily steps (finished === false, even with high score & turn >= 5) must NOT mutate Daily records
+    const midRun = {
+      ...step(createGame(seed, "daily"), "U"),
+      status: "playing" as const,
+      score: 200,
+      signalsCollected: 3,
+      turn: 15,
+      peakFlow: 3,
+    };
+    const afterMid = recordRunProgress(p0, midRun, false);
+    expect(afterMid.isNewBest).toBe(false);
+    expect(hasCompletedDailyToday(afterMid.progress, seed)).toBe(false);
+    expect(afterMid.progress.bests.dailyByDate[seed]).toBeUndefined();
+    expect(afterMid.progress.bestSignals.dailyByDate[seed]).toBeUndefined();
+    expect(afterMid.progress.bestRunReplay.dailyByDate[seed]).toBeUndefined();
+    expect(afterMid.progress.dailyAttemptsByDate[seed]).toBeUndefined();
+    expect(afterMid.progress.dailyStreak).toEqual({
+      current: 0,
+      best: 0,
+      lastPlayedDate: null,
+      history: [],
+    });
+
+    // Simulate mid-run Reset followed by a finished attempt with lower score (40 pts)
+    const finishedAttempt = {
+      ...step(createGame(seed, "daily"), "R"),
+      status: "dead" as const,
+      score: 40,
+      signalsCollected: 1,
+      turn: 6,
+      peakFlow: 2,
+    };
+    const afterFinish = recordRunProgress(afterMid.progress, finishedAttempt, true);
+    expect(afterFinish.dailyCounted).toBe(true);
+    expect(afterFinish.isNewBest).toBe(true);
+    expect(afterFinish.progress.bests.dailyByDate[seed]).toBe(40);
+    expect(afterFinish.progress.bestSignals.dailyByDate[seed]).toBe(1);
+    expect(afterFinish.progress.bestRunReplay.dailyByDate[seed]?.score).toBe(40);
+    expect(afterFinish.progress.dailyAttemptsByDate[seed]?.score).toBe(40);
+    expect(afterFinish.progress.dailyStreak.current).toBe(1);
+    expect(afterFinish.progress.dailyStreak.history).toEqual([seed]);
+    expect(afterFinish.progress.dailyStreak.lastPlayedDate).toBe(seed);
+
+    // Practice Daily mid-run steps and finishes afterwards remain isolated
+    const practiceMid = {
+      ...midRun,
+      score: 9999,
+      signalsCollected: 20,
+      turn: 30,
+    };
+    const afterPracticeMid = recordRunProgress(afterFinish.progress, practiceMid, false);
+    expect(afterPracticeMid.progress.bests.dailyByDate[seed]).toBe(40);
+    expect(afterPracticeMid.progress.bestSignals.dailyByDate[seed]).toBe(1);
+    expect(afterPracticeMid.progress.dailyStreak.current).toBe(1);
+  });
+
+  it("blocks persisted v4 locked themes, sigils, and colors from auto-unlocking or bypassing lock gating", () => {
+    const base = loadProgress();
+    saveProgress({
+      ...base,
+      rulesVersion: RULES_VERSION,
+      unlockedThemes: ["obsidian", "paper"],
+      unlockedSigils: ["diamond", "orbit"],
+      unlockedColors: [184, 346],
+      profile: {
+        ...base.profile,
+        created: true,
+        handle: "TamperTest",
+        avatarGlyph: "crown",
+        avatarHue: 28,
+      },
+    });
+    savePreferences({
+      ...loadPreferences(),
+      theme: "aurora",
+    });
+
+    const reloaded = loadProgress();
+    expect(reloaded.unlockedSigils).toEqual(["diamond", "orbit"]);
+    expect(reloaded.unlockedColors).toEqual([184, 346]);
+    expect(reloaded.profile.avatarGlyph).toBe("diamond");
+    expect(reloaded.profile.avatarHue).toBe(184);
+
+    // Invalid theme IDs in preferences clamp to obsidian; locked themes clamp via sanitizeUnlockedTheme
+    const prefs = loadPreferences();
+    expect(sanitizeUnlockedTheme(prefs.theme, reloaded.unlockedThemes)).toBe("obsidian");
+    expect(sanitizeUnlockedTheme("aurora", ["obsidian", "paper", "aurora"])).toBe("aurora");
+
+    localStorage.setItem("echo-grid:v2:prefs", JSON.stringify({ theme: "nonexistent-theme" }));
+    expect(loadPreferences().theme).toBe("obsidian");
+  });
+
+  it("persists goal-based theme, sigil, and color unlocks plus chapter/advanced progression across reloads", () => {
+    const start = loadProgress();
+    const prefs = loadPreferences();
+    expect(prefs.showAdvanced).toBe(false);
+    expect(isAdvancedUnlocked(start, prefs)).toBe(false);
+
+    // High single-gem pot (100+) unlocks Hex sigil & Amber color + persists across loadProgress()
+    const potRun = {
+      ...step(createGame("pot-goal-1", "flow", undefined, "medium"), "U"),
+      status: "dead" as const,
+      score: 350,
+      turn: 12,
+      maxPotBanked: 120,
+      lastPotBanked: 120,
+      signalsCollected: 5,
+      peakFlow: 3,
+      echoesCleared: 1,
+    };
+    const afterPot = recordRunProgress(start, potRun, true);
+    expect(afterPot.newlyUnlockedSigils).toContain("hex");
+    expect(afterPot.newlyUnlockedColors).toContain(28);
+    expect(afterPot.newlyUnlocked).toEqual(expect.arrayContaining(["matcha", "dusk", "porcelain"]));
+
+    // Clearing Chapter 1 unlocks Prism sigil & Chapter 2
+    const ch1Win = {
+      ...step(
+        createGame("chapter-1-stalker", "chapter", undefined, "easy", { chapterId: "ch1" }),
+        "U",
+      ),
+      status: "won" as const,
+      turn: 14,
+      score: 260,
+      signalsCollected: 4,
+    };
+    const afterCh1 = recordRunProgress(afterPot.progress, ch1Win, true);
+    expect(afterCh1.progress.chapters.completed).toContain("ch1");
+    expect(afterCh1.progress.chapters.unlocked).toContain("ch2");
+    expect(afterCh1.newlyUnlockedSigils).toContain("prism");
+    expect(afterCh1.progress.stats.runsPlayed).toBe(2);
+    expect(isAdvancedUnlocked(afterCh1.progress, prefs)).toBe(false);
+    expect(isAdvancedUnlocked(afterCh1.progress, { ...prefs, showAdvanced: true })).toBe(true);
+
+    // 3rd run or Boss clear unlocks Advanced & Aurora/Crown
+    const bossWin = {
+      ...step(
+        createGame("chapter-5-boss", "chapter", undefined, "hard", { chapterId: "ch5" }),
+        "U",
+      ),
+      status: "won" as const,
+      turn: 28,
+      score: 680,
+      signalsCollected: 6,
+    };
+    const afterBoss = recordRunProgress(afterCh1.progress, bossWin, true);
+    expect(afterBoss.newlyUnlocked).toContain("aurora");
+    expect(afterBoss.newlyUnlockedSigils).toContain("crown");
+    expect(isAdvancedUnlocked(afterBoss.progress, prefs)).toBe(true);
+
+    const reloaded = loadProgress();
+    expect(reloaded.unlockedThemes).toContain("aurora");
+    expect(reloaded.unlockedSigils).toEqual(expect.arrayContaining(["hex", "prism", "crown"]));
+    expect(reloaded.unlockedColors).toContain(28);
+    expect(reloaded.chapters.completed).toEqual(expect.arrayContaining(["ch1", "ch5"]));
+    const catalog = getCosmeticCatalog(reloaded);
+    expect(catalog.themes.find((t) => t.id === "aurora")?.unlocked).toBe(true);
+    expect(catalog.sigils.find((s) => s.id === "wave")?.unlocked).toBe(false);
   });
 
   it("records, summarizes, tracks replay clicks, exports JSON, and clears playtest telemetry", () => {
@@ -219,10 +435,10 @@ describe("Storage Versioning (Rules v3 Reset) & Playtest Telemetry", () => {
     expect(exported.runs[0]?.readHits).toBe(3);
     expect(exported.runs[0]?.readAttempts).toBe(8);
 
-    // Stale v2 telemetry store is cleanly isolated on load under RULES_VERSION = 3
+    // Stale v3 telemetry store is cleanly isolated on load under RULES_VERSION = 4
     localStorage.setItem(
       "echo-grid:v2:playtest-telemetry",
-      JSON.stringify({ rulesVersion: 2, replayClicks: 5, runs: [{ score: 999, turns: 50 }] }),
+      JSON.stringify({ rulesVersion: 3, replayClicks: 5, runs: [{ score: 999, turns: 50 }] }),
     );
     expect(loadPlaytestTelemetry()).toEqual({
       rulesVersion: RULES_VERSION,

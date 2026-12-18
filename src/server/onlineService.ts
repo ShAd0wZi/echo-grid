@@ -813,6 +813,28 @@ export async function verifyAndSubmitOnlineDailyRun(
     };
   }
 
+  if (currentPlayerId && isSupabaseConfigured()) {
+    const existing = await supabaseSelect<Array<{ id: string }>>(
+      `daily_runs?seed=eq.${encodeURIComponent(seed)}&player_id=eq.${encodeURIComponent(currentPlayerId)}&rules_version=eq.${RULES_VERSION}&select=id&limit=1`,
+      true,
+    );
+    if (existing.status === "live" && Array.isArray(existing.data) && existing.data.length > 0) {
+      const leaderboard = await queryOnlineDailyLeaderboard(seed, currentPlayerId);
+      return {
+        accepted: false,
+        status: "live",
+        reason: "Daily attempt already recorded for today (1 counted attempt per day).",
+        verifiedScore: verified.score,
+        verifiedSignals: verified.signals,
+        verifiedTurns: verified.turns,
+        totalRuns: leaderboard.totalRuns,
+        ...(leaderboard.myRank !== undefined ? { rank: leaderboard.myRank } : {}),
+        ...(leaderboard.myPercentile !== undefined ? { percentile: leaderboard.myPercentile } : {}),
+        leaderboard,
+      };
+    }
+  }
+
   const basePayload = {
     p_client_id: input.clientId,
     p_token_hash: input.tokenHash,

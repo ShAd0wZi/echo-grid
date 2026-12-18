@@ -527,6 +527,7 @@ export function playStepAudio(events: StepEvent[], options: SoundOptions): void 
         }
         break;
       }
+      case "chapter_clear":
       case "secret": {
         playSecretFanfare(options.soundscape, options.enabled);
         triggerHaptic([18, 22, 18, 22, 30], options.hapticsEnabled);

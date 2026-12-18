@@ -20,7 +20,7 @@ import {
   topBlindSpot,
   type BrainTraits,
 } from "../engine/playerModel";
-import type { PlaytestTelemetryStore } from "../engine/storage";
+import type { PlayerProgress, PlaytestTelemetryStore } from "../engine/storage";
 import type { OnlinePlayerProfile, OnlineRivalChallengeEntry } from "../engine/supabaseClient";
 import { AvatarSigil } from "./AvatarSigil";
 import { PlaytestTelemetryPanel } from "./PlaytestTelemetryPanel";
@@ -28,12 +28,15 @@ import { PlaytestTelemetryPanel } from "./PlaytestTelemetryPanel";
 type ProfileModalProps = {
   profile: OnlinePlayerProfile;
   isOwnProfile: boolean;
+  isAdvancedUnlocked?: boolean;
+  progress?: PlayerProgress;
   syncCode?: string;
   onlineSynced?: boolean;
   challenges: OnlineRivalChallengeEntry[];
   loadingChallenges?: boolean;
   telemetry?: PlaytestTelemetryStore;
   onClearTelemetry?: () => void;
+  onToggleAdvanced?: () => void;
   onChallengeGhost: (target: OnlinePlayerProfile) => void;
   onShareGhostLink: (handle: string) => Promise<boolean>;
   onEditProfile?: () => void;
@@ -54,12 +57,15 @@ const TRAIT_ROWS: readonly { key: keyof BrainTraits; label: string; low: string;
 export function ProfileModal({
   profile,
   isOwnProfile,
+  isAdvancedUnlocked = false,
+  progress,
   syncCode,
   onlineSynced,
   challenges,
   loadingChallenges,
   telemetry,
   onClearTelemetry,
+  onToggleAdvanced,
   onChallengeGhost,
   onShareGhostLink,
   onEditProfile,
@@ -114,12 +120,14 @@ export function ProfileModal({
                 <h2 id="profile-modal-title" className="sheet-title" style={{ margin: 0 }}>
                   @{profile.handle}
                 </h2>
-                <span className="ghost-lv-pill">
-                  Lv.{Math.max(profile.ghostLevel, levelInfo.level)} · {levelInfo.tier}
-                </span>
+                {isAdvancedUnlocked && (
+                  <span className="ghost-lv-pill">
+                    Lv.{Math.max(profile.ghostLevel, levelInfo.level)} · {levelInfo.tier}
+                  </span>
+                )}
               </div>
               <p className="sheet-subtitle" style={{ marginTop: 3 }}>
-                {profile.bio || arch.tagline}
+                {profile.bio || (isAdvancedUnlocked ? arch.tagline : "Echo Grid Challenger")}
               </p>
             </div>
           </div>
@@ -128,33 +136,35 @@ export function ProfileModal({
           </button>
         </div>
 
-        {/* Archetype & Ghost Tactics Banner */}
-        <div
-          className="archetype-banner"
-          style={
-            {
-              "--arch-color": `oklch(0.76 0.17 ${arch.accentHue})`,
-            } as CSSProperties
-          }
-        >
+        {/* Archetype & Ghost Tactics Banner (gated until Advanced unlocked) */}
+        {isAdvancedUnlocked && (
           <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 8,
-            }}
+            className="archetype-banner"
+            style={
+              {
+                "--arch-color": `oklch(0.76 0.17 ${arch.accentHue})`,
+              } as CSSProperties
+            }
           >
-            <span className="archetype-title">
-              <Brain size={15} />
-              {arch.name}
-            </span>
-            <span className="orbit-chip">{orbitLabel}</span>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 8,
+              }}
+            >
+              <span className="archetype-title">
+                <Brain size={15} />
+                {arch.name}
+              </span>
+              <span className="orbit-chip">{orbitLabel}</span>
+            </div>
+            <div className="archetype-desc">
+              <strong>Ghost Squad Style:</strong> {arch.ghostStyle}
+            </div>
           </div>
-          <div className="archetype-desc">
-            <strong>Ghost Squad Style:</strong> {arch.ghostStyle}
-          </div>
-        </div>
+        )}
 
         {/* Primary Action Row */}
         {isOwnProfile ? (
@@ -237,75 +247,117 @@ export function ProfileModal({
           </div>
         </div>
 
-        {/* Playstyle Brain Breakdown + 6x6 Movement Heatmap */}
-        <div className="brain-grid">
-          <div className="brain-panel">
-            <div className="field-label" style={{ marginBottom: 8 }}>
-              LEARNED PLAYSTYLE DNA
-            </div>
-            <div className="trait-list">
-              {TRAIT_ROWS.map((row) => {
-                const pct = Math.round((profile.brain.traits[row.key] ?? 0.5) * 100);
-                return (
-                  <div key={row.key} className="trait-row">
-                    <div className="trait-meta">
-                      <span>{row.label}</span>
-                      <strong>{pct}%</strong>
-                    </div>
-                    <div className="trait-track">
+        {/* Playstyle Brain Breakdown + 6x6 Movement Heatmap (gated until Advanced unlocked) */}
+        {isAdvancedUnlocked ? (
+          <>
+            <div className="brain-grid">
+              <div className="brain-panel">
+                <div className="field-label" style={{ marginBottom: 8 }}>
+                  LEARNED PLAYSTYLE DNA
+                </div>
+                <div className="trait-list">
+                  {TRAIT_ROWS.map((row) => {
+                    const pct = Math.round((profile.brain.traits[row.key] ?? 0.5) * 100);
+                    return (
+                      <div key={row.key} className="trait-row">
+                        <div className="trait-meta">
+                          <span>{row.label}</span>
+                          <strong>{pct}%</strong>
+                        </div>
+                        <div className="trait-track">
+                          <span
+                            className="trait-fill"
+                            style={{
+                              width: `${Math.max(6, pct)}%`,
+                              background: `oklch(0.75 0.16 ${profile.avatarHue})`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="brain-panel heatmap-panel">
+                <div className="field-label" style={{ marginBottom: 8 }}>
+                  6×6 HABIT HEATMAP
+                </div>
+                <div className="mini-heatmap" aria-label="6 by 6 movement heatmap">
+                  {profile.brain.heatmap.slice(0, 36).map((heat, idx) => {
+                    const intensity = Math.max(0.08, Math.min(1, heat));
+                    return (
                       <span
-                        className="trait-fill"
+                        key={idx}
+                        className="heat-cell"
                         style={{
-                          width: `${Math.max(6, pct)}%`,
-                          background: `oklch(0.75 0.16 ${profile.avatarHue})`,
+                          background: `oklch(0.74 0.18 ${profile.avatarHue} / ${Math.round(intensity * 85)}%)`,
                         }}
                       />
-                    </div>
+                    );
+                  })}
+                </div>
+                <div className="heatmap-caption">
+                  Brighter tiles = lanes your Ghost &amp; Monoliths expect you to use.
+                </div>
+              </div>
+            </div>
+
+            {blindSpot && (
+              <div className="blindspot-card">
+                <ShieldAlert
+                  size={16}
+                  color="var(--echo)"
+                  style={{ flexShrink: 0, marginTop: 1 }}
+                />
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 12.5 }}>
+                    Detected Vulnerability: {blindSpot.label}
                   </div>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="brain-panel heatmap-panel">
-            <div className="field-label" style={{ marginBottom: 8 }}>
-              6×6 HABIT HEATMAP
-            </div>
-            <div className="mini-heatmap" aria-label="6 by 6 movement heatmap">
-              {profile.brain.heatmap.slice(0, 36).map((heat, idx) => {
-                const intensity = Math.max(0.08, Math.min(1, heat));
-                return (
-                  <span
-                    key={idx}
-                    className="heat-cell"
+                  <div
                     style={{
-                      background: `oklch(0.74 0.18 ${profile.avatarHue} / ${Math.round(intensity * 85)}%)`,
+                      fontSize: 11.5,
+                      color: "var(--muted)",
+                      marginTop: 2,
+                      lineHeight: 1.45,
                     }}
-                  />
-                );
-              })}
-            </div>
-            <div className="heatmap-caption">
-              Brighter tiles = lanes your Ghost &amp; Monoliths expect you to use.
-            </div>
-          </div>
-        </div>
-
-        {/* Blind Spot Callout */}
-        {blindSpot && (
-          <div className="blindspot-card">
-            <ShieldAlert size={16} color="var(--echo)" style={{ flexShrink: 0, marginTop: 1 }} />
-            <div>
-              <div style={{ fontWeight: 700, fontSize: 12.5 }}>
-                Detected Vulnerability: {blindSpot.label}
+                  >
+                    {blindSpot.tip}
+                  </div>
+                </div>
               </div>
-              <div
-                style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 2, lineHeight: 1.45 }}
-              >
-                {blindSpot.tip}
+            )}
+          </>
+        ) : (
+          isOwnProfile && (
+            <div className="empty-mini-card" data-testid="dna-gated-notice">
+              <div style={{ fontWeight: 700, color: "var(--fg)", marginBottom: 4 }}>
+                Progress Summary
               </div>
+              {progress && (
+                <div style={{ fontSize: 12, marginBottom: 8 }}>
+                  Chapters cleared: <strong>{progress.chapters.completed.length}/5</strong> ·
+                  Sigils: <strong>{progress.unlockedSigils.length}/6</strong> · Colors:{" "}
+                  <strong>{progress.unlockedColors.length}/6</strong>
+                </div>
+              )}
+              <div style={{ fontSize: 11.5 }}>
+                Play 3 runs, clear Chapter 5 Boss, or turn on{" "}
+                <strong>Show Advanced (Lab, Secrets &amp; DNA)</strong> in Studio to reveal
+                Playstyle DNA &amp; Habit Heatmaps.
+              </div>
+              {onToggleAdvanced && (
+                <button
+                  type="button"
+                  className="mini-pill-btn accent"
+                  style={{ marginTop: 8 }}
+                  onClick={onToggleAdvanced}
+                >
+                  Show Advanced Now
+                </button>
+              )}
             </div>
-          </div>
+          )
         )}
 
         {/* Recent Online Rival Matches */}
