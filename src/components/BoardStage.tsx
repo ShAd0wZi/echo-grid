@@ -369,6 +369,14 @@ export function BoardStage({
           const isCharged =
             (echo.kind === "swift" && echo.swiftCharge === 2) ||
             (echo.kind === "interceptor" && Boolean(echo.next2));
+          const readAura =
+            echo.kind === "predictor" && game.status === "playing"
+              ? game.readState === "warning"
+                ? "reading-warning"
+                : game.readState === "active"
+                  ? "reading-active"
+                  : ""
+              : "";
           return (
             <div
               key={`echo-${echo.id}`}
@@ -377,6 +385,7 @@ export function BoardStage({
                 "echo-entity",
                 echo.kind !== "standard" ? echo.kind : "",
                 isCharged ? "charged" : "",
+                readAura,
                 echo.mirrored ? "mirrored" : "",
                 isFatal ? "fatal" : "",
               ]
@@ -414,6 +423,26 @@ export function BoardStage({
             <i className="player-core" />
           </span>
         </div>
+
+        {/* Post-Move Secret Read Guess Reveal Marker (strictly hidden prior to player's move) */}
+        {game.readState === "resolved" &&
+          game.lastReadReveal &&
+          game.lastReadReveal.turn === game.turn && (
+            <div
+              data-testid="read-reveal-marker"
+              className={`entity read-reveal-entity ${game.lastReadReveal.hit ? "hit" : "outsmart"}`}
+              style={entityStyle(game.lastReadReveal.predictedPos)}
+            >
+              <span className="read-reveal-reticle" />
+              <span className="read-reveal-tag">
+                {game.lastReadReveal.hit
+                  ? "READ!"
+                  : game.lastReadReveal.predictedAction === "P"
+                    ? "MISS · P"
+                    : "MISSED"}
+              </span>
+            </div>
+          )}
 
         {/* Decoupled Radial Bursts & Floating Callouts */}
         {bursts.map((burst) => (

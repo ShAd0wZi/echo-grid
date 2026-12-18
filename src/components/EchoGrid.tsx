@@ -249,6 +249,20 @@ function EchoCadenceRing({ turnsUntil, interval }: { turnsUntil: number; interva
   );
 }
 
+function clearTimeoutRef(ref: { current: number | null }) {
+  if (ref.current !== null) {
+    window.clearTimeout(ref.current);
+    ref.current = null;
+  }
+}
+
+function clearRafRef(ref: { current: number | null }) {
+  if (ref.current !== null) {
+    window.cancelAnimationFrame(ref.current);
+    ref.current = null;
+  }
+}
+
 export function EchoGrid({
   initialReplayCode,
   initialRivalHandle,
@@ -316,6 +330,7 @@ export function EchoGrid({
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
 
   const gameRef = useRef<GameState>(game);
+  const undoStackRef = useRef<GameState[]>([]);
   const progressRef = useRef<PlayerProgress | null>(progress);
   const prefsRef = useRef<Preferences>(prefs);
   const dragOrigin = useRef<{ x: number; y: number; pointerId: number } | null>(null);
@@ -325,16 +340,32 @@ export function EchoGrid({
   const potTimerRef = useRef<number | null>(null);
   const summaryTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const burstTimersRef = useRef<Set<number>>(new Set());
+  const shakeRafRef = useRef<number | null>(null);
+  const shakeTimerRef = useRef<number | null>(null);
+  const logoPulseRafRef = useRef<number | null>(null);
+  const logoPulseTimerRef = useRef<number | null>(null);
+  const scorePopRafRef = useRef<number | null>(null);
+  const scorePopTimerRef = useRef<number | null>(null);
+  const potGainRafRef = useRef<number | null>(null);
+  const potGainTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
   const logoTapsRef = useRef<{ count: number; lastAt: number }>({ count: 0, lastAt: 0 });
   const rivalDeepLinkHandledRef = useRef(false);
+
+  const replaceUndoStack = useCallback((nextStack: GameState[]) => {
+    undoStackRef.current = nextStack;
+    setUndoStack(nextStack);
+  }, []);
 
   const trackReplayClick = useCallback(() => {
     setTelemetry(incrementPlaytestReplayClicks());
   }, []);
 
   const clearPotFeedback = useCallback(() => {
-    if (potTimerRef.current) window.clearTimeout(potTimerRef.current);
-    potTimerRef.current = null;
+    clearTimeoutRef(potTimerRef);
+    clearRafRef(potGainRafRef);
+    clearTimeoutRef(potGainTimerRef);
     setPotGainPop(false);
     setPotBankAnim(null);
     setPotLostAnim(null);
@@ -352,8 +383,12 @@ export function EchoGrid({
 
   const showToast = useCallback((message: string) => {
     setToast(message);
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
+    clearTimeoutRef(toastTimerRef);
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      if (!mountedRef.current) return;
+      setToast(null);
+    }, 3200);
   }, []);
 
   const pushBurstsFromEvents = useCallback((events: StepEvent[]) => {
@@ -418,6 +453,32 @@ export function EchoGrid({
           kind: "shield",
           label: `-${evt.potLost} POT`,
         });
+      } else if (evt.type === "read_resolved") {
+        if (evt.hit) {
+          created.push({
+            id: burstIdRef.current++,
+            at: evt.at,
+            kind: "shield",
+            label:
+              evt.shieldLost > 0
+                ? "READ! -1 SHIELD"
+                : evt.potLost > 0
+                  ? `READ! -${evt.potLost} POT`
+                  : "READ!",
+          });
+        } else {
+          created.push({
+            id: burstIdRef.current++,
+            at: evt.at,
+            kind: "signal",
+            label:
+              evt.bonusPoints > 0
+                ? evt.bonusToPot
+                  ? `OUTSMARTED! +${evt.bonusPoints} POT`
+                  : `OUTSMARTED! +${evt.bonusPoints}`
+                : "OUTSMARTED",
+          });
+        }
       } else if (evt.type === "secret") {
         created.push({
           id: burstIdRef.current++,
@@ -436,16 +497,27 @@ export function EchoGrid({
     if (created.length === 0) return;
     setBursts((prev) => [...prev.slice(-8), ...created]);
     const ids = new Set(created.map((c) => c.id));
-    window.setTimeout(() => {
+    const timerId = window.setTimeout(() => {
+      burstTimersRef.current.delete(timerId);
+      if (!mountedRef.current) return;
       setBursts((prev) => prev.filter((item) => !ids.has(item.id)));
     }, 760);
+    burstTimersRef.current.add(timerId);
   }, []);
 
   const triggerShake = useCallback(() => {
+    clearRafRef(shakeRafRef);
+    clearTimeoutRef(shakeTimerRef);
     setShaking(false);
-    requestAnimationFrame(() => {
+    shakeRafRef.current = window.requestAnimationFrame(() => {
+      shakeRafRef.current = null;
+      if (!mountedRef.current) return;
       setShaking(true);
-      window.setTimeout(() => setShaking(false), 240);
+      shakeTimerRef.current = window.setTimeout(() => {
+        shakeTimerRef.current = null;
+        if (!mountedRef.current) return;
+        setShaking(false);
+      }, 240);
     });
   }, []);
 
@@ -517,7 +589,7 @@ export function EchoGrid({
         rival?: RivalProfile | null;
       },
     ) => {
-      if (summaryTimerRef.current) window.clearTimeout(summaryTimerRef.current);
+      clearTimeoutRef(summaryTimerRef);
       clearPotFeedback();
       setShowSummary(false);
       setReplay(null);
@@ -552,11 +624,15 @@ export function EchoGrid({
       setDifficulty(fresh.difficulty);
       gameRef.current = fresh;
       setGame(fresh);
-      setUndoStack([]);
+      replaceUndoStack([]);
+      for (const timerId of burstTimersRef.current) {
+        window.clearTimeout(timerId);
+      }
+      burstTimersRef.current.clear();
       setBursts([]);
       saveActiveRun(fresh);
     },
-    [clearPotFeedback],
+    [clearPotFeedback, replaceUndoStack],
   );
 
   const startRivalChallenge = useCallback(
@@ -796,6 +872,29 @@ export function EchoGrid({
   ]);
 
   useEffect(() => {
+    mountedRef.current = true;
+    const burstTimers = burstTimersRef.current;
+    return () => {
+      mountedRef.current = false;
+      clearTimeoutRef(potTimerRef);
+      clearTimeoutRef(summaryTimerRef);
+      clearTimeoutRef(toastTimerRef);
+      for (const timerId of burstTimers) {
+        window.clearTimeout(timerId);
+      }
+      burstTimers.clear();
+      clearRafRef(shakeRafRef);
+      clearTimeoutRef(shakeTimerRef);
+      clearRafRef(logoPulseRafRef);
+      clearTimeoutRef(logoPulseTimerRef);
+      clearRafRef(scorePopRafRef);
+      clearTimeoutRef(scorePopTimerRef);
+      clearRafRef(potGainRafRef);
+      clearTimeoutRef(potGainTimerRef);
+    };
+  }, []);
+
+  useEffect(() => {
     document.documentElement.dataset["theme"] = prefs.theme;
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     if (themeMeta) {
@@ -864,10 +963,18 @@ export function EchoGrid({
     const count = now - prev.lastAt < 2200 ? prev.count + 1 : 1;
     logoTapsRef.current = { count, lastAt: now };
 
+    clearRafRef(logoPulseRafRef);
+    clearTimeoutRef(logoPulseTimerRef);
     setLogoPulse(false);
-    requestAnimationFrame(() => {
+    logoPulseRafRef.current = window.requestAnimationFrame(() => {
+      logoPulseRafRef.current = null;
+      if (!mountedRef.current) return;
       setLogoPulse(true);
-      window.setTimeout(() => setLogoPulse(false), 280);
+      logoPulseTimerRef.current = window.setTimeout(() => {
+        logoPulseTimerRef.current = null;
+        if (!mountedRef.current) return;
+        setLogoPulse(false);
+      }, 280);
     });
 
     if (count === 7) {
@@ -887,7 +994,7 @@ export function EchoGrid({
         if (nextMode === "lab") setStudioTab("lab");
         return;
       }
-      if (summaryTimerRef.current) window.clearTimeout(summaryTimerRef.current);
+      clearTimeoutRef(summaryTimerRef);
       clearPotFeedback();
       setShowSummary(false);
       setReplay(null);
@@ -900,12 +1007,12 @@ export function EchoGrid({
         setDifficulty(resumed.difficulty);
         gameRef.current = resumed;
         setGame(resumed);
-        setUndoStack([]);
+        replaceUndoStack([]);
       } else {
         startFreshRun(nextMode, { difficulty: prefsRef.current.difficulty });
       }
     },
-    [clearPotFeedback, mode, replay, startFreshRun],
+    [clearPotFeedback, mode, replaceUndoStack, replay, startFreshRun],
   );
 
   const switchDifficulty = useCallback(
@@ -914,7 +1021,7 @@ export function EchoGrid({
       setDifficulty(nextDiff);
       if (mode !== "flow") return;
 
-      if (summaryTimerRef.current) window.clearTimeout(summaryTimerRef.current);
+      clearTimeoutRef(summaryTimerRef);
       clearPotFeedback();
       setShowSummary(false);
       setReplay(null);
@@ -924,12 +1031,12 @@ export function EchoGrid({
       if (resumed) {
         gameRef.current = resumed;
         setGame(resumed);
-        setUndoStack([]);
+        replaceUndoStack([]);
       } else {
         startFreshRun("flow", { difficulty: nextDiff });
       }
     },
-    [clearPotFeedback, mode, startFreshRun, updatePrefs],
+    [clearPotFeedback, mode, replaceUndoStack, startFreshRun, updatePrefs],
   );
 
   // Sync finished run + evolved Playstyle Brain to Supabase
@@ -1062,7 +1169,17 @@ export function EchoGrid({
         return;
       }
 
-      setUndoStack((prev) => [...prev.slice(-15), current]);
+      // Clear rewind history across Read reveal boundaries so players cannot peek at
+      // pendingReadGuess on an active Read turn and rewind to farm Outsmart bonuses.
+      const resolvedRead =
+        next.readState === "resolved" ||
+        current.readState === "active" ||
+        next.lastEvents.some((e) => e.type === "read_resolved");
+      if (resolvedRead) {
+        replaceUndoStack([]);
+      } else {
+        replaceUndoStack([...undoStackRef.current.slice(-15), current]);
+      }
       gameRef.current = next;
       setGame(next);
       saveActiveRun(next);
@@ -1076,34 +1193,60 @@ export function EchoGrid({
       pushBurstsFromEvents(next.lastEvents);
 
       if (next.score > current.score) {
+        clearRafRef(scorePopRafRef);
+        clearTimeoutRef(scorePopTimerRef);
         setScorePop(false);
-        requestAnimationFrame(() => {
+        scorePopRafRef.current = window.requestAnimationFrame(() => {
+          scorePopRafRef.current = null;
+          if (!mountedRef.current) return;
           setScorePop(true);
-          window.setTimeout(() => setScorePop(false), 230);
+          scorePopTimerRef.current = window.setTimeout(() => {
+            scorePopTimerRef.current = null;
+            if (!mountedRef.current) return;
+            setScorePop(false);
+          }, 230);
         });
       }
 
       if (next.nearMissPot > current.nearMissPot) {
+        clearRafRef(potGainRafRef);
+        clearTimeoutRef(potGainTimerRef);
         setPotGainPop(false);
-        requestAnimationFrame(() => {
+        potGainRafRef.current = window.requestAnimationFrame(() => {
+          potGainRafRef.current = null;
+          if (!mountedRef.current) return;
           setPotGainPop(true);
-          window.setTimeout(() => setPotGainPop(false), 240);
+          potGainTimerRef.current = window.setTimeout(() => {
+            potGainTimerRef.current = null;
+            if (!mountedRef.current) return;
+            setPotGainPop(false);
+          }, 240);
         });
       }
 
       if (next.lastPotBanked > 0) {
-        if (potTimerRef.current) window.clearTimeout(potTimerRef.current);
+        clearTimeoutRef(potTimerRef);
         setPotLostAnim(null);
         setPotBankAnim({ key: potFeedbackIdRef.current++, amount: next.lastPotBanked });
-        potTimerRef.current = window.setTimeout(() => setPotBankAnim(null), 820);
+        potTimerRef.current = window.setTimeout(() => {
+          potTimerRef.current = null;
+          if (!mountedRef.current) return;
+          setPotBankAnim(null);
+        }, 820);
       } else if (next.lastPotLost > 0) {
-        if (potTimerRef.current) window.clearTimeout(potTimerRef.current);
+        clearTimeoutRef(potTimerRef);
         setPotBankAnim(null);
         setPotLostAnim({ key: potFeedbackIdRef.current++, amount: next.lastPotLost });
-        potTimerRef.current = window.setTimeout(() => setPotLostAnim(null), 860);
+        potTimerRef.current = window.setTimeout(() => {
+          potTimerRef.current = null;
+          if (!mountedRef.current) return;
+          setPotLostAnim(null);
+        }, 860);
       }
 
-      const shieldBroken = next.lastEvents.some((e) => e.type === "shield_break");
+      const shieldBroken = next.lastEvents.some(
+        (e) => e.type === "shield_break" || (e.type === "read_resolved" && e.hit),
+      );
       if (shieldBroken || next.status === "dead") {
         triggerShake();
       }
@@ -1159,23 +1302,36 @@ export function EchoGrid({
           clearActiveRun(next.mode, next.difficulty);
           setSummaryMeta({ isNewBest, newlyUnlocked, insight });
           void syncFinishedRunOnline(next, updated);
+          clearTimeoutRef(summaryTimerRef);
           summaryTimerRef.current = window.setTimeout(() => {
+            summaryTimerRef.current = null;
+            if (!mountedRef.current) return;
             setShowSummary(true);
           }, 450);
         }
       }
     },
-    [anyModalOpen, pushBurstsFromEvents, triggerShake, showToast, syncFinishedRunOnline],
+    [
+      anyModalOpen,
+      pushBurstsFromEvents,
+      replaceUndoStack,
+      triggerShake,
+      showToast,
+      syncFinishedRunOnline,
+    ],
   );
 
   const handleRewind = useCallback(() => {
     const current = gameRef.current;
+    const stack = undoStackRef.current;
     if (replay || showSummary || current.status !== "playing") return;
-    if (current.rewindsLeft <= 0 || undoStack.length === 0) return;
+    if (current.readState === "resolved") return;
+    if (current.rewindsLeft <= 0 || stack.length === 0) return;
+
+    const prevSnapshot = stack[stack.length - 1];
+    if (!prevSnapshot || prevSnapshot.readState === "active") return;
 
     unlockAudio();
-    const prevSnapshot = undoStack[undoStack.length - 1];
-    if (!prevSnapshot) return;
 
     const restored: GameState = {
       ...prevSnapshot,
@@ -1183,7 +1339,7 @@ export function EchoGrid({
       rewindsLeft: Math.max(0, current.rewindsLeft - 1),
       lastEvents: [],
     };
-    setUndoStack((stack) => stack.slice(0, -1));
+    replaceUndoStack(stack.slice(0, -1));
     clearPotFeedback();
     gameRef.current = restored;
     setGame(restored);
@@ -1194,7 +1350,7 @@ export function EchoGrid({
       soundscape: prefsRef.current.soundscape,
       gridSize: restored.mutators.gridSize,
     });
-  }, [clearPotFeedback, replay, showSummary, undoStack]);
+  }, [clearPotFeedback, replaceUndoStack, replay, showSummary]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1979,6 +2135,47 @@ export function EchoGrid({
             </div>
           </div>
         </div>
+
+        {/* Predictor "The Read" Live Tally & Status Strip */}
+        {displayedGame.hunterActive && (
+          <div className="read-strip" aria-live="polite">
+            <span className="read-tally-pill" data-testid="read-tally">
+              Read you <strong>{displayedGame.readHits}</strong> of{" "}
+              <strong>{displayedGame.readAttempts}</strong>
+            </span>
+            <span
+              data-testid="read-status"
+              className={[
+                "read-status-badge",
+                displayedGame.readState === "warning"
+                  ? "warning"
+                  : displayedGame.readState === "active"
+                    ? "active"
+                    : displayedGame.readState === "resolved" && displayedGame.lastReadReveal
+                      ? displayedGame.lastReadReveal.hit
+                        ? "hit"
+                        : "outsmart"
+                      : "idle",
+              ].join(" ")}
+            >
+              {displayedGame.readState === "warning"
+                ? "READ NEXT TURN"
+                : displayedGame.readState === "active"
+                  ? "READ ACTIVE · LOCKED"
+                  : displayedGame.readState === "resolved" && displayedGame.lastReadReveal
+                    ? displayedGame.lastReadReveal.hit
+                      ? displayedGame.lastReadReveal.shieldLost > 0
+                        ? `Guessed ${displayedGame.lastReadReveal.predictedAction} · READ! -1 Shield`
+                        : displayedGame.lastReadReveal.potLost > 0
+                          ? `Guessed ${displayedGame.lastReadReveal.predictedAction} · READ! -${displayedGame.lastReadReveal.potLost} Pot`
+                          : `Guessed ${displayedGame.lastReadReveal.predictedAction} · READ!${displayedGame.lastReadReveal.penaltyPoints > 0 ? ` -${displayedGame.lastReadReveal.penaltyPoints}` : ""}`
+                      : `Guessed ${displayedGame.lastReadReveal.predictedAction} · OUTSMARTED!${displayedGame.lastReadReveal.bonusPoints > 0 ? ` +${displayedGame.lastReadReveal.bonusPoints}${displayedGame.lastReadReveal.bonusToPot ? " POT" : ""}` : ""}`
+                    : displayedGame.echoes.some((e) => e.kind === "predictor")
+                      ? "Predictor watching…"
+                      : "Scanning patterns…"}
+            </span>
+          </div>
+        )}
 
         {/* The Museum-Grade Board Stage */}
         <BoardStage

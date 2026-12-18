@@ -206,7 +206,7 @@ describe("Online Rival Handle Lookup — Wildcard Hardening", () => {
   });
 });
 
-describe("Leaderboard Rules v2 Version Isolation & Legacy DB Compatibility", () => {
+describe("Leaderboard Rules v3 Version Isolation & Legacy DB Compatibility", () => {
   const originalFetch = globalThis.fetch;
 
   beforeEach(() => {
@@ -222,7 +222,7 @@ describe("Leaderboard Rules v2 Version Isolation & Legacy DB Compatibility", () 
     vi.restoreAllMocks();
   });
 
-  it("queries rules_version=eq.2 for Daily and Adaptive leaderboards and filters v1 rows", async () => {
+  it("queries rules_version=eq.3 for Daily and Adaptive leaderboards and filters v1/v2 rows", async () => {
     const requestedUrls: string[] = [];
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -231,13 +231,13 @@ describe("Leaderboard Rules v2 Version Isolation & Legacy DB Compatibility", () 
         return new Response(
           JSON.stringify([
             {
-              id: "run-v1",
+              id: "run-v2",
               player_id: "p1",
-              handle: "OldV1",
+              handle: "OldV2",
               avatar_glyph: "diamond",
               avatar_hue: 184,
               archetype: "architect",
-              seed: "flow-medium-1",
+              seed: "flow-medium-r2-1",
               score: 1852,
               signals: 11,
               turns: 127,
@@ -245,17 +245,17 @@ describe("Leaderboard Rules v2 Version Isolation & Legacy DB Compatibility", () 
               adaptation_peak: 40,
               moves: "URDL",
               brain_snapshot: {},
-              rules_version: 1,
+              rules_version: 2,
               created_at: "2026-12-13T00:00:00Z",
             },
             {
-              id: "run-v2",
+              id: "run-v3",
               player_id: "p2",
-              handle: "NewV2",
+              handle: "NewV3",
               avatar_glyph: "prism",
               avatar_hue: 132,
               archetype: "dancer",
-              seed: "flow-medium-r2-1",
+              seed: "flow-medium-r3-1",
               score: 1300,
               signals: 11,
               turns: 129,
@@ -263,7 +263,7 @@ describe("Leaderboard Rules v2 Version Isolation & Legacy DB Compatibility", () 
               adaptation_peak: 45,
               moves: "URDL",
               brain_snapshot: {},
-              rules_version: 2,
+              rules_version: RULES_VERSION,
               created_at: "2026-12-14T13:00:00Z",
             },
           ]),
@@ -274,10 +274,10 @@ describe("Leaderboard Rules v2 Version Isolation & Legacy DB Compatibility", () 
       return new Response(
         JSON.stringify([
           {
-            id: "2026-12-14:p1",
+            id: "r2:2026-12-14:p1",
             seed: "2026-12-14",
             player_id: "p1",
-            handle: "OldV1",
+            handle: "OldV2",
             avatar_glyph: "diamond",
             avatar_hue: 184,
             score: 1287,
@@ -285,14 +285,14 @@ describe("Leaderboard Rules v2 Version Isolation & Legacy DB Compatibility", () 
             turns: 62,
             peak_flow: 6,
             moves: "UURR",
-            rules_version: 1,
+            rules_version: 2,
             created_at: "2026-12-14T00:00:00Z",
           },
           {
-            id: "r2:2026-12-14:p2",
+            id: `r${RULES_VERSION}:2026-12-14:p2`,
             seed: "2026-12-14",
             player_id: "p2",
-            handle: "NewV2",
+            handle: "NewV3",
             avatar_glyph: "prism",
             avatar_hue: 132,
             score: 1042,
@@ -300,7 +300,7 @@ describe("Leaderboard Rules v2 Version Isolation & Legacy DB Compatibility", () 
             turns: 62,
             peak_flow: 6,
             moves: "UURR",
-            rules_version: 2,
+            rules_version: RULES_VERSION,
             created_at: "2026-12-14T13:00:00Z",
           },
         ]),
@@ -311,12 +311,12 @@ describe("Leaderboard Rules v2 Version Isolation & Legacy DB Compatibility", () 
     const adaptive = await fetchAdaptiveLeaderboard("p2", 20);
     expect(requestedUrls[0]).toContain(`rules_version=eq.${RULES_VERSION}`);
     expect(adaptive.rulesVersion).toBe(RULES_VERSION);
-    expect(adaptive.runs.map((r) => r.handle)).toEqual(["NewV2"]);
+    expect(adaptive.runs.map((r) => r.handle)).toEqual(["NewV3"]);
 
     const daily = await queryOnlineDailyLeaderboard("2026-12-14", "p2");
     expect(requestedUrls[1]).toContain(`rules_version=eq.${RULES_VERSION}`);
     expect(daily.rulesVersion).toBe(RULES_VERSION);
-    expect(daily.topRuns.map((r) => r.handle)).toEqual(["NewV2"]);
+    expect(daily.topRuns.map((r) => r.handle)).toEqual(["NewV3"]);
   });
 
   it("falls back gracefully on un-migrated live Supabase tables without rules_version column", async () => {
@@ -357,13 +357,13 @@ describe("Leaderboard Rules v2 Version Isolation & Legacy DB Compatibility", () 
               created_at: "2026-12-13T00:00:00Z",
             },
             {
-              id: "current-v2",
+              id: "current-v3",
               player_id: "p2",
-              handle: "CurrentV2",
+              handle: "CurrentV3",
               avatar_glyph: "prism",
               avatar_hue: 132,
               archetype: "dancer",
-              seed: "flow-medium-r2-17000001",
+              seed: `flow-medium-r${RULES_VERSION}-17000001`,
               score: 500,
               signals: 5,
               turns: 45,
@@ -382,10 +382,10 @@ describe("Leaderboard Rules v2 Version Isolation & Legacy DB Compatibility", () 
         return new Response(
           JSON.stringify([
             {
-              id: "2026-12-14:p1",
+              id: "r2:2026-12-14:p1",
               seed: "2026-12-14",
               player_id: "p1",
-              handle: "LegacyV1Daily",
+              handle: "LegacyV2Daily",
               avatar_glyph: "diamond",
               avatar_hue: 184,
               score: 1287,
@@ -396,10 +396,10 @@ describe("Leaderboard Rules v2 Version Isolation & Legacy DB Compatibility", () 
               created_at: "2026-12-14T00:00:00Z",
             },
             {
-              id: `r2:${g.seed}:p2`,
+              id: `r${RULES_VERSION}:${g.seed}:p2`,
               seed: g.seed,
               player_id: "p2",
-              handle: "ValidV2Daily",
+              handle: "ValidV3Daily",
               avatar_glyph: "prism",
               avatar_hue: 132,
               score: g.score,
@@ -419,11 +419,11 @@ describe("Leaderboard Rules v2 Version Isolation & Legacy DB Compatibility", () 
 
     const adaptive = await fetchAdaptiveLeaderboard();
     expect(adaptive.status).toBe("live");
-    expect(adaptive.runs.map((r) => r.handle)).toEqual(["CurrentV2"]);
+    expect(adaptive.runs.map((r) => r.handle)).toEqual(["CurrentV3"]);
 
     const daily = await queryOnlineDailyLeaderboard(g.seed);
     expect(daily.status).toBe("live");
-    expect(daily.topRuns.map((r) => r.handle)).toEqual(["ValidV2Daily"]);
+    expect(daily.topRuns.map((r) => r.handle)).toEqual(["ValidV3Daily"]);
   });
 
   it("zeros best scores on player profiles from older best_rules_version and falls back on legacy RPCs", async () => {
@@ -435,8 +435,12 @@ describe("Leaderboard Rules v2 Version Isolation & Legacy DB Compatibility", () 
       if (url.includes("/rest/v1/public_players")) {
         return new Response(
           JSON.stringify([
-            { ...makePlayerRow("OldScore", "p1"), best_rules_version: 1 },
-            { ...makePlayerRow("NewScore", "p2"), best_adaptive_score: 900, best_rules_version: 2 },
+            { ...makePlayerRow("OldScore", "p1"), best_rules_version: 2 },
+            {
+              ...makePlayerRow("NewScore", "p2"),
+              best_adaptive_score: 900,
+              best_rules_version: RULES_VERSION,
+            },
           ]),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );

@@ -12,7 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { DIFFICULTY_CONFIGS, phaseName, type GameState } from "../engine/echoGrid";
-import type { RunInsight } from "../engine/playerModel";
+import { deriveLearnedHabitInsight, type RunInsight } from "../engine/playerModel";
 import { THEMES, type ThemeId } from "../engine/storage";
 
 type RunSummarySheetProps = {
@@ -64,6 +64,8 @@ export function RunSummarySheet({
     .filter(Boolean);
 
   const isRival = game.mode === "rival" && Boolean(game.rival);
+  const learnedHabit =
+    insight?.learnedHabit || (game.turn >= 1 ? deriveLearnedHabitInsight(game.liveLearner) : null);
 
   return (
     <div
@@ -145,16 +147,25 @@ export function RunSummarySheet({
           </div>
         )}
 
-        {/* Adaptive Brain Insight Card */}
-        {insight && (
+        {/* Adaptive Brain Insight Card + Post-Run Learned Habit */}
+        {(insight || learnedHabit) && (
           <button type="button" className="insight-card" onClick={onOpenProfile}>
             <Brain size={17} color="var(--player)" style={{ flexShrink: 0, marginTop: 2 }} />
             <div style={{ textAlign: "left", flex: 1 }}>
-              <div className="insight-head-row">
-                <strong>{insight.headline}</strong>
-                <span className="insight-tag">{insight.focusTag}</span>
-              </div>
-              <div className="insight-detail">{insight.detail}</div>
+              {learnedHabit && (
+                <div className="learned-habit-line" data-testid="learned-habit-insight">
+                  <span>Learned habit:</span> {learnedHabit}
+                </div>
+              )}
+              {insight && (
+                <>
+                  <div className="insight-head-row">
+                    <strong>{insight.headline}</strong>
+                    <span className="insight-tag">{insight.focusTag}</span>
+                  </div>
+                  <div className="insight-detail">{insight.detail}</div>
+                </>
+              )}
             </div>
           </button>
         )}
@@ -243,7 +254,7 @@ export function RunSummarySheet({
           </div>
         </div>
 
-        <div className="pot-summary-strip" aria-label="Near-Miss Pot summary">
+        <div className="pot-summary-strip" aria-label="Near-Miss Pot & Read summary">
           <div className="pot-summary-item banked">
             <span>Pot Banked</span>
             <strong>+{game.totalPotBanked}</strong>
@@ -256,6 +267,14 @@ export function RunSummarySheet({
             <span>Pot Lost</span>
             <strong>-{game.totalPotLost}</strong>
           </div>
+          {game.hunterActive && (
+            <div className="pot-summary-item read" data-testid="summary-read-tally">
+              <span>Reads</span>
+              <strong>
+                {game.readHits}/{game.readAttempts}
+              </strong>
+            </div>
+          )}
         </div>
 
         <button type="button" className="primary-cta" disabled={!armed} onClick={onRestart}>

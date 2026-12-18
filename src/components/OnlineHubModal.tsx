@@ -357,7 +357,7 @@ export function OnlineHubModal({
           <div className="option-list" style={{ gap: 8 }}>
             <div className="rules-reset-banner" data-testid="rules-version-banner">
               <strong>Rules v{RULES_VERSION} Fresh Rankings</strong>
-              <span>Near-Miss Pot active · v1 scores separated</span>
+              <span>The Read + Near-Miss Pot active · prior scores separated</span>
             </div>
             {loadingAdaptive ? (
               <div className="empty-mini-card">Loading verified Adaptive Hunt runs…</div>
@@ -490,7 +490,7 @@ export function OnlineHubModal({
 
             <div className="rules-reset-banner" data-testid="daily-rules-version-banner">
               <strong>Rules v{RULES_VERSION} Fresh Rankings</strong>
-              <span>Near-Miss Pot active · v1 scores separated</span>
+              <span>The Read + Near-Miss Pot active · prior scores separated</span>
             </div>
 
             <div className="field-label-row">

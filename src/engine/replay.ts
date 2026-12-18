@@ -48,11 +48,47 @@ export type VerifiedRun = {
   potBanked: number;
   potLost: number;
   maxPot: number;
+  readHits: number;
+  readAttempts: number;
+  readAccuracy: number | null;
   echoesCleared: number;
   adaptationPeak: number;
   rivalCracked: boolean;
   finished: boolean;
 };
+
+function buildVerifiedResult(
+  state: GameState,
+  valid: boolean,
+  options?: { reason?: string; zeroMetrics?: boolean },
+): VerifiedRun {
+  const readAccuracy =
+    !options?.zeroMetrics && state.readAttempts > 0
+      ? Math.round((state.readHits / state.readAttempts) * 1000) / 10
+      : null;
+
+  return {
+    valid,
+    ...(options?.reason ? { reason: options.reason } : {}),
+    rulesVersion: state.rulesVersion,
+    state,
+    score: options?.zeroMetrics ? 0 : state.score,
+    signals: options?.zeroMetrics ? 0 : state.signalsCollected,
+    turns: options?.zeroMetrics ? 0 : state.turn,
+    peakFlow: options?.zeroMetrics ? 1 : state.peakFlow,
+    grazes: options?.zeroMetrics ? 0 : state.grazes,
+    potBanked: options?.zeroMetrics ? 0 : state.totalPotBanked,
+    potLost: options?.zeroMetrics ? 0 : state.totalPotLost,
+    maxPot: options?.zeroMetrics ? 0 : state.maxPot,
+    readHits: options?.zeroMetrics ? 0 : state.readHits,
+    readAttempts: options?.zeroMetrics ? 0 : state.readAttempts,
+    readAccuracy,
+    echoesCleared: options?.zeroMetrics ? 0 : state.echoesCleared,
+    adaptationPeak: options?.zeroMetrics ? 0 : state.adaptationPeak,
+    rivalCracked: options?.zeroMetrics ? false : state.rivalCracked,
+    finished: options?.zeroMetrics ? false : state.status === "dead",
+  };
+}
 
 const ACTION_TO_DIGIT: Record<Action, number> = { U: 0, D: 1, L: 2, R: 3, P: 4 };
 const DIGIT_TO_ACTION: readonly Action[] = ["U", "D", "L", "R", "P"];
@@ -237,130 +273,37 @@ export function verifyRun(
 ): VerifiedRun {
   let state = createGame(seed, mode, mutators, difficulty, options);
   if (options?.rulesVersion !== undefined && options.rulesVersion !== RULES_VERSION) {
-    return {
-      valid: false,
+    return buildVerifiedResult(state, false, {
       reason: `Unsupported rules version r${options.rulesVersion} (current: r${RULES_VERSION}).`,
-      rulesVersion: state.rulesVersion,
-      state,
-      score: 0,
-      signals: 0,
-      turns: 0,
-      peakFlow: 1,
-      grazes: 0,
-      potBanked: 0,
-      potLost: 0,
-      maxPot: 0,
-      echoesCleared: 0,
-      adaptationPeak: 0,
-      rivalCracked: false,
-      finished: false,
-    };
+      zeroMetrics: true,
+    });
   }
 
   if (moves.length > 4000) {
-    return {
-      valid: false,
+    return buildVerifiedResult(state, false, {
       reason: "Run exceeds maximum move limit.",
-      rulesVersion: state.rulesVersion,
-      state,
-      score: 0,
-      signals: 0,
-      turns: 0,
-      peakFlow: 1,
-      grazes: 0,
-      potBanked: 0,
-      potLost: 0,
-      maxPot: 0,
-      echoesCleared: 0,
-      adaptationPeak: 0,
-      rivalCracked: false,
-      finished: false,
-    };
+      zeroMetrics: true,
+    });
   }
 
   for (let i = 0; i < moves.length; i++) {
     const ch = moves[i] ?? "";
     if (!isValidActionChar(ch)) {
-      return {
-        valid: false,
-        reason: `Invalid action at step ${i}.`,
-        rulesVersion: state.rulesVersion,
-        state,
-        score: state.score,
-        signals: state.signalsCollected,
-        turns: state.turn,
-        peakFlow: state.peakFlow,
-        grazes: state.grazes,
-        potBanked: state.totalPotBanked,
-        potLost: state.totalPotLost,
-        maxPot: state.maxPot,
-        echoesCleared: state.echoesCleared,
-        adaptationPeak: state.adaptationPeak,
-        rivalCracked: state.rivalCracked,
-        finished: state.status === "dead",
-      };
+      return buildVerifiedResult(state, false, { reason: `Invalid action at step ${i}.` });
     }
     if (state.status !== "playing") {
-      return {
-        valid: false,
+      return buildVerifiedResult(state, false, {
         reason: "Extra moves submitted after run ended.",
-        rulesVersion: state.rulesVersion,
-        state,
-        score: state.score,
-        signals: state.signalsCollected,
-        turns: state.turn,
-        peakFlow: state.peakFlow,
-        grazes: state.grazes,
-        potBanked: state.totalPotBanked,
-        potLost: state.totalPotLost,
-        maxPot: state.maxPot,
-        echoesCleared: state.echoesCleared,
-        adaptationPeak: state.adaptationPeak,
-        rivalCracked: state.rivalCracked,
-        finished: true,
-      };
+      });
     }
     const next = step(state, ch);
     if (next === state) {
-      return {
-        valid: false,
-        reason: `Illegal wall move at step ${i}.`,
-        rulesVersion: state.rulesVersion,
-        state,
-        score: state.score,
-        signals: state.signalsCollected,
-        turns: state.turn,
-        peakFlow: state.peakFlow,
-        grazes: state.grazes,
-        potBanked: state.totalPotBanked,
-        potLost: state.totalPotLost,
-        maxPot: state.maxPot,
-        echoesCleared: state.echoesCleared,
-        adaptationPeak: state.adaptationPeak,
-        rivalCracked: state.rivalCracked,
-        finished: false,
-      };
+      return buildVerifiedResult(state, false, { reason: `Illegal wall move at step ${i}.` });
     }
     state = next;
   }
 
-  return {
-    valid: true,
-    rulesVersion: state.rulesVersion,
-    state,
-    score: state.score,
-    signals: state.signalsCollected,
-    turns: state.turn,
-    peakFlow: state.peakFlow,
-    grazes: state.grazes,
-    potBanked: state.totalPotBanked,
-    potLost: state.totalPotLost,
-    maxPot: state.maxPot,
-    echoesCleared: state.echoesCleared,
-    adaptationPeak: state.adaptationPeak,
-    rivalCracked: state.rivalCracked,
-    finished: state.status === "dead",
-  };
+  return buildVerifiedResult(state, true);
 }
 
 export function buildReplayTimeline(

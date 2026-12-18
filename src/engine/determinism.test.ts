@@ -45,92 +45,100 @@ type GoldenVector = {
     nearMissPot: number;
     echoesCleared: number;
     phase: number;
+    readHits: number;
+    readAttempts: number;
     status: "playing" | "dead";
     player: { x: number; y: number };
     stateHash: number;
   };
 };
 
-// Pinned golden replays for RULES_VERSION = 2 (Near-Miss Pot active).
+// Pinned golden replays for RULES_VERSION = 3 (The Read + Near-Miss Pot active).
 // Any intentional gameplay rule change MUST bump RULES_VERSION and refresh these vectors.
-const GOLDEN_REPLAYS_R2: readonly GoldenVector[] = [
+const GOLDEN_REPLAYS_R3: readonly GoldenVector[] = [
   {
-    name: "Flow Medium (80 turns, Overdrive + Phase 2, 391 banked / 263 unbanked pot)",
-    seed: "golden-flow-medium-r1",
+    name: "Flow Medium (49 turns, Overdrive + The Read + Phase 2, 187 banked / 39 pot lost)",
+    seed: "golden-flow-medium-r3",
     mode: "flow",
     difficulty: "medium",
-    moves: "UUUDDDDLDLUUUUUPDRRRRULLDDLURRDDDDRULUURDLUURDLDRULDRDLULLUDRRRUUULLDDDLUURRRULL",
+    moves: "UUURDDRRDPULDLUULLDDDDUUUDLUUURDDDDDRUURRUURDDDDU",
     expected: {
-      rulesVersion: 2,
-      turns: 80,
-      score: 721,
-      signals: 6,
-      peakFlow: 5,
-      grazes: 70,
-      potBanked: 391,
-      potLost: 0,
-      maxPot: 360,
-      nearMissPot: 263,
+      rulesVersion: 3,
+      turns: 49,
+      score: 716,
+      signals: 8,
+      peakFlow: 4,
+      grazes: 15,
+      potBanked: 187,
+      potLost: 39,
+      maxPot: 125,
+      nearMissPot: 0,
       echoesCleared: 1,
       phase: 2,
-      status: "playing",
-      player: { x: 2, y: 0 },
-      stateHash: 2775770333,
+      readHits: 5,
+      readAttempts: 8,
+      status: "dead",
+      player: { x: 5, y: 4 },
+      stateHash: 4030612362,
     },
   },
   {
-    name: "Daily Mode (62 turns to death, 612 banked / 245 wiped on death, x6 peak flow)",
+    name: "Daily Mode (60 turns to death, 523 banked / 93 lost, x7 peak flow, 8/10 reads)",
     seed: "2026-12-14",
     mode: "daily",
     difficulty: "medium",
-    moves: "UURRUDLLLLRDDDRRRRLUULUURRDDLLDLULLURDDRDRRDLLURURDDLURRUUUDDD",
+    moves: "UUURRDLLLLDDDDRRUUURDDDRRUUUPDULUURDDDDLLLLUUUULDDDRURRUURRL",
     expected: {
-      rulesVersion: 2,
-      turns: 62,
-      score: 1042,
-      signals: 6,
-      peakFlow: 6,
-      grazes: 40,
-      potBanked: 612,
-      potLost: 245,
-      maxPot: 493,
+      rulesVersion: 3,
+      turns: 60,
+      score: 1674,
+      signals: 11,
+      peakFlow: 7,
+      grazes: 28,
+      potBanked: 523,
+      potLost: 93,
+      maxPot: 308,
       nearMissPot: 0,
-      echoesCleared: 3,
-      phase: 2,
+      echoesCleared: 1,
+      phase: 3,
+      readHits: 8,
+      readAttempts: 10,
       status: "dead",
-      player: { x: 5, y: 4 },
-      stateHash: 2249909911,
+      player: { x: 4, y: 0 },
+      stateHash: 140815678,
     },
   },
   {
-    name: "Flow Hard (60 turns, 408 banked / 264 lost on shield hit, Phase 2)",
-    seed: "golden-flow-hard-r1",
+    name: "Flow Hard (38 turns, 8 banked / 96 lost, Phase 2, 6/6 reads)",
+    seed: "golden-flow-hard-r3",
     mode: "flow",
     difficulty: "hard",
-    moves: "UULULRRRDPLLLPRDPDRULDRRRURULDDDDRLUPPDLLLUULUUURDRDDDLPDRRU",
+    moves: "URRRULDDDLUULLUURRRRDDDDDLLLUDURDLUUUU",
     expected: {
-      rulesVersion: 2,
-      turns: 60,
-      score: 804,
+      rulesVersion: 3,
+      turns: 38,
+      score: 316,
       signals: 7,
-      peakFlow: 3,
-      grazes: 50,
-      potBanked: 408,
-      potLost: 264,
-      maxPot: 264,
-      nearMissPot: 48,
-      echoesCleared: 3,
+      peakFlow: 4,
+      grazes: 11,
+      potBanked: 8,
+      potLost: 96,
+      maxPot: 56,
+      nearMissPot: 0,
+      echoesCleared: 1,
       phase: 2,
-      status: "playing",
-      player: { x: 3, y: 4 },
-      stateHash: 3295943561,
+      readHits: 6,
+      readAttempts: 6,
+      status: "dead",
+      player: { x: 2, y: 1 },
+      stateHash: 3760687791,
     },
   },
 ];
 
 describe("Core Simulation Determinism & Golden Replay Suite", () => {
   it("replays every pinned golden vector identically across repeated runs", () => {
-    for (const vec of GOLDEN_REPLAYS_R2) {
+    for (const vec of GOLDEN_REPLAYS_R3) {
       const runA = verifyRun(vec.seed, vec.moves, vec.mode, DEFAULT_MUTATORS, vec.difficulty, {
         rulesVersion: vec.expected.rulesVersion,
       });
@@ -153,6 +161,8 @@ describe("Core Simulation Determinism & Golden Replay Suite", () => {
       expect(runA.state.nearMissPot, vec.name).toBe(vec.expected.nearMissPot);
       expect(runA.echoesCleared, vec.name).toBe(vec.expected.echoesCleared);
       expect(runA.state.phase, vec.name).toBe(vec.expected.phase);
+      expect(runA.readHits, vec.name).toBe(vec.expected.readHits);
+      expect(runA.readAttempts, vec.name).toBe(vec.expected.readAttempts);
       expect(runA.state.status, vec.name).toBe(vec.expected.status);
       expect(runA.state.player, vec.name).toEqual(vec.expected.player);
       expect(hashSeed(JSON.stringify(runA.state)), vec.name).toBe(vec.expected.stateHash);
@@ -177,7 +187,7 @@ describe("Core Simulation Determinism & Golden Replay Suite", () => {
   });
 
   it("keeps Daily mode completely isolated from playerBrain prior for universal fairness", () => {
-    const vec = GOLDEN_REPLAYS_R2[1]!;
+    const vec = GOLDEN_REPLAYS_R3[1]!;
     const heavilySkewedBrain: PlayerBrain = {
       ...createDefaultBrain(),
       runsAnalyzed: 25,
@@ -230,7 +240,7 @@ describe("Core Simulation Determinism & Golden Replay Suite", () => {
       ghostLosses: 2,
       brain: rivalBrain,
     };
-    const moves = "URDLPPURDLURDLPPURDL";
+    const moves = "UUULDDDDDRRRUUDDLUUUURRD";
     const a = verifyRun("rival-golden-1", moves, "rival", DEFAULT_MUTATORS, "medium", {
       playerBrain: createDefaultBrain(),
       rival,
@@ -276,8 +286,8 @@ describe("Core Simulation Determinism & Golden Replay Suite", () => {
   });
 
   it("encodes, decodes, and enforces RULES_VERSION on replay codes and saved runs", () => {
-    expect(RULES_VERSION).toBe(2);
-    const vec = GOLDEN_REPLAYS_R2[0]!;
+    expect(RULES_VERSION).toBe(3);
+    const vec = GOLDEN_REPLAYS_R3[0]!;
     const encoded = encodeReplayCode({
       rulesVersion: RULES_VERSION,
       mode: vec.mode,
@@ -312,28 +322,30 @@ describe("Core Simulation Determinism & Golden Replay Suite", () => {
     expect(legacyRejected.valid).toBe(false);
     expect(legacyRejected.reason).toMatch(/Unsupported rules version r1/i);
 
-    // Explicit v3.r1 code is also rejected cleanly under RULES_VERSION = 2
-    const v1Code = encodeReplayCode({
-      rulesVersion: 1,
-      mode: vec.mode,
-      difficulty: vec.difficulty,
-      seed: vec.seed,
-      moves: vec.moves,
-      mutators: DEFAULT_MUTATORS,
-    });
-    expect(v1Code.startsWith("v3.r1.")).toBe(true);
-    const decodedV1 = decodeReplayCode(v1Code);
-    expect(decodedV1?.rulesVersion).toBe(1);
-    const v1Rejected = verifyRun(
-      decodedV1!.seed,
-      decodedV1!.moves,
-      decodedV1!.mode,
-      decodedV1!.mutators,
-      decodedV1!.difficulty,
-      { rulesVersion: decodedV1!.rulesVersion },
-    );
-    expect(v1Rejected.valid).toBe(false);
-    expect(v1Rejected.reason).toMatch(/Unsupported rules version r1/i);
+    // Explicit v3.r1 and v3.r2 codes are also rejected cleanly under RULES_VERSION = 3
+    for (const oldVer of [1, 2] as const) {
+      const oldCode = encodeReplayCode({
+        rulesVersion: oldVer,
+        mode: vec.mode,
+        difficulty: vec.difficulty,
+        seed: vec.seed,
+        moves: vec.moves,
+        mutators: DEFAULT_MUTATORS,
+      });
+      expect(oldCode.startsWith(`v3.r${oldVer}.`)).toBe(true);
+      const decodedOld = decodeReplayCode(oldCode);
+      expect(decodedOld?.rulesVersion).toBe(oldVer);
+      const rejected = verifyRun(
+        decodedOld!.seed,
+        decodedOld!.moves,
+        decodedOld!.mode,
+        decodedOld!.mutators,
+        decodedOld!.difficulty,
+        { rulesVersion: decodedOld!.rulesVersion },
+      );
+      expect(rejected.valid).toBe(false);
+      expect(rejected.reason).toMatch(new RegExp(`Unsupported rules version r${oldVer}`, "i"));
+    }
 
     // Mismatched future rulesVersion is rejected by verifyRun
     const future = verifyRun(vec.seed, vec.moves, vec.mode, DEFAULT_MUTATORS, vec.difficulty, {
@@ -350,7 +362,7 @@ describe("Core Simulation Determinism & Golden Replay Suite", () => {
 
     const rawKey = "echo-grid:v2:active:flow:medium";
     const stored = JSON.parse(localStorage.getItem(rawKey) ?? "{}") as Record<string, unknown>;
-    stored["rulesVersion"] = 1;
+    stored["rulesVersion"] = 2;
     localStorage.setItem(rawKey, JSON.stringify(stored));
     expect(loadActiveRun("flow", "medium")).toBeNull();
   });

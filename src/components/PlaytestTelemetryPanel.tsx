@@ -83,6 +83,14 @@ export function PlaytestTelemetryPanel({ telemetry, onClear }: PlaytestTelemetry
           <strong>{summary.maxPotObserved}</strong>
           <span>Max Pot</span>
         </div>
+        <div className="telemetry-stat">
+          <strong>{summary.readAccuracyPct !== null ? `${summary.readAccuracyPct}%` : "—"}</strong>
+          <span>Read Acc</span>
+        </div>
+        <div className="telemetry-stat">
+          <strong>{summary.replayRatePct !== null ? `${summary.replayRatePct}%` : "—"}</strong>
+          <span>Replay %</span>
+        </div>
       </div>
 
       <div className="telemetry-actions">

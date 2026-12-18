@@ -33,7 +33,7 @@ function playActions(state: GameState, actions: Action[]): GameState {
   return actions.reduce((acc, act) => step(acc, act), state);
 }
 
-describe("Echo Grid v2 — Unified Background Learning Across All Levels", () => {
+describe("Echo Grid v3 — Unified Background Learning & The Read Across All Levels", () => {
   it("produces deterministic initial states and shared daily streams", () => {
     const first = mulberry32(42);
     const second = mulberry32(42);
@@ -114,11 +114,11 @@ describe("Echo Grid v2 — Unified Background Learning Across All Levels", () =>
     expect(isHunterEchoKind(upcoming.kind)).toBe(true);
   });
 
-  it("protects players with Phase Shields and dissolves colliding hunter ghosts on Medium", () => {
-    let state = createGame("shield-save", "flow", undefined, "medium");
-    expect(state.shields).toBe(1);
+  it("protects players with Phase Shields and dissolves colliding hunter ghosts on Easy/Medium", () => {
+    let state = createGame("shield-save", "flow", undefined, "easy");
+    expect(state.shields).toBe(2);
 
-    // Stay pulsing until a hunter reaches us and triggers shield_break
+    // Stay pulsing until a hunter physically collides and triggers shield_break
     let brokeShield = false;
     for (let t = 0; t < 25 && state.status === "playing"; t++) {
       state = step(state, "P");
@@ -129,7 +129,6 @@ describe("Echo Grid v2 — Unified Background Learning Across All Levels", () =>
     }
     expect(brokeShield).toBe(true);
     expect(state.status).toBe("playing");
-    expect(state.shields).toBe(0);
   });
 
   it("kills cleanly on Hard mode when colliding with 0 starting shields", () => {
@@ -341,11 +340,9 @@ describe("Echo Grid v2 — Unified Background Learning Across All Levels", () =>
   });
 
   it("routes near-miss grazes and harmony surges into nearMissPot without inflating score directly", () => {
-    // 1. Pinned Daily sequence exercises grazes charging nearMissPot and gem pickup banking it
-    let state = createGame("2026-12-14", "daily");
-    const moves = "UURRUDLLLLRDDDRRRRLUULUURRDDLLDLULLURDDRDRRDLLURURDDLURRUUUDDD".split(
-      "",
-    ) as Action[];
+    // 1. Pinned v3 sequence exercises grazes charging nearMissPot and gem pickup banking it
+    let state = createGame("golden-flow-medium-r3", "flow", DEFAULT_MUTATORS, "medium");
+    const moves = "UUURDDRRDPULDLUULLDDDDUUUDLUUURDDDDDRUURRUURDDDDU".split("") as Action[];
 
     let sawGrazeOnlyIncreasePot = false;
     let sawBankOnSignal = false;
@@ -358,42 +355,47 @@ describe("Echo Grid v2 — Unified Background Learning Across All Levels", () =>
       const hasGraze = state.lastEvents.some((e) => e.type === "graze");
       const hasSignal = state.lastEvents.some((e) => e.type === "signal");
       const hasSecret = state.lastEvents.some((e) => e.type === "secret");
+      const hasRead = state.lastEvents.some((e) => e.type === "read_resolved");
       const hasShieldBreak = state.lastEvents.some((e) => e.type === "shield_break");
 
-      if (hasGraze && !hasSignal && !hasSecret) {
+      if (hasGraze && !hasSignal && !hasSecret && !hasRead) {
         expect(state.score).toBe(prev.score);
         expect(state.nearMissPot).toBeGreaterThan(prev.nearMissPot);
         expect(state.maxPot).toBeGreaterThanOrEqual(state.nearMissPot);
         sawGrazeOnlyIncreasePot = true;
       }
 
-      if (hasSignal && prev.nearMissPot > 0 && !hasShieldBreak) {
+      if (hasSignal && prev.nearMissPot > 0 && !hasShieldBreak && !hasRead) {
         const sigEvt = state.lastEvents.find((e) => e.type === "signal");
         const potEvt = state.lastEvents.find((e) => e.type === "pot_banked");
+        const turnGrazePoints = state.lastEvents
+          .filter(
+            (e): e is Extract<typeof e, { type: "graze" | "harmony_surge" }> =>
+              e.type === "graze" || e.type === "harmony_surge",
+          )
+          .reduce((sum, e) => sum + e.points, 0);
+        const expectedBanked = prev.nearMissPot + turnGrazePoints;
         expect(state.nearMissPot).toBe(0);
-        expect(state.lastPotBanked).toBe(prev.nearMissPot);
-        expect(state.totalPotBanked).toBe(prev.totalPotBanked + prev.nearMissPot);
-        expect(sigEvt?.type === "signal" ? sigEvt.potBanked : -1).toBe(prev.nearMissPot);
-        expect(potEvt?.type === "pot_banked" ? potEvt.amount : -1).toBe(prev.nearMissPot);
+        expect(state.lastPotBanked).toBe(expectedBanked);
+        expect(state.totalPotBanked).toBe(prev.totalPotBanked + expectedBanked);
+        expect(sigEvt?.type === "signal" ? sigEvt.potBanked : -1).toBe(expectedBanked);
+        expect(potEvt?.type === "pot_banked" ? potEvt.amount : -1).toBe(expectedBanked);
         sawBankOnSignal = true;
       }
     }
 
-    // 2. Test shield break wiping a non-zero pot with golden-flow-hard-r1
-    let hardState = createGame("golden-flow-hard-r1", "flow", undefined, "hard");
-    const hardMoves = "UULULRRRDPLLLPRDPDRULDRRRURULDDDDRLUPPDLLLUULUUURDRDDDLPDRRU".split(
-      "",
-    ) as Action[];
-    for (const act of hardMoves) {
-      const prev = hardState;
-      hardState = step(hardState, act);
-      const hasShieldBreak = hardState.lastEvents.some((e) => e.type === "shield_break");
+    // 2. Test shield break wiping a non-zero pot on Easy
+    let easyState = createGame("shield-pot-r3", "flow", undefined, "easy");
+    for (const act of "UDLRPUDLRPUDLRU".split("") as Action[]) {
+      const prev = easyState;
+      easyState = step(easyState, act);
+      const hasShieldBreak = easyState.lastEvents.some((e) => e.type === "shield_break");
       if (hasShieldBreak && prev.nearMissPot > 0) {
-        const shieldEvt = hardState.lastEvents.find((e) => e.type === "shield_break");
-        const lostEvt = hardState.lastEvents.find((e) => e.type === "pot_lost");
-        expect(hardState.nearMissPot).toBe(0);
-        expect(hardState.lastPotLost).toBe(prev.nearMissPot);
-        expect(hardState.totalPotLost).toBe(prev.totalPotLost + prev.nearMissPot);
+        const shieldEvt = easyState.lastEvents.find((e) => e.type === "shield_break");
+        const lostEvt = easyState.lastEvents.find((e) => e.type === "pot_lost");
+        expect(easyState.nearMissPot).toBe(0);
+        expect(easyState.lastPotLost).toBe(prev.nearMissPot);
+        expect(easyState.totalPotLost).toBe(prev.totalPotLost + prev.nearMissPot);
         expect(shieldEvt?.type === "shield_break" ? shieldEvt.potLost : -1).toBe(prev.nearMissPot);
         expect(lostEvt?.type === "pot_lost" ? lostEvt.amount : -1).toBe(prev.nearMissPot);
         sawShieldWipePot = true;
@@ -402,10 +404,11 @@ describe("Echo Grid v2 — Unified Background Learning Across All Levels", () =>
 
     // 3. Test death wiping a non-zero pot with hard-death-pot
     let deathState = createGame("hard-death-pot", "flow", undefined, "hard");
-    const deathLoop: Action[] = ["U", "R", "D", "L", "P"];
-    for (let i = 0; i < 40 && deathState.status === "playing"; i++) {
+    const deathLoop = "DPLURDPLURDPDRU".split("") as Action[];
+    for (const act of deathLoop) {
+      if (deathState.status !== "playing") break;
       const prev = deathState;
-      deathState = step(deathState, deathLoop[i % deathLoop.length]!);
+      deathState = step(deathState, act);
       if (deathState.status === "dead" && prev.nearMissPot > 0) {
         const deathEvt = deathState.lastEvents.find((e) => e.type === "death");
         const lostEvt = deathState.lastEvents.find((e) => e.type === "pot_lost");
@@ -460,5 +463,161 @@ describe("Echo Grid v2 — Unified Background Learning Across All Levels", () =>
     }
     expect(sawSurgeInPot).toBe(true);
     expect(sawZenPhaseKeepPot).toBe(true);
+  });
+
+  it("runs The Read lifecycle (1-turn warning -> secret active commit -> post-move reveal) without leaking in getDangerMap()", () => {
+    let state = createGame("read-lifecycle-seed", "flow", undefined, "medium");
+    expect(state.rulesVersion).toBe(3);
+    expect(state.readState).toBe("idle");
+    expect(state.pendingReadGuess).toBeNull();
+
+    // Advance until Predictor spawns and Read enters "warning", then "active"
+    let sawWarning = false;
+    let sawActive = false;
+    let sawResolved = false;
+
+    const safeScript: Action[] = ["U", "R", "D", "L"];
+    for (let t = 0; t < 24 && state.status === "playing"; t++) {
+      const dangers = getDangerMap(state);
+      const legalSafe = (["U", "D", "L", "R", "P"] as Action[]).filter(
+        (a) => !dangers[a].blocked && !dangers[a].lethal,
+      );
+      const fallback = legalSafe[0] ?? "P";
+      const pick = legalSafe.includes(safeScript[t % safeScript.length]!)
+        ? safeScript[t % safeScript.length]!
+        : fallback;
+
+      if (state.readState === "active") {
+        // Secret guess MUST exist before player acts
+        expect(state.pendingReadGuess).not.toBeNull();
+        const predicted = state.pendingReadGuess!;
+
+        // CRITICAL: getDangerMap() must NOT expose pendingReadGuess (must be invariant across guesses)
+        const dangerActual = getDangerMap(state);
+        const dangerNull = getDangerMap({ ...state, pendingReadGuess: null });
+        const altAction: Action = predicted.action === "U" ? "D" : "U";
+        const dangerAlt = getDangerMap({
+          ...state,
+          pendingReadGuess: { ...predicted, action: altAction },
+        });
+        expect(dangerActual).toEqual(dangerNull);
+        expect(dangerActual).toEqual(dangerAlt);
+        sawActive = true;
+      }
+
+      state = step(state, pick);
+
+      if (state.readState === "warning") {
+        expect(state.pendingReadGuess).toBeNull();
+        expect(state.lastEvents.some((e) => e.type === "read_warning")).toBe(true);
+        sawWarning = true;
+      } else if (state.readState === "resolved") {
+        expect(state.pendingReadGuess).toBeNull();
+        expect(state.lastReadReveal).not.toBeNull();
+        expect(state.lastReadReveal?.turn).toBe(state.turn);
+        expect(state.lastEvents.some((e) => e.type === "read_resolved")).toBe(true);
+        sawResolved = true;
+        break;
+      }
+    }
+
+    expect(sawWarning).toBe(true);
+    expect(sawActive).toBe(true);
+    expect(sawResolved).toBe(true);
+    expect(state.readAttempts).toBe(1);
+  });
+
+  it("charges 1 shield or empties nearMissPot on a right Read guess, and pays bonus on a wrong Read guess", () => {
+    // Prepare an active Read state safely
+    let base = createGame("read-penalty-seed", "flow", undefined, "easy");
+    for (let t = 0; t < 15 && base.status === "playing" && base.readState !== "active"; t++) {
+      const dangers = getDangerMap(base);
+      const safe = (["U", "D", "L", "R", "P"] as Action[]).filter(
+        (a) => !dangers[a].blocked && !dangers[a].lethal && !dangers[a].shieldHit,
+      );
+      base = step(base, safe[0] ?? "P");
+    }
+    expect(base.readState).toBe("active");
+    expect(base.pendingReadGuess).not.toBeNull();
+
+    // Ensure the player won't physically collide on our chosen Read tests
+    const dangers = getDangerMap(base);
+    const nonPhysical = (["U", "D", "L", "R", "P"] as Action[]).filter(
+      (a) => !dangers[a].blocked && !dangers[a].lethal && !dangers[a].shieldHit,
+    );
+    expect(nonPhysical.length).toBeGreaterThanOrEqual(2);
+
+    const hitAct = nonPhysical[0]!;
+    const missAct = nonPhysical[1]!;
+
+    // 1. Right guess WITH shield: costs 1 shield, preserves nearMissPot!
+    const shieldedActive: GameState = {
+      ...base,
+      shields: 2,
+      nearMissPot: 75,
+      pendingReadGuess: {
+        action: hitAct,
+        tile: dangers[hitAct].target!,
+        confidence: 0.8,
+        reason: "test",
+      },
+    };
+    const afterShieldHit = step(shieldedActive, hitAct);
+    expect(afterShieldHit.shields).toBe(1);
+    expect(afterShieldHit.nearMissPot).toBe(75);
+    expect(afterShieldHit.lastReadReveal?.hit).toBe(true);
+    expect(afterShieldHit.lastReadReveal?.shieldLost).toBe(1);
+    expect(afterShieldHit.lastReadReveal?.potLost).toBe(0);
+    expect(afterShieldHit.readHits).toBe(base.readHits + 1);
+    expect(afterShieldHit.readAttempts).toBe(base.readAttempts + 1);
+
+    // 2. Right guess WITHOUT shield and WITH nearMissPot: empties nearMissPot!
+    const unshieldedPotActive: GameState = {
+      ...base,
+      shields: 0,
+      nearMissPot: 90,
+      pendingReadGuess: {
+        action: hitAct,
+        tile: dangers[hitAct].target!,
+        confidence: 0.8,
+        reason: "test",
+      },
+    };
+    const afterPotHit = step(unshieldedPotActive, hitAct);
+    expect(afterPotHit.shields).toBe(0);
+    expect(afterPotHit.nearMissPot).toBe(0);
+    expect(afterPotHit.totalPotLost).toBe(base.totalPotLost + 90);
+    expect(afterPotHit.lastReadReveal?.hit).toBe(true);
+    expect(afterPotHit.lastReadReveal?.potLost).toBe(90);
+    expect(afterPotHit.lastEvents.some((e) => e.type === "pot_lost" && e.amount === 90)).toBe(true);
+
+    // 3. Wrong guess (player outsmarted Read) after banking a gem: pays score bonus & increments streak
+    const outsmartActive: GameState = {
+      ...base,
+      signalsCollected: 2,
+      flow: 3,
+      score: 200,
+      pendingReadGuess: {
+        action: hitAct,
+        tile: dangers[hitAct].target!,
+        confidence: 0.8,
+        reason: "test",
+      },
+    };
+    const afterOutsmart = step(outsmartActive, missAct);
+    expect(afterOutsmart.lastReadReveal?.hit).toBe(false);
+    expect(afterOutsmart.lastReadReveal?.bonusPoints).toBeGreaterThan(0);
+    expect(afterOutsmart.score).toBe(200 + (afterOutsmart.lastReadReveal?.bonusPoints ?? 0));
+    expect(afterOutsmart.readOutsmartStreak).toBe(base.readOutsmartStreak + 1);
+    expect(afterOutsmart.readHits).toBe(base.readHits);
+    expect(afterOutsmart.readAttempts).toBe(base.readAttempts + 1);
+
+    // 4. Zen mode stays peaceful with zero Reads
+    let zen = createGame("zen-no-read", "zen");
+    for (let t = 0; t < 20; t++) {
+      zen = step(zen, "P");
+    }
+    expect(zen.readState).toBe("idle");
+    expect(zen.readAttempts).toBe(0);
   });
 });

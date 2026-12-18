@@ -1,6 +1,7 @@
 import { selectAdaptiveMonolithCandidate, selectAdaptiveSignalCandidate } from "./director";
 import {
   computeBackgroundPressure,
+  computeReadPrediction,
   computeSquadProfile,
   getTopPredictedAction,
   pickHunterSpawnTile,
@@ -22,7 +23,7 @@ import {
   type RivalProfile,
 } from "./playerModel";
 
-export const RULES_VERSION = 2 as const;
+export const RULES_VERSION = 3 as const;
 export const DEFAULT_GRID_SIZE = 6 as const;
 export const ECHO_INTERVAL = 9;
 export const PRISM_CADENCE = 5;
@@ -185,6 +186,30 @@ export type PendingMonolith = {
   turnsUntil: number;
 };
 
+export type ReadPhase = "idle" | "warning" | "active" | "resolved";
+
+export type ReadGuess = {
+  action: Action;
+  tile: Point;
+  confidence: number;
+  reason: string;
+};
+
+export type ReadReveal = {
+  turn: number;
+  predictedAction: Action;
+  predictedPos: Point;
+  actualAction: Action;
+  actualPos: Point;
+  hit: boolean;
+  shieldLost: number;
+  potLost: number;
+  bonusPoints: number;
+  bonusToPot: boolean;
+  penaltyPoints: number;
+  flowBroken: boolean;
+};
+
 export type StepEvent =
   | { type: "move"; from: Point; to: Point; direction: Direction }
   | { type: "pulse"; at: Point }
@@ -201,6 +226,21 @@ export type StepEvent =
     }
   | { type: "pot_banked"; at: Point; amount: number }
   | { type: "pot_lost"; at: Point; amount: number }
+  | { type: "read_warning"; at: Point }
+  | {
+      type: "read_resolved";
+      at: Point;
+      predictedAction: Action;
+      predictedPos: Point;
+      actualAction: Action;
+      actualPos: Point;
+      hit: boolean;
+      shieldLost: number;
+      potLost: number;
+      bonusPoints: number;
+      bonusToPot: boolean;
+      penaltyPoints: number;
+    }
   | { type: "echo_clear"; at: Point; echoId: number; reason: "prism" | "shield"; bonus: number }
   | { type: "echo_spawn"; at: Point; echoId: number; kind: EchoKind }
   | { type: "echo_fade"; at: Point; echoId: number }
@@ -274,6 +314,13 @@ export type GameState = {
   visitedCorners: number; // 4-bit mask for corners TL(1), TR(2), BL(4), BR(8)
   secretsTriggered: SecretId[];
   echoesCleared: number;
+  readState: ReadPhase;
+  readCooldown: number;
+  pendingReadGuess: ReadGuess | null;
+  lastReadReveal: ReadReveal | null;
+  readHits: number;
+  readAttempts: number;
+  readOutsmartStreak: number;
   status: "playing" | "dead";
   fatalEchoId: number | null;
   fatalSwap: boolean;
@@ -1017,6 +1064,13 @@ export function createGame(
     visitedCorners: cornerBit(player, mutators.gridSize),
     secretsTriggered: [],
     echoesCleared: 0,
+    readState: "idle",
+    readCooldown: 1,
+    pendingReadGuess: null,
+    lastReadReveal: null,
+    readHits: 0,
+    readAttempts: 0,
+    readOutsmartStreak: 0,
     status: "playing",
     fatalEchoId: null,
     fatalSwap: false,
@@ -1085,6 +1139,9 @@ export function step(state: GameState, action: Action): GameState {
   const legalPreActions: Action[] = ALL_ACTIONS.filter(
     (a) => resolveDestination(state.player, a, gridSize, wrapGrid, state.monoliths) !== null,
   );
+  const preOpenExits = (["U", "D", "L", "R"] as const).filter(
+    (d) => resolveDestination(state.player, d, gridSize, wrapGrid, state.monoliths) !== null,
+  ).length;
   const preEffectiveBrain = computeEffectiveBrain(state.playerBrainSnapshot, state.liveLearner);
   const predictedTopAction =
     state.turn >= 2
@@ -1099,8 +1156,18 @@ export function step(state: GameState, action: Action): GameState {
           nearestEchoDist: nearestPreEchoDist,
           legalActions: legalPreActions,
           brain: preEffectiveBrain,
+          learner: state.liveLearner,
+          echoes: state.echoes,
+          monoliths: state.monoliths,
         })
       : null;
+
+  const wasReadActive = state.readState === "active" && state.pendingReadGuess !== null;
+  const activeReadGuess = wasReadActive ? state.pendingReadGuess : null;
+  let readHits = state.readHits;
+  let readAttempts = state.readAttempts;
+  let readOutsmartStreak = state.readOutsmartStreak;
+  let lastReadReveal = state.lastReadReveal;
 
   // 1. Advance existing ghosts (committed Living Hunter Ghosts in all levels; calm trails in Zen)
   const swiftMidpoints = new Map<number, Point>();
@@ -1405,12 +1472,54 @@ export function step(state: GameState, action: Action): GameState {
         nextPlayer,
         action,
         gridSize,
+        wrapGrid,
+        signalPos: state.signals[0]?.position ?? null,
         nearestEchoPos: nearestPreEchoPos,
         nearestEchoDist: nearestPreEchoDist,
+        openExits: preOpenExits,
         grazedThisTurn: 0,
         collectedSignalInPar: null,
         predictedTopAction,
       });
+
+      if (activeReadGuess) {
+        const hit = action === activeReadGuess.action;
+        readAttempts += 1;
+        if (hit) {
+          readHits += 1;
+          readOutsmartStreak = 0;
+        } else {
+          readOutsmartStreak += 1;
+        }
+        lastReadReveal = {
+          turn: nextTurn,
+          predictedAction: activeReadGuess.action,
+          predictedPos: activeReadGuess.tile,
+          actualAction: action,
+          actualPos: nextPlayer,
+          hit,
+          shieldLost: 0,
+          potLost: 0,
+          bonusPoints: 0,
+          bonusToPot: false,
+          penaltyPoints: 0,
+          flowBroken: false,
+        };
+        events.push({
+          type: "read_resolved",
+          at: nextPlayer,
+          predictedAction: activeReadGuess.action,
+          predictedPos: activeReadGuess.tile,
+          actualAction: action,
+          actualPos: nextPlayer,
+          hit,
+          shieldLost: 0,
+          potLost: 0,
+          bonusPoints: 0,
+          bonusToPot: false,
+          penaltyPoints: 0,
+        });
+      }
 
       events.push({
         type: "death",
@@ -1437,6 +1546,16 @@ export function step(state: GameState, action: Action): GameState {
         lastPotBanked: 0,
         lastPotLost,
         grazeStreak: 0,
+        readState: wasReadActive
+          ? "resolved"
+          : state.readState === "resolved"
+            ? "idle"
+            : state.readState,
+        pendingReadGuess: null,
+        lastReadReveal,
+        readHits,
+        readAttempts,
+        readOutsmartStreak,
         status: "dead",
         fatalEchoId: first.echo.id,
         fatalSwap: first.swap,
@@ -1491,6 +1610,83 @@ export function step(state: GameState, action: Action): GameState {
     } else {
       grazeStreak = 0;
     }
+  }
+
+  // 4b. Resolve "The Read" (right guess costs a shield or pot; wrong guess pays an outsmart bonus)
+  if (activeReadGuess) {
+    const hit = action === activeReadGuess.action;
+    readAttempts += 1;
+    let shieldLost = 0;
+    let readPotLost = 0;
+    let bonusPoints = 0;
+    let bonusToPot = false;
+    let penaltyPoints = 0;
+    let flowBroken = false;
+
+    if (hit) {
+      readHits += 1;
+      readOutsmartStreak = 0;
+      if (shields > 0 && state.mode !== "zen") {
+        shields -= 1;
+        shieldLost = 1;
+      } else if (nearMissPot > 0) {
+        readPotLost = nearMissPot;
+        lastPotLost += nearMissPot;
+        totalPotLost += nearMissPot;
+        nearMissPot = 0;
+        events.push({ type: "pot_lost", at: nextPlayer, amount: readPotLost });
+      } else {
+        if (flow > 1) {
+          flow = 1;
+          flowBroken = true;
+        }
+        penaltyPoints = Math.min(score, Math.round(15 * cfg.scoreMultiplier));
+        score -= penaltyPoints;
+      }
+    } else {
+      readOutsmartStreak += 1;
+      const streakExtra = Math.min(3, readOutsmartStreak - 1) * 4;
+      if (signalsCollected > 0) {
+        bonusPoints = Math.round((14 * flow + streakExtra) * cfg.scoreMultiplier);
+        score += bonusPoints;
+      } else {
+        // Before banking a first gem, outsmart rewards charge the Near-Miss Pot (requires gem to cash in)
+        const potGain = Math.round((20 + streakExtra) * cfg.scoreMultiplier);
+        nearMissPot += potGain;
+        maxPot = Math.max(maxPot, nearMissPot);
+        bonusPoints = potGain;
+        bonusToPot = true;
+      }
+    }
+
+    lastReadReveal = {
+      turn: nextTurn,
+      predictedAction: activeReadGuess.action,
+      predictedPos: activeReadGuess.tile,
+      actualAction: action,
+      actualPos: nextPlayer,
+      hit,
+      shieldLost,
+      potLost: readPotLost,
+      bonusPoints,
+      bonusToPot,
+      penaltyPoints,
+      flowBroken,
+    };
+    events.push({
+      type: "read_resolved",
+      at: nextPlayer,
+      predictedAction: activeReadGuess.action,
+      predictedPos: activeReadGuess.tile,
+      actualAction: action,
+      actualPos: nextPlayer,
+      hit,
+      shieldLost,
+      potLost: readPotLost,
+      bonusPoints,
+      bonusToPot,
+      penaltyPoints,
+    });
   }
 
   // 5. Secret Easter Eggs
@@ -1649,8 +1845,11 @@ export function step(state: GameState, action: Action): GameState {
     nextPlayer,
     action,
     gridSize,
+    wrapGrid,
+    signalPos: state.signals[0]?.position ?? null,
     nearestEchoPos: nearestPreEchoPos,
     nearestEchoDist: nearestPreEchoDist,
+    openExits: preOpenExits,
     grazedThisTurn: turnGrazes,
     collectedSignalInPar: collectedInPar,
     predictedTopAction,
@@ -1866,6 +2065,72 @@ export function step(state: GameState, action: Action): GameState {
     runHunterPlanning(remainingSignals, nextSignal);
   }
 
+  // 9. Advance Predictor Read cycle (1-turn warning -> secret hidden guess commit -> post-move reveal)
+  const predictorEcho = state.hunterActive
+    ? (activeEchoes.find((e) => e.kind === "predictor") ?? null)
+    : null;
+  let nextReadState: ReadPhase = "idle";
+  let nextReadCooldown = 1;
+  let nextPendingReadGuess: ReadGuess | null = null;
+
+  if (!predictorEcho) {
+    nextReadState = wasReadActive ? "resolved" : "idle";
+    nextReadCooldown = 1;
+    nextPendingReadGuess = null;
+  } else if (wasReadActive) {
+    nextReadState = "resolved";
+    nextReadCooldown = 2;
+    nextPendingReadGuess = null;
+  } else if (state.readState === "warning") {
+    let nearestPostPos: Point | null = null;
+    let nearestPostDist = Infinity;
+    for (const e of activeEchoes) {
+      const d = distance(nextPlayer, e.position, gridSize, wrapGrid);
+      if (d < nearestPostDist) {
+        nearestPostDist = d;
+        nearestPostPos = e.position;
+      }
+    }
+    const legalPostActions: Action[] = ALL_ACTIONS.filter(
+      (a) => resolveDestination(nextPlayer, a, gridSize, wrapGrid, monoliths) !== null,
+    );
+    const prediction = computeReadPrediction({
+      player: nextPlayer,
+      gridSize,
+      wrapGrid,
+      signalPos: remainingSignals[0]?.position ?? null,
+      nearestEchoPos: nearestPostPos,
+      nearestEchoDist: nearestPostDist,
+      legalActions: legalPostActions,
+      brain: effectiveBrain,
+      learner: nextLearner,
+      echoes: activeEchoes,
+      monoliths,
+    });
+    if (prediction) {
+      nextReadState = "active";
+      nextReadCooldown = 0;
+      nextPendingReadGuess = prediction;
+    } else {
+      nextReadState = "idle";
+      nextReadCooldown = 1;
+      nextPendingReadGuess = null;
+    }
+  } else if (state.readState === "resolved") {
+    nextReadState = "idle";
+    nextReadCooldown = state.readCooldown;
+    nextPendingReadGuess = null;
+  } else if (state.readCooldown <= 1) {
+    nextReadState = "warning";
+    nextReadCooldown = 0;
+    nextPendingReadGuess = null;
+    events.push({ type: "read_warning", at: predictorEcho.position });
+  } else {
+    nextReadState = "idle";
+    nextReadCooldown = state.readCooldown - 1;
+    nextPendingReadGuess = null;
+  }
+
   return {
     ...state,
     rivalCracked,
@@ -1909,6 +2174,13 @@ export function step(state: GameState, action: Action): GameState {
     visitedCorners,
     secretsTriggered,
     echoesCleared,
+    readState: nextReadState,
+    readCooldown: nextReadCooldown,
+    pendingReadGuess: nextPendingReadGuess,
+    lastReadReveal,
+    readHits,
+    readAttempts,
+    readOutsmartStreak,
     status: "playing",
     fatalEchoId: null,
     fatalSwap: false,

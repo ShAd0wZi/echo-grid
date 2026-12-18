@@ -9,7 +9,7 @@ import {
   step,
   type Action,
 } from "./echoGrid";
-import { computeBackgroundPressure, computeSquadProfile } from "./ghostAI";
+import { computeBackgroundPressure, computeSquadProfile, planHunterSquadMoves } from "./ghostAI";
 import {
   createDefaultBrain,
   createLiveLearner,
@@ -197,5 +197,89 @@ describe("Background Learning Hunter Ghosts & Rival Challenges", () => {
     expect(verified.valid).toBe(true);
     expect(verified.score).toBe(state.score);
     expect(verified.rivalCracked).toBe(true);
+  });
+
+  it("coordinates non-Predictor ghosts to pinch distinct escape exits without clumping", () => {
+    const brain = makeCustomBrain({ aggression: 0.7, risk: 0.5, centerBias: 0.5 });
+    const learner = createLiveLearner();
+    const squadProfile = computeSquadProfile(brain, null);
+    const pressure = computeBackgroundPressure({
+      difficulty: "hard",
+      turn: 28,
+      flow: 4,
+      signalsCollected: 5,
+      recentShieldBreak: false,
+      learner,
+      playerBrain: brain,
+    });
+
+    const player = { x: 2, y: 2 };
+    const plan = planHunterSquadMoves({
+      seed: "coord-exits-seed",
+      turn: 28,
+      gridSize: 6,
+      wrapGrid: false,
+      player,
+      history: [{ x: 2, y: 4 }, { x: 2, y: 3 }, player],
+      signals: [{ position: { x: 5, y: 2 } }],
+      nextSignal: { x: 0, y: 5 },
+      monoliths: [],
+      echoes: [
+        {
+          id: 1,
+          role: "predictor",
+          position: { x: 2, y: 0 },
+          previous: null,
+          swiftCharge: 0,
+          bornTurn: 7,
+        },
+        {
+          id: 2,
+          role: "interceptor",
+          position: { x: 4, y: 2 },
+          previous: null,
+          swiftCharge: 0,
+          bornTurn: 14,
+        },
+        {
+          id: 3,
+          role: "herder",
+          position: { x: 0, y: 2 },
+          previous: null,
+          swiftCharge: 0,
+          bornTurn: 21,
+        },
+        {
+          id: 4,
+          role: "stalker",
+          position: { x: 2, y: 4 },
+          previous: null,
+          swiftCharge: 0,
+          bornTurn: 26,
+        },
+      ],
+      learner,
+      effectiveBrain: brain,
+      squadProfile,
+      pressure,
+      phase: 2,
+      difficulty: "hard",
+      isRivalMode: false,
+    });
+
+    expect(plan.size).toBe(4);
+    const landings = Array.from(plan.values()).map(
+      (p) => `${p.next2?.x ?? p.next.x},${p.next2?.y ?? p.next.y}`,
+    );
+    // Every hunter targets a unique landing tile (zero stacking)
+    expect(new Set(landings).size).toBe(4);
+    // Non-Predictor ghosts actively step into distinct escape corridors around player (distance <= 2)
+    const nonPredictorDists = [2, 3, 4].map((id) => {
+      const stepPlan = plan.get(id)!;
+      return distance(stepPlan.next, player, 6, false);
+    });
+    expect(nonPredictorDists.every((d) => d <= 2)).toBe(true);
+    // Predictor move remains visibly telegraphed in plan
+    expect(plan.get(1)?.next).toBeDefined();
   });
 });

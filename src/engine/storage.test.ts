@@ -13,12 +13,12 @@ import {
   summarizePlaytestTelemetry,
 } from "./storage";
 
-describe("Storage Versioning (Rules v2 Reset) & Playtest Telemetry", () => {
+describe("Storage Versioning (Rules v3 Reset) & Playtest Telemetry", () => {
   beforeEach(() => {
     localStorage.clear();
   });
 
-  it("resets incompatible v1 scores/replays when upgrading to RULES_VERSION = 2 while preserving profile & brain", () => {
+  it("resets incompatible v1/v2 scores/replays when upgrading to RULES_VERSION = 3 while preserving profile & brain", () => {
     const legacyBrain = {
       ...createDefaultBrain(),
       runsAnalyzed: 9,
@@ -29,6 +29,7 @@ describe("Storage Versioning (Rules v2 Reset) & Playtest Telemetry", () => {
       "echo-grid:v2:progress",
       JSON.stringify({
         clientId: "legacy-client-1",
+        rulesVersion: 2,
         profile: {
           playerId: "player-uuid-1",
           clientId: "legacy-client-1",
@@ -135,19 +136,19 @@ describe("Storage Versioning (Rules v2 Reset) & Playtest Telemetry", () => {
       updatedAt: "2026-12-14T00:00:00Z",
     };
 
-    const withV1 = applyOnlineProfileToProgress(progress, {
+    const withV2 = applyOnlineProfileToProgress(progress, {
       ...baseOnline,
-      bestRulesVersion: 1,
+      bestRulesVersion: 2,
     });
-    expect(withV1.bests.flow).toBe(0);
+    expect(withV2.bests.flow).toBe(0);
 
-    const withV2 = applyOnlineProfileToProgress(withV1, {
+    const withV3 = applyOnlineProfileToProgress(withV2, {
       ...baseOnline,
       bestAdaptiveScore: 1300,
       bestRulesVersion: RULES_VERSION,
     });
-    expect(withV2.bests.flow).toBe(1300);
-    expect(withV2.bests.flowByDifficulty.medium).toBe(1300);
+    expect(withV3.bests.flow).toBe(1300);
+    expect(withV3.bests.flowByDifficulty.medium).toBe(1300);
   });
 
   it("records, summarizes, tracks replay clicks, exports JSON, and clears playtest telemetry", () => {
@@ -168,6 +169,8 @@ describe("Storage Versioning (Rules v2 Reset) & Playtest Telemetry", () => {
       totalPotLost: 30,
       maxPot: 55,
       grazes: 12,
+      readHits: 3,
+      readAttempts: 8,
     };
 
     recordPlaytestRun(completedRun);
@@ -188,9 +191,9 @@ describe("Storage Versioning (Rules v2 Reset) & Playtest Telemetry", () => {
     expect(rec.potLost).toBe(30);
     expect(rec.maxPot).toBe(55);
     expect(rec.grazes).toBe(12);
-    expect(rec.readHits).toBe(0);
-    expect(rec.readAttempts).toBe(0);
-    expect(rec.readAccuracy).toBeNull();
+    expect(rec.readHits).toBe(3);
+    expect(rec.readAttempts).toBe(8);
+    expect(rec.readAccuracy).toBe(37.5);
     expect(typeof rec.timestamp).toBe("string");
 
     const summary = summarizePlaytestTelemetry(updated);
@@ -201,16 +204,29 @@ describe("Storage Versioning (Rules v2 Reset) & Playtest Telemetry", () => {
     expect(summary.totalPotBanked).toBe(95);
     expect(summary.totalPotLost).toBe(30);
     expect(summary.maxPotObserved).toBe(55);
-    expect(summary.readAccuracyPct).toBeNull();
+    expect(summary.readAccuracyPct).toBe(37.5);
 
     const exported = JSON.parse(buildPlaytestTelemetryExport(updated)) as {
       summary: typeof summary;
       replayClicks: number;
-      runs: Array<{ seed: string }>;
+      runs: Array<{ seed: string; readHits: number; readAttempts: number }>;
     };
     expect(exported.replayClicks).toBe(2);
     expect(exported.summary.totalPotBanked).toBe(95);
     expect(exported.runs[0]?.seed).toBe("tel-1");
+    expect(exported.runs[0]?.readHits).toBe(3);
+    expect(exported.runs[0]?.readAttempts).toBe(8);
+
+    // Stale v2 telemetry store is cleanly isolated on load under RULES_VERSION = 3
+    localStorage.setItem(
+      "echo-grid:v2:playtest-telemetry",
+      JSON.stringify({ rulesVersion: 2, replayClicks: 5, runs: [{ score: 999, turns: 50 }] }),
+    );
+    expect(loadPlaytestTelemetry()).toEqual({
+      rulesVersion: RULES_VERSION,
+      replayClicks: 0,
+      runs: [],
+    });
 
     const cleared = clearPlaytestTelemetry();
     expect(cleared).toEqual({ rulesVersion: RULES_VERSION, replayClicks: 0, runs: [] });

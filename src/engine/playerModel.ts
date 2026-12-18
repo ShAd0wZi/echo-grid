@@ -62,6 +62,8 @@ export type PlayerBrain = {
   grazePer10: number;
 };
 
+export type ActionCounts5 = [number, number, number, number, number]; // U, D, L, R, P
+
 export type LiveRunLearner = {
   heatmap: number[]; // 36 counts on canonical 6x6
   dirCounts: [number, number, number, number];
@@ -80,6 +82,19 @@ export type LiveRunLearner = {
   predictability: number; // 0..1 rolling estimate
   predictionHits: number;
   predictionSamples: number;
+  /** Phase 2 Context Predictor state (recency-decayed, pure deterministic counting) */
+  recentActions: MoveAction[];
+  ngram3: Record<string, ActionCounts5>;
+  ngram2: Record<string, ActionCounts5>;
+  ngram1: Record<string, ActionCounts5>;
+  gemDirCounts: Record<string, ActionCounts5>;
+  axisPref: [number, number]; // [horizontal-first, vertical-first] on diagonal gem vectors
+  threatActionCounts: Record<string, ActionCounts5>;
+  dodgeRelCounts: ActionCounts5; // [away, perpCW, perpCCW, toward, pulse]
+  cornerCounts: ActionCounts5; // [U, D, L, R, P] when cornered / low exits near ghost
+  contextCounts: Record<string, ActionCounts5>; // `${last1}|${gemDir}|${threatTag}`
+  gemApproachAligned: number;
+  gemApproachOpportunities: number;
 };
 
 export type RivalProfile = {
@@ -180,11 +195,23 @@ export type RunInsight = {
   headline: string;
   detail: string;
   focusTag: string;
+  learnedHabit: string;
+};
+
+export type PredictContextEcho = {
+  position: GridPoint;
+  previous: GridPoint | null;
+  next: GridPoint | null;
+  next2: GridPoint | null;
 };
 
 const ACTION_INDEX: Record<MoveAction, number> = { U: 0, D: 1, L: 2, R: 3, P: 4 };
 const DIR_INDEX: Record<MoveDir, number> = { U: 0, D: 1, L: 2, R: 3 };
 const INDEX_TO_ACTION: readonly MoveAction[] = ["U", "D", "L", "R", "P"];
+
+const CONTEXT_DECAY_GLOBAL = 0.92;
+const CONTEXT_DECAY_LOCAL = 0.78;
+const PRUNE_MIN_SUM = 0.015;
 
 const DIR_DELTAS: Record<MoveDir, GridPoint> = {
   U: { x: 0, y: -1 },
@@ -200,6 +227,139 @@ function clamp01(v: number): number {
 
 function round3(v: number): number {
   return Math.round(v * 1000) / 1000;
+}
+
+function round4(v: number): number {
+  return Math.round(v * 10000) / 10000;
+}
+
+function emptyCounts5(): ActionCounts5 {
+  return [0, 0, 0, 0, 0];
+}
+
+function sumCounts5(row: readonly number[] | undefined): number {
+  if (!row) return 0;
+  return (row[0] ?? 0) + (row[1] ?? 0) + (row[2] ?? 0) + (row[3] ?? 0) + (row[4] ?? 0);
+}
+
+function decayRow5(row: readonly number[] | undefined, factor: number): ActionCounts5 {
+  if (!row) return emptyCounts5();
+  return [
+    round4((row[0] ?? 0) * factor),
+    round4((row[1] ?? 0) * factor),
+    round4((row[2] ?? 0) * factor),
+    round4((row[3] ?? 0) * factor),
+    round4((row[4] ?? 0) * factor),
+  ];
+}
+
+function decayCountMap(
+  map: Record<string, ActionCounts5>,
+  factor: number,
+): Record<string, ActionCounts5> {
+  const next: Record<string, ActionCounts5> = {};
+  for (const [k, row] of Object.entries(map)) {
+    const decayed = decayRow5(row, factor);
+    if (sumCounts5(decayed) >= PRUNE_MIN_SUM) {
+      next[k] = decayed;
+    }
+  }
+  return next;
+}
+
+function bumpMapCount(
+  map: Record<string, ActionCounts5>,
+  key: string,
+  actionIdx: number,
+): Record<string, ActionCounts5> {
+  const row = decayRow5(map[key], CONTEXT_DECAY_LOCAL);
+  row[actionIdx] = round4((row[actionIdx] ?? 0) + 1);
+  return {
+    ...map,
+    [key]: row,
+  };
+}
+
+function signedGridDelta(
+  from: GridPoint,
+  to: GridPoint,
+  gridSize: number,
+  wrapGrid: boolean,
+): GridPoint {
+  let dx = to.x - from.x;
+  let dy = to.y - from.y;
+  if (wrapGrid && gridSize > 0) {
+    if (dx > gridSize / 2) dx -= gridSize;
+    else if (dx < -gridSize / 2) dx += gridSize;
+    if (dy > gridSize / 2) dy -= gridSize;
+    else if (dy < -gridSize / 2) dy += gridSize;
+  }
+  return { x: dx, y: dy };
+}
+
+export function relativeGemDirection(
+  player: GridPoint,
+  signalPos: GridPoint | null,
+  gridSize = 6,
+  wrapGrid = false,
+): string {
+  if (!signalPos) return "NONE";
+  const { x: dx, y: dy } = signedGridDelta(player, signalPos, gridSize, wrapGrid);
+  if (dx === 0 && dy === 0) return "NONE";
+  const sx = Math.sign(dx);
+  const sy = Math.sign(dy);
+  if (sx === 0 && sy < 0) return "N";
+  if (sx > 0 && sy < 0) return "NE";
+  if (sx > 0 && sy === 0) return "E";
+  if (sx > 0 && sy > 0) return "SE";
+  if (sx === 0 && sy > 0) return "S";
+  if (sx < 0 && sy > 0) return "SW";
+  if (sx < 0 && sy === 0) return "W";
+  return "NW";
+}
+
+function threatDistanceBand(dist: number): "near" | "mid" | "far" {
+  if (dist <= 2) return "near";
+  if (dist <= 4) return "mid";
+  return "far";
+}
+
+function relativeDodgeBucket(threatDir: MoveDir, action: MoveAction): number {
+  if (action === "P") return 4;
+  const opp: Record<MoveDir, MoveDir> = { U: "D", D: "U", L: "R", R: "L" };
+  const cw: Record<MoveDir, MoveDir> = { U: "R", R: "D", D: "L", L: "U" };
+  const ccw: Record<MoveDir, MoveDir> = { U: "L", L: "D", D: "R", R: "U" };
+  if (action === opp[threatDir]) return 0; // away
+  if (action === cw[threatDir]) return 1; // perpendicular CW
+  if (action === ccw[threatDir]) return 2; // perpendicular CCW
+  return 3; // toward
+}
+
+function stepDestForAction(
+  from: GridPoint,
+  action: MoveAction,
+  gridSize: number,
+  wrapGrid: boolean,
+): GridPoint | null {
+  if (action === "P") return from;
+  const d = DIR_DELTAS[action];
+  const rx = from.x + d.x;
+  const ry = from.y + d.y;
+  if (wrapGrid) {
+    return {
+      x: (rx + gridSize) % gridSize,
+      y: (ry + gridSize) % gridSize,
+    };
+  }
+  if (rx < 0 || rx >= gridSize || ry < 0 || ry >= gridSize) return null;
+  return { x: rx, y: ry };
+}
+
+function gridManhattan(a: GridPoint, b: GridPoint, gridSize: number, wrapGrid: boolean): number {
+  const dx = Math.abs(a.x - b.x);
+  const dy = Math.abs(a.y - b.y);
+  if (!wrapGrid) return dx + dy;
+  return Math.min(dx, gridSize - dx) + Math.min(dy, gridSize - dy);
 }
 
 export function canonicalIndex(point: GridPoint, gridSize: number): number {
@@ -309,6 +469,18 @@ export function createLiveLearner(): LiveRunLearner {
     predictability: 0.35,
     predictionHits: 0,
     predictionSamples: 0,
+    recentActions: [],
+    ngram3: {},
+    ngram2: {},
+    ngram1: {},
+    gemDirCounts: {},
+    axisPref: [0, 0],
+    threatActionCounts: {},
+    dodgeRelCounts: emptyCounts5(),
+    cornerCounts: emptyCounts5(),
+    contextCounts: {},
+    gemApproachAligned: 0,
+    gemApproachOpportunities: 0,
   };
 }
 
@@ -389,9 +561,13 @@ export function sanitizeBrain(raw: unknown): PlayerBrain {
   };
 }
 
-function relativeThreatDirection(player: GridPoint, threat: GridPoint): MoveDir {
-  const dx = threat.x - player.x;
-  const dy = threat.y - player.y;
+function relativeThreatDirection(
+  player: GridPoint,
+  threat: GridPoint,
+  gridSize = 6,
+  wrapGrid = false,
+): MoveDir {
+  const { x: dx, y: dy } = signedGridDelta(player, threat, gridSize, wrapGrid);
   if (Math.abs(dx) >= Math.abs(dy)) {
     return dx >= 0 ? "R" : "L";
   }
@@ -427,13 +603,17 @@ export function recordLiveStep(
     nextPlayer: GridPoint;
     action: MoveAction;
     gridSize: number;
+    wrapGrid?: boolean;
+    signalPos?: GridPoint | null;
     nearestEchoPos: GridPoint | null;
     nearestEchoDist: number;
+    openExits?: number;
     grazedThisTurn: number;
     collectedSignalInPar: boolean | null;
     predictedTopAction?: MoveAction | null;
   },
 ): LiveRunLearner {
+  const wrap = Boolean(params.wrapGrid);
   const heatmap = [...learner.heatmap];
   const idx = canonicalIndex(params.nextPlayer, params.gridSize);
   heatmap[idx] = (heatmap[idx] ?? 0) + 1;
@@ -464,11 +644,98 @@ export function recordLiveStep(
   }
 
   const dodgeCounts = [...learner.dodgeCounts];
-  if (params.nearestEchoPos && params.nearestEchoDist <= 3) {
-    const threatDir = relativeThreatDirection(params.prevPlayer, params.nearestEchoPos);
-    const dodgeIdx = DIR_INDEX[threatDir] * 5 + ACTION_INDEX[params.action];
+  const actIdx = ACTION_INDEX[params.action];
+  const hasNearbyThreat = params.nearestEchoPos !== null && params.nearestEchoDist <= 3;
+  const threatDir = params.nearestEchoPos
+    ? relativeThreatDirection(params.prevPlayer, params.nearestEchoPos, params.gridSize, wrap)
+    : null;
+
+  if (hasNearbyThreat && threatDir) {
+    const dodgeIdx = DIR_INDEX[threatDir] * 5 + actIdx;
     dodgeCounts[dodgeIdx] = (dodgeCounts[dodgeIdx] ?? 0) + 1;
   }
+
+  // Phase 2 Context Predictor updates with deterministic recency decay
+  let ngram3 = decayCountMap(learner.ngram3 ?? {}, CONTEXT_DECAY_GLOBAL);
+  let ngram2 = decayCountMap(learner.ngram2 ?? {}, CONTEXT_DECAY_GLOBAL);
+  let ngram1 = decayCountMap(learner.ngram1 ?? {}, CONTEXT_DECAY_GLOBAL);
+  let gemDirCounts = decayCountMap(learner.gemDirCounts ?? {}, CONTEXT_DECAY_GLOBAL);
+  let threatActionCounts = decayCountMap(learner.threatActionCounts ?? {}, CONTEXT_DECAY_GLOBAL);
+  let contextCounts = decayCountMap(learner.contextCounts ?? {}, CONTEXT_DECAY_GLOBAL);
+
+  const recent = learner.recentActions ?? (learner.prevAction ? [learner.prevAction] : []);
+  if (recent.length >= 3) {
+    ngram3 = bumpMapCount(ngram3, recent.slice(-3).join(""), actIdx);
+  }
+  if (recent.length >= 2) {
+    ngram2 = bumpMapCount(ngram2, recent.slice(-2).join(""), actIdx);
+  }
+  if (recent.length >= 1) {
+    ngram1 = bumpMapCount(ngram1, recent[recent.length - 1]!, actIdx);
+  }
+
+  const gemDir = relativeGemDirection(
+    params.prevPlayer,
+    params.signalPos ?? null,
+    params.gridSize,
+    wrap,
+  );
+  let axisPref: [number, number] = [
+    round4((learner.axisPref?.[0] ?? 0) * 0.94),
+    round4((learner.axisPref?.[1] ?? 0) * 0.94),
+  ];
+  let gemApproachAligned = learner.gemApproachAligned ?? 0;
+  let gemApproachOpportunities = learner.gemApproachOpportunities ?? 0;
+
+  if (params.signalPos) {
+    gemDirCounts = bumpMapCount(gemDirCounts, gemDir, actIdx);
+    const curDist = gridManhattan(params.prevPlayer, params.signalPos, params.gridSize, wrap);
+    const nextDist = gridManhattan(params.nextPlayer, params.signalPos, params.gridSize, wrap);
+    if (curDist > 0) {
+      gemApproachOpportunities += 1;
+      if (nextDist < curDist) gemApproachAligned += 1;
+    }
+    const delta = signedGridDelta(params.prevPlayer, params.signalPos, params.gridSize, wrap);
+    if (delta.x !== 0 && delta.y !== 0 && params.action !== "P" && nextDist < curDist) {
+      axisPref = [round4(axisPref[0] * 0.85), round4(axisPref[1] * 0.85)];
+      if (params.action === "L" || params.action === "R") {
+        axisPref[0] = round4(axisPref[0] + 1);
+      } else {
+        axisPref[1] = round4(axisPref[1] + 1);
+      }
+    }
+  }
+
+  const dodgeRelCounts = decayRow5(learner.dodgeRelCounts, CONTEXT_DECAY_GLOBAL);
+  const cornerCounts = decayRow5(learner.cornerCounts, CONTEXT_DECAY_GLOBAL);
+
+  const threatBand =
+    params.nearestEchoPos && params.nearestEchoDist <= 4
+      ? threatDistanceBand(params.nearestEchoDist)
+      : "far";
+  if (params.nearestEchoPos && params.nearestEchoDist <= 4 && threatDir) {
+    threatActionCounts = bumpMapCount(threatActionCounts, `${threatDir}:${threatBand}`, actIdx);
+    if (params.nearestEchoDist <= 3) {
+      const relBucket = relativeDodgeBucket(threatDir, params.action);
+      dodgeRelCounts[relBucket] = round4(
+        (dodgeRelCounts[relBucket] ?? 0) * CONTEXT_DECAY_LOCAL + 1,
+      );
+    }
+  }
+
+  const isCornerOrPinched =
+    (params.openExits !== undefined && params.openExits <= 2) ||
+    (isEdgeTile(params.prevPlayer, params.gridSize) && params.nearestEchoDist <= 2);
+  if (isCornerOrPinched && params.nearestEchoDist <= 3) {
+    cornerCounts[actIdx] = round4((cornerCounts[actIdx] ?? 0) * CONTEXT_DECAY_LOCAL + 1);
+  }
+
+  const last1 = recent.length >= 1 ? recent[recent.length - 1]! : "NONE";
+  const threatTag =
+    threatDir && params.nearestEchoDist <= 3 ? `${threatDir}:${threatBand}` : "SAFE";
+  contextCounts = bumpMapCount(contextCounts, `${last1}|${gemDir}|${threatTag}`, actIdx);
+
+  const nextRecentActions = [...recent, params.action].slice(-3);
 
   const turns = learner.turns + 1;
   const parTotal = learner.parTotal + (params.collectedSignalInPar !== null ? 1 : 0);
@@ -509,6 +776,18 @@ export function recordLiveStep(
     predictability,
     predictionHits,
     predictionSamples,
+    recentActions: nextRecentActions,
+    ngram3,
+    ngram2,
+    ngram1,
+    gemDirCounts,
+    axisPref,
+    threatActionCounts,
+    dodgeRelCounts,
+    cornerCounts,
+    contextCounts,
+    gemApproachAligned,
+    gemApproachOpportunities,
   };
 }
 
@@ -786,27 +1065,145 @@ export function predictNextActions(params: {
   nearestEchoDist: number;
   legalActions: readonly MoveAction[];
   brain: PlayerBrain;
+  recentActions?: readonly MoveAction[];
+  learner?: LiveRunLearner;
+  echoes?: readonly PredictContextEcho[];
+  monoliths?: readonly { position: GridPoint }[];
+  openExits?: number;
 }): Record<MoveAction, number> {
   const weights: Record<MoveAction, number> = { U: 0, D: 0, L: 0, R: 0, P: 0 };
   const legalSet = new Set(params.legalActions);
+  if (params.legalActions.length === 0) return weights;
 
-  const prevRow = params.prevAction ? ACTION_INDEX[params.prevAction] : -1;
-  const threatRow =
-    params.nearestEchoPos && params.nearestEchoDist <= 3
-      ? DIR_INDEX[relativeThreatDirection(params.player, params.nearestEchoPos)]
-      : -1;
+  const learner = params.learner;
+  const recent =
+    params.recentActions ??
+    learner?.recentActions ??
+    (params.prevAction ? [params.prevAction] : []);
+  const prevAct = recent.length > 0 ? recent[recent.length - 1]! : params.prevAction;
+  const prevRow = prevAct ? ACTION_INDEX[prevAct] : -1;
+
+  const threatDir =
+    params.nearestEchoPos && params.nearestEchoDist <= 4
+      ? relativeThreatDirection(
+          params.player,
+          params.nearestEchoPos,
+          params.gridSize,
+          params.wrapGrid,
+        )
+      : null;
+  const threatRow = threatDir && params.nearestEchoDist <= 3 ? DIR_INDEX[threatDir] : -1;
+
+  const gemDir = relativeGemDirection(
+    params.player,
+    params.signalPos,
+    params.gridSize,
+    params.wrapGrid,
+  );
+  const gemDelta = params.signalPos
+    ? signedGridDelta(params.player, params.signalPos, params.gridSize, params.wrapGrid)
+    : null;
+  const curSignalDist = params.signalPos
+    ? gridManhattan(params.player, params.signalPos, params.gridSize, params.wrapGrid)
+    : 0;
+
+  const monolithKeys = new Set(
+    (params.monoliths ?? []).map((m) => `${m.position.x},${m.position.y}`),
+  );
+
+  // Check visible collisions from public echo telegraphs (NEVER reads hidden Read state)
+  const visibleCollisionByAction: Record<MoveAction, boolean> = {
+    U: false,
+    D: false,
+    L: false,
+    R: false,
+    P: false,
+  };
+  let hasSafeLegalAction = false;
+  if (params.echoes && params.echoes.length > 0) {
+    for (const act of INDEX_TO_ACTION) {
+      if (!legalSet.has(act)) continue;
+      const dest = stepDestForAction(params.player, act, params.gridSize, params.wrapGrid);
+      if (!dest) continue;
+      let hit = false;
+      for (const e of params.echoes) {
+        const eNext = e.next2 ?? e.next ?? e.position;
+        const eMid = e.next2 ? e.next : null;
+        const direct =
+          (dest.x === eNext.x && dest.y === eNext.y) ||
+          (eMid !== null && dest.x === eMid.x && dest.y === eMid.y);
+        const swap =
+          !direct &&
+          ((params.player.x === eNext.x &&
+            params.player.y === eNext.y &&
+            dest.x === e.position.x &&
+            dest.y === e.position.y) ||
+            (eMid !== null &&
+              params.player.x === eMid.x &&
+              params.player.y === eMid.y &&
+              dest.x === e.position.x &&
+              dest.y === e.position.y));
+        if (direct || swap) {
+          hit = true;
+          break;
+        }
+      }
+      visibleCollisionByAction[act] = hit;
+      if (!hit) hasSafeLegalAction = true;
+    }
+  }
+
+  // Context tables from LiveRunLearner (recency-decayed)
+  const row3 =
+    learner && recent.length >= 3 ? learner.ngram3?.[recent.slice(-3).join("")] : undefined;
+  const sum3 = sumCounts5(row3);
+  const row2 =
+    learner && recent.length >= 2 ? learner.ngram2?.[recent.slice(-2).join("")] : undefined;
+  const sum2 = sumCounts5(row2);
+  const row1 = learner && prevAct ? learner.ngram1?.[prevAct] : undefined;
+  const sum1 = sumCounts5(row1);
+
+  const gemRow = learner && params.signalPos ? learner.gemDirCounts?.[gemDir] : undefined;
+  const sumGem = sumCounts5(gemRow);
+
+  const threatBand =
+    params.nearestEchoPos && params.nearestEchoDist <= 4
+      ? threatDistanceBand(params.nearestEchoDist)
+      : "far";
+  const threatActRow =
+    learner && threatDir ? learner.threatActionCounts?.[`${threatDir}:${threatBand}`] : undefined;
+  const sumThreat = sumCounts5(threatActRow);
+
+  const relDodgeRow = learner && params.nearestEchoDist <= 3 ? learner.dodgeRelCounts : undefined;
+  const sumRelDodge = sumCounts5(relDodgeRow);
+
+  const isCornerOrPinched =
+    (params.openExits !== undefined && params.openExits <= 2) ||
+    (isEdgeTile(params.player, params.gridSize) && params.nearestEchoDist <= 2);
+  const cornerRow =
+    learner && isCornerOrPinched && params.nearestEchoDist <= 3 ? learner.cornerCounts : undefined;
+  const sumCorner = sumCounts5(cornerRow);
+
+  const threatTag =
+    threatDir && params.nearestEchoDist <= 3 ? `${threatDir}:${threatBand}` : "SAFE";
+  const ctxKey = `${prevAct ?? "NONE"}|${gemDir}|${threatTag}`;
+  const ctxRow = learner ? learner.contextCounts?.[ctxKey] : undefined;
+  const sumCtx = sumCounts5(ctxRow);
+
+  const axisHoriz = learner?.axisPref?.[0] ?? 0;
+  const axisVert = learner?.axisPref?.[1] ?? 0;
+  const axisTotal = axisHoriz + axisVert;
 
   for (const act of INDEX_TO_ACTION) {
     if (!legalSet.has(act)) continue;
     const col = ACTION_INDEX[act];
+    const dest =
+      stepDestForAction(params.player, act, params.gridSize, params.wrapGrid) ?? params.player;
 
-    // 1. Markov transition probability from previous action
+    // 1. Baseline Prior (sensible cold-start: toward signal, open exits, long-term brain)
     const markovP = prevRow >= 0 ? (params.brain.transitions[prevRow * 5 + col] ?? 0.2) : 0.2;
-
-    // 2. Dodge reflex probability if an echo is nearby
     const dodgeP = threatRow >= 0 ? (params.brain.dodgeResponse[threatRow * 5 + col] ?? 0.2) : 0.2;
 
-    // 3. Directional & orbit preference
     let dirP =
       act === "P" ? Math.max(0.05, params.brain.pulseRate) : (params.brain.dirBias[col] ?? 0.25);
     if (act !== "P" && params.prevDir) {
@@ -818,46 +1215,91 @@ export function predictNextActions(params: {
       }
     }
 
-    // 4. Signal pull weighted by aggression
     let signalBonus = 0;
+    let reducesSignalDist = false;
     if (params.signalPos && act !== "P") {
-      const delta = DIR_DELTAS[act];
-      const nx = params.wrapGrid
-        ? (params.player.x + delta.x + params.gridSize) % params.gridSize
-        : params.player.x + delta.x;
-      const ny = params.wrapGrid
-        ? (params.player.y + delta.y + params.gridSize) % params.gridSize
-        : params.player.y + delta.y;
-      const curDist =
-        Math.abs(params.player.x - params.signalPos.x) +
-        Math.abs(params.player.y - params.signalPos.y);
-      const nextDist = Math.abs(nx - params.signalPos.x) + Math.abs(ny - params.signalPos.y);
-      if (nextDist < curDist) {
-        signalBonus = 0.2 + params.brain.traits.aggression * 0.35;
+      const nextDist = gridManhattan(dest, params.signalPos, params.gridSize, params.wrapGrid);
+      if (nextDist < curSignalDist) {
+        reducesSignalDist = true;
+        signalBonus =
+          nextDist === 0
+            ? 0.42 + params.brain.traits.aggression * 0.25
+            : 0.22 + params.brain.traits.aggression * 0.28;
       }
     }
 
-    // 5. Spatial heatmap attraction
-    let heatBonus = 0;
-    if (act !== "P") {
-      const delta = DIR_DELTAS[act];
-      const dest: GridPoint = {
-        x: params.wrapGrid
-          ? (params.player.x + delta.x + params.gridSize) % params.gridSize
-          : Math.max(0, Math.min(params.gridSize - 1, params.player.x + delta.x)),
-        y: params.wrapGrid
-          ? (params.player.y + delta.y + params.gridSize) % params.gridSize
-          : Math.max(0, Math.min(params.gridSize - 1, params.player.y + delta.y)),
-      };
-      heatBonus = (params.brain.heatmap[canonicalIndex(dest, params.gridSize)] ?? 0.25) * 0.14;
+    let destExits = 0;
+    for (const d of ["U", "D", "L", "R"] as const) {
+      const nb = stepDestForAction(dest, d, params.gridSize, params.wrapGrid);
+      if (nb && !monolithKeys.has(`${nb.x},${nb.y}`)) destExits += 1;
+    }
+    const exitPrior = Math.min(4, destExits) * 0.035;
+    const heatBonus =
+      act !== "P"
+        ? (params.brain.heatmap[canonicalIndex(dest, params.gridSize)] ?? 0.25) * 0.12
+        : 0;
+
+    let score =
+      markovP * 0.28 +
+      (threatRow >= 0 ? dodgeP * 0.26 : dirP * 0.16) +
+      dirP * 0.14 +
+      signalBonus +
+      exitPrior +
+      heatBonus;
+
+    // 2. Last 3 moves n-gram ladder (3-gram > 2-gram > 1-gram)
+    if (sum3 > 0.15 && row3) {
+      const c3 = sum3 / (sum3 + 1.2);
+      score += 1.85 * c3 * ((row3[col] ?? 0) / sum3);
+    }
+    if (sum2 > 0.15 && row2) {
+      const c2 = sum2 / (sum2 + 1.4);
+      score += 1.2 * c2 * ((row2[col] ?? 0) / sum2);
+    }
+    if (sum1 > 0.15 && row1) {
+      const c1 = sum1 / (sum1 + 1.5);
+      score += 0.75 * c1 * ((row1[col] ?? 0) / sum1);
     }
 
-    weights[act] =
-      markovP * 0.34 +
-      (threatRow >= 0 ? dodgeP * 0.32 : dirP * 0.2) +
-      dirP * 0.18 +
-      signalBonus +
-      heatBonus;
+    // 3. Gem direction & horizontal/vertical diagonal tie-break preference
+    if (sumGem > 0.15 && gemRow) {
+      const cg = sumGem / (sumGem + 1.4);
+      score += 1.15 * cg * ((gemRow[col] ?? 0) / sumGem);
+    }
+    if (gemDelta && gemDelta.x !== 0 && gemDelta.y !== 0 && reducesSignalDist && axisTotal >= 0.6) {
+      const isHoriz = act === "L" || act === "R";
+      const share = (isHoriz ? axisHoriz : axisVert) / axisTotal;
+      const ca = axisTotal / (axisTotal + 1.5);
+      score += 0.95 * ca * share;
+    }
+
+    // 4. Nearest ghost direction, relative dodge reflex, and cornered habit
+    if (sumThreat > 0.15 && threatActRow) {
+      const ct = sumThreat / (sumThreat + 1.3);
+      score += 0.95 * ct * ((threatActRow[col] ?? 0) / sumThreat);
+    }
+    if (sumRelDodge > 0.15 && relDodgeRow && threatDir) {
+      const relBucket = relativeDodgeBucket(threatDir, act);
+      const cd = sumRelDodge / (sumRelDodge + 1.4);
+      score += 0.9 * cd * ((relDodgeRow[relBucket] ?? 0) / sumRelDodge);
+    }
+    if (sumCorner > 0.15 && cornerRow) {
+      const ck = sumCorner / (sumCorner + 1.2);
+      score += 1.1 * ck * ((cornerRow[col] ?? 0) / sumCorner);
+    }
+
+    // 5. Composite context (prevAction | gemDir | threatTag)
+    if (sumCtx > 0.15 && ctxRow) {
+      const cc = sumCtx / (sumCtx + 1.1);
+      score += 1.5 * cc * ((ctxRow[col] ?? 0) / sumCtx);
+    }
+
+    // 6. Visible danger awareness (never guess obvious visible suicide when safe exits exist)
+    if (visibleCollisionByAction[act] && hasSafeLegalAction) {
+      score *= 0.04;
+    }
+
+    weights[act] = score;
   }
 
   const total = weights.U + weights.D + weights.L + weights.R + weights.P;
@@ -941,8 +1383,141 @@ export function topBlindSpot(
   return { cause: top, ...copy[top] };
 }
 
+const ACTION_WORDS: Record<MoveAction, string> = {
+  U: "up",
+  D: "down",
+  L: "left",
+  R: "right",
+  P: "Pulse in place",
+};
+
+/**
+ * Derives one crisp, human-readable habit the Predictor observed during the run
+ * (e.g. "You go left when cornered", "You rush straight toward gems").
+ */
+export function deriveLearnedHabitInsight(learner: LiveRunLearner): string {
+  if (learner.turns <= 0) {
+    return "Play a few moves so the Predictor can map your habits";
+  }
+
+  // 1. Cornered / pinched direction reflex
+  const cornerSum = sumCounts5(learner.cornerCounts);
+  if (cornerSum >= 1.2) {
+    let topIdx = 0;
+    let topVal = -1;
+    for (let i = 0; i < 5; i++) {
+      const v = learner.cornerCounts[i] ?? 0;
+      if (v > topVal) {
+        topVal = v;
+        topIdx = i;
+      }
+    }
+    if (topVal / cornerSum >= 0.44) {
+      const act = INDEX_TO_ACTION[topIdx]!;
+      return act === "P"
+        ? "You freeze with Pulse when cornered"
+        : `You go ${ACTION_WORDS[act]} when cornered`;
+    }
+  }
+
+  // 2. Repeated 3-move or 2-move sequence habit
+  let bestSeqKey: string | null = null;
+  let bestSeqAction: MoveAction | null = null;
+  let bestSeqScore = 0;
+  for (const [key, row] of Object.entries(learner.ngram2 ?? {})) {
+    const s = sumCounts5(row);
+    if (s < 1.5) continue;
+    for (let i = 0; i < 5; i++) {
+      const share = (row[i] ?? 0) / s;
+      const strength = s * share;
+      if (share >= 0.6 && strength > bestSeqScore) {
+        bestSeqScore = strength;
+        bestSeqKey = key;
+        bestSeqAction = INDEX_TO_ACTION[i]!;
+      }
+    }
+  }
+  const orbitTotal = learner.cwTurns + learner.ccwTurns;
+  if (orbitTotal >= 4) {
+    const cwRatio = learner.cwTurns / orbitTotal;
+    if (cwRatio >= 0.72) return "You orbit clockwise around threats";
+    if (cwRatio <= 0.28) return "You orbit counter-clockwise around threats";
+  }
+
+  // 3. Diagonal gem-approach axis habit or direct gem rush
+  const axisHoriz = learner.axisPref?.[0] ?? 0;
+  const axisVert = learner.axisPref?.[1] ?? 0;
+  const axisTotal = axisHoriz + axisVert;
+  if (axisTotal >= 2.0) {
+    const horizShare = axisHoriz / axisTotal;
+    if (horizShare >= 0.68) return "You clear horizontal lanes first toward gems";
+    if (horizShare <= 0.32) return "You climb vertically first toward gems";
+  }
+
+  if (
+    learner.gemApproachOpportunities >= 4 &&
+    learner.gemApproachAligned / learner.gemApproachOpportunities >= 0.74
+  ) {
+    return "You rush straight toward gems";
+  }
+
+  // 4. Relative threat dodge reflex
+  const relSum = sumCounts5(learner.dodgeRelCounts);
+  if (relSum >= 1.6) {
+    let topB = 0;
+    let topV = -1;
+    for (let i = 0; i < 5; i++) {
+      const v = learner.dodgeRelCounts[i] ?? 0;
+      if (v > topV) {
+        topV = v;
+        topB = i;
+      }
+    }
+    if (topV / relSum >= 0.48) {
+      if (topB === 0) return "You back straight away from approaching ghosts";
+      if (topB === 1) return "You sidestep clockwise when ghosts close in";
+      if (topB === 2) return "You sidestep counter-clockwise when ghosts close in";
+      if (topB === 4) return "You Pulse in place when ghosts get close";
+    }
+  }
+
+  if (bestSeqKey && bestSeqAction) {
+    const chain = `${bestSeqKey.split("").join("→")}→${bestSeqAction}`;
+    return `You repeat ${chain} rhythms under pressure`;
+  }
+
+  // 5. Pulse / edge / directional dominance from real counts
+  if (learner.turns >= 4 && learner.pulses / learner.turns >= 0.28) {
+    return "You stall with Pulse to let ghosts overshoot";
+  }
+  if (learner.turns >= 5 && learner.centerSteps / learner.turns <= 0.34) {
+    return "You hug the outer edge lanes under pressure";
+  }
+
+  const dirSum =
+    learner.dirCounts[0] + learner.dirCounts[1] + learner.dirCounts[2] + learner.dirCounts[3];
+  if (dirSum > 0) {
+    const vertShare = (learner.dirCounts[0] + learner.dirCounts[1]) / dirSum;
+    if (dirSum >= 4 && vertShare >= 0.68) return "You repeat vertical steps across the grid";
+    if (dirSum >= 4 && vertShare <= 0.32) return "You favor horizontal lanes across the grid";
+
+    let bestDirIdx = 0;
+    for (let i = 1; i < 4; i++) {
+      if ((learner.dirCounts[i] ?? 0) > (learner.dirCounts[bestDirIdx] ?? 0)) {
+        bestDirIdx = i;
+      }
+    }
+    const dirNames = ["up", "down", "left", "right"] as const;
+    const pct = Math.round(((learner.dirCounts[bestDirIdx] ?? 0) / dirSum) * 100);
+    return `You favor moving ${dirNames[bestDirIdx]} (${pct}% of moves)`;
+  }
+
+  return "You open cautiously by Pulsing in place";
+}
+
 export function generateRunInsight(run: RunTelemetry, brainAfter: PlayerBrain): RunInsight {
   const { learner } = run;
+  const learnedHabit = deriveLearnedHabitInsight(learner);
   const orbitTotal = learner.cwTurns + learner.ccwTurns;
   const cwPct = orbitTotal >= 4 ? Math.round((learner.cwTurns / orbitTotal) * 100) : 50;
   const pulsePct = Math.round((learner.pulses / Math.max(1, run.turns)) * 100);
@@ -954,6 +1529,7 @@ export function generateRunInsight(run: RunTelemetry, brainAfter: PlayerBrain): 
       detail:
         "Stepping straight onto a ghost's current tile swaps positions and triggers a hit. Next time, tap your piece to Pulse 1 beat and slipstream behind it.",
       focusTag: "Swap Discipline",
+      learnedHabit,
     };
   }
 
@@ -963,6 +1539,7 @@ export function generateRunInsight(run: RunTelemetry, brainAfter: PlayerBrain): 
       detail:
         "The Herder squad cut off your outer escape lanes. Cutting across the center 2 turns earlier keeps 4 exits open.",
       focusTag: "Center Escape",
+      learnedHabit,
     };
   }
 
@@ -973,6 +1550,7 @@ export function generateRunInsight(run: RunTelemetry, brainAfter: PlayerBrain): 
       headline: `${pct}% ${dirLabel} loop detected`,
       detail: `Hunter ghosts locked onto your ${dirLabel} orbit and began cutting your lane. Flipping direction mid-loop breaks their prediction.`,
       focusTag: "Break The Loop",
+      learnedHabit,
     };
   }
 
@@ -982,6 +1560,7 @@ export function generateRunInsight(run: RunTelemetry, brainAfter: PlayerBrain): 
       detail:
         "You stayed in constant motion — Predictor ghosts started leading your steps. One deliberate Pulse can make an entire squad overshoot you.",
       focusTag: "Pulse Timing",
+      learnedHabit,
     };
   }
 
@@ -990,6 +1569,7 @@ export function generateRunInsight(run: RunTelemetry, brainAfter: PlayerBrain): 
       headline: `${arch.name} rhythm sharpening`,
       detail: `Chained ×${run.peakFlow} Flow with ${run.grazes} grazes — your online Ghost absorbed this aggressive weave style.`,
       focusTag: "Ghost Evolved",
+      learnedHabit,
     };
   }
 
@@ -999,6 +1579,7 @@ export function generateRunInsight(run: RunTelemetry, brainAfter: PlayerBrain): 
       headline: `Pattern watch: ${blindSpot.label}`,
       detail: blindSpot.tip,
       focusTag: "Blind Spot",
+      learnedHabit,
     };
   }
 
@@ -1006,5 +1587,6 @@ export function generateRunInsight(run: RunTelemetry, brainAfter: PlayerBrain): 
     headline: `Ghost calibrated as ${arch.name}`,
     detail: `Your online Ghost updated from ${run.turns} moves and now hunts with ${arch.ghostStyle.toLowerCase()}.`,
     focusTag: `Ghost Lv.${ghostLevelForBrain(brainAfter).level}`,
+    learnedHabit,
   };
 }

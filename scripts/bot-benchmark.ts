@@ -14,7 +14,8 @@ import {
 } from "../src/engine/echoGrid";
 import { createDefaultBrain } from "../src/engine/playerModel";
 
-export type BotId = "gem-chaser" | "gem-grazer" | "graze-farmer" | "gem-ignorer";
+export type BotId =
+  "gem-chaser" | "gem-grazer" | "graze-farmer" | "gem-ignorer" | "fixed-habit" | "anti-habit";
 
 export type BotContext = {
   grazesSinceSignal: number;
@@ -31,6 +32,8 @@ export type BotRunSummary = {
   turns: number;
   signals: number;
   grazes: number;
+  readHits: number;
+  readAttempts: number;
   survivedCap: boolean;
 };
 
@@ -46,6 +49,9 @@ export type BotDifficultyStats = {
   medianTurns: number;
   medianSignals: number;
   medianGrazes: number;
+  totalReadHits: number;
+  totalReadAttempts: number;
+  readAccuracyPct: number;
   capSurvivalPct: number;
 };
 
@@ -313,6 +319,79 @@ export const BENCHMARK_BOTS: readonly BotDefinition[] = [
         return s;
       }),
   },
+  {
+    id: "fixed-habit",
+    label: "Fixed-habit bot",
+    chooseAction: (state) => {
+      const fixedBias: Record<Action, number> = { L: 4.0, U: 3.0, R: 2.0, D: 1.0, P: 0.0 };
+      const prevAct = state.liveLearner.prevAction;
+      const cwNext: Record<Action, Action> = { U: "R", R: "D", D: "L", L: "U", P: "L" };
+      const preferredCw = prevAct ? cwNext[prevAct] : "L";
+
+      return pickFromBestSafetyTier(state, (m) => {
+        let s = -m.distToSignal * 14;
+        if (m.signalCollected) {
+          s += 130 + (m.signalPrism ? 40 : 0) + (m.signalInPar ? 25 : 0);
+        }
+        // Consistent horizontal-first axis habit when approaching gems, plus fixed L->U->R->D escape order
+        if (m.action === "L" || m.action === "R") s += 3.5;
+        if (m.action === preferredCw) s += 1.2;
+        if (m.nearestEchoDist <= 2) {
+          s += fixedBias[m.action] * 1.6;
+        } else {
+          s += fixedBias[m.action] * 0.45;
+        }
+        s += m.safeExits === 0 ? -75 : Math.min(4, m.safeExits) * 3;
+        if (m.action === "P") s -= 6;
+        return s;
+      });
+    },
+  },
+  {
+    id: "anti-habit",
+    label: "Anti-habit / bait bot",
+    chooseAction: (state) => {
+      // Bait with fixed-habit style on normal turns; deliberately flip pattern on Active Read turns
+      // (Never peeks at state.pendingReadGuess — only reacts to public state.readState === "active")
+      const baitBias: Record<Action, number> = { L: 4.0, U: 3.0, R: 2.0, D: 1.0, P: 0.0 };
+      const prevAct = state.liveLearner.prevAction;
+      const isReadActive = state.readState === "active";
+
+      return pickFromBestSafetyTier(state, (m) => {
+        if (!isReadActive) {
+          let s = -m.distToSignal * 14;
+          if (m.signalCollected) s += 130 + (m.signalPrism ? 40 : 0);
+          if (m.action === "L" || m.action === "R") s += 3.5;
+          s += baitBias[m.action] * 0.6;
+          s += m.safeExits === 0 ? -75 : Math.min(4, m.safeExits) * 3;
+          if (m.action === "P") s -= 6;
+          return s;
+        }
+
+        // Active Read turn: deliberately juke / vary break-pattern so Predictor cannot lock on!
+        let s = -m.distToSignal * 6;
+        if (m.signalCollected) s += 80;
+        const jukeMode = (state.readAttempts + state.turn) % 3;
+        if (jukeMode === 0) {
+          // Break toward vertical opposite
+          if (m.action === "D" || m.action === "R") s += 16;
+          if (m.action === "L" || m.action === "U") s -= 12;
+        } else if (jukeMode === 1) {
+          // Deliberate Pulse stall / wait beat
+          if (m.action === "P") s += 22;
+          if (m.action === "L" || m.action === "U") s -= 10;
+        } else {
+          // Counter-clockwise / opposite move from last action
+          if (m.action === "D") s += 15;
+          if (m.action === "R") s += 12;
+          if (m.action === "L") s -= 14;
+        }
+        if (prevAct && m.action === prevAct) s -= 14;
+        s += m.safeExits === 0 ? -75 : Math.min(4, m.safeExits) * 2.5;
+        return s;
+      });
+    },
+  },
 ];
 
 export function simulateBotRun(
@@ -346,6 +425,8 @@ export function simulateBotRun(
     turns: state.turn,
     signals: state.signalsCollected,
     grazes: state.grazes,
+    readHits: state.readHits,
+    readAttempts: state.readAttempts,
     survivedCap: state.status === "playing" && state.turn >= maxTurns,
   };
 }
@@ -377,6 +458,8 @@ export function runBotBenchmark(options?: {
       const turns: number[] = [];
       const signals: number[] = [];
       const grazes: number[] = [];
+      let totalReadHits = 0;
+      let totalReadAttempts = 0;
       let survived = 0;
 
       for (let i = 0; i < runsPerBot; i++) {
@@ -386,6 +469,8 @@ export function runBotBenchmark(options?: {
         turns.push(run.turns);
         signals.push(run.signals);
         grazes.push(run.grazes);
+        totalReadHits += run.readHits;
+        totalReadAttempts += run.readAttempts;
         if (run.survivedCap) survived += 1;
       }
 
@@ -393,6 +478,9 @@ export function runBotBenchmark(options?: {
       turns.sort((a, b) => a - b);
       signals.sort((a, b) => a - b);
       grazes.sort((a, b) => a - b);
+
+      const readAccuracyPct =
+        totalReadAttempts > 0 ? Math.round((totalReadHits / totalReadAttempts) * 1000) / 10 : 0;
 
       diffRows.push({
         botId: bot.id,
@@ -406,6 +494,9 @@ export function runBotBenchmark(options?: {
         medianTurns: percentile(turns, 0.5),
         medianSignals: percentile(signals, 0.5),
         medianGrazes: percentile(grazes, 0.5),
+        totalReadHits,
+        totalReadAttempts,
+        readAccuracyPct,
         capSurvivalPct: Math.round((survived / runsPerBot) * 1000) / 10,
       });
     }
@@ -462,16 +553,42 @@ export function formatBenchmarkMarkdown(report: BenchmarkReport): string {
     const title = `${diff[0]!.toUpperCase()}${diff.slice(1)}`;
     lines.push(`#### ${title} Breakdown`);
     lines.push(
-      "| Bot | Median Score | % vs Top Bot | IQR (P25–P75) | Med Turns | Med Signals | Med Grazes | Cap Survival |",
+      "| Bot | Median Score | % vs Top Bot | IQR (P25–P75) | Med Turns | Med Signals | Med Grazes | Read Acc | Cap Survival |",
     );
-    lines.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+    lines.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
     for (const row of report.results[diff] ?? []) {
+      const readStr =
+        row.totalReadAttempts > 0
+          ? `${fmtPct(row.readAccuracyPct)} (${row.totalReadHits}/${row.totalReadAttempts})`
+          : "—";
       lines.push(
-        `| ${row.label} | ${fmtInt(row.medianScore)} | ${fmtPct(row.pctOfTop)} | ${fmtInt(row.p25Score)}–${fmtInt(row.p75Score)} | ${row.medianTurns} | ${row.medianSignals} | ${row.medianGrazes} | ${row.capSurvivalPct.toFixed(1)}% |`,
+        `| ${row.label} | ${fmtInt(row.medianScore)} | ${fmtPct(row.pctOfTop)} | ${fmtInt(row.p25Score)}–${fmtInt(row.p75Score)} | ${row.medianTurns} | ${row.medianSignals} | ${row.medianGrazes} | ${readStr} | ${row.capSurvivalPct.toFixed(1)}% |`,
       );
     }
     lines.push("");
   }
+
+  lines.push(`### Predictor Read Accuracy Summary — Rules v${report.rulesVersion}`);
+  lines.push("");
+  const accHeaders = report.difficulties.map((d) => `${d[0]!.toUpperCase()}${d.slice(1)} Read Acc`);
+  lines.push(`| Bot | ${accHeaders.join(" | ")} | Combined Read Acc |`);
+  lines.push(`| --- | ${report.difficulties.map(() => "---:").join(" | ")} | ---: |`);
+  for (const bot of BENCHMARK_BOTS) {
+    let sumHits = 0;
+    let sumAttempts = 0;
+    const cols = report.difficulties.map((diff) => {
+      const row = report.results[diff]?.find((r) => r.botId === bot.id);
+      if (!row || row.totalReadAttempts === 0) return "—";
+      sumHits += row.totalReadHits;
+      sumAttempts += row.totalReadAttempts;
+      return `${fmtPct(row.readAccuracyPct)} (${row.totalReadHits}/${row.totalReadAttempts})`;
+    });
+    const combinedPct = sumAttempts > 0 ? (sumHits / sumAttempts) * 100 : 0;
+    const combinedStr =
+      sumAttempts > 0 ? `${fmtPct(combinedPct)} (${sumHits}/${sumAttempts})` : "—";
+    lines.push(`| ${bot.label} | ${cols.join(" | ")} | ${combinedStr} |`);
+  }
+  lines.push("");
 
   return lines.join("\n").trimEnd();
 }

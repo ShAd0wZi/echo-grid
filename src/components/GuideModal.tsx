@@ -17,7 +17,7 @@ export function GuideModal({ onClose }: GuideModalProps) {
         <div className="sheet-header">
           <div>
             <h2 id="guide-title" className="sheet-title">
-              How Echo Grid v2 Works
+              How Echo Grid Works
             </h2>
             <p className="sheet-subtitle">No timer. Pure mind-games. Ghosts that learn you.</p>
           </div>
@@ -42,16 +42,18 @@ export function GuideModal({ onClose }: GuideModalProps) {
           <div className="option-row">
             <Brain size={20} color="var(--echo)" style={{ flexShrink: 0 }} />
             <div>
-              <div style={{ fontWeight: 700, fontSize: 14 }}>Ghosts That Learn You</div>
+              <div style={{ fontWeight: 700, fontSize: 14 }}>
+                Ghosts That Read You (&ldquo;The Read&rdquo;)
+              </div>
               <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2, lineHeight: 1.5 }}>
-                Across <strong style={{ color: "var(--fg)" }}>Easy, Medium, Hard</strong>, Daily,
-                and Rival duels, every ghost quietly learns your movement patterns in the background
-                and scales difficulty to match how you play — always telegraphing its next move:{" "}
+                Every few turns, the <strong style={{ color: "var(--fg)" }}>Predictor</strong> warns
+                1 turn ahead and secretly commits a guess at your next move before you step. A right
+                guess costs 1 shield or empties your Near-Miss Pot; outsmarting it pays a bonus! All
+                other ghost moves stay visible:{" "}
                 <strong style={{ color: "var(--fg)" }}>Stalkers</strong> cut your loop,{" "}
-                <strong style={{ color: "var(--fg)" }}>Predictors</strong> block your reflex tile,{" "}
                 <strong style={{ color: "var(--fg)" }}>Interceptors</strong> guard signals &amp;
-                surge 2 tiles, and <strong style={{ color: "var(--fg)" }}>Herders</strong> flank
-                your exits.
+                surge 2 tiles, and <strong style={{ color: "var(--fg)" }}>Herders</strong> pinch
+                your escape exits.
               </div>
             </div>
           </div>

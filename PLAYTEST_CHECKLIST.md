@@ -43,10 +43,11 @@
 ---
 
 ## Phase 2 — A Ghost That Really Reads You ("The Read")
-- **Engineering Gate:** `UNLOCKED (In Progress)`
+- **Engineering Gate:** `TECH PASS` (`RULES_VERSION = 3`)
 - **Human Gate:** `PENDING`
 - **Done When (Roadmap):** *Against real players, the Predictor guesses right far more often than a random legal move would (aim for >=40% against ~25% chance), and testers can say what it knows about them.*
 - **Human Playtest Checks:**
+  - [ ] Live mobile browser visual check (`390x844` & `360x800`): verify `.read-strip`, Read warning/reveal markers, board spacing, and `RunSummarySheet` learned habit card fit cleanly without clipping or overflow *(deferred from automated browser check per user directive)*.
   - [ ] Observe 5 testers across 3+ runs each: do they notice the 1-turn Read warning and pause to deliberately bait/feint the Predictor?
   - [ ] Ask each tester after 3 runs: *"What did the ghost learn about you?"* — confirm they can name a real habit matching the post-run learned insight.
   - [ ] Check exported Playtest Telemetry:
@@ -56,7 +57,7 @@
 ---
 
 ## Phase 3 — First Minute & Game Feel
-- **Engineering Gate:** `LOCKED`
+- **Engineering Gate:** `UNLOCKED (In Progress)`
 - **Human Gate:** `PENDING`
 - **Done When (Roadmap):** *Five first-time players reach their second run without help.*
 - **Human Playtest Checks:**

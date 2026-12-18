@@ -1,5 +1,5 @@
 -- =============================================================================
--- ECHO GRID v2 — Standalone Supabase Database Schema (Zero Mock Data)
+-- ECHO GRID v3 — Standalone Supabase Database Schema (Zero Mock Data)
 -- =============================================================================
 -- Hardened against Supabase Security & Performance Advisors:
 -- - Private credentials live in locked-down `public.player_secrets` (RLS on,
@@ -478,7 +478,7 @@ create or replace function public.submit_daily_run_rpc(
   p_turns integer,
   p_peak_flow integer,
   p_moves text,
-  p_rules_version integer default 2
+  p_rules_version integer default 3
 )
 returns boolean
 language plpgsql
@@ -487,7 +487,7 @@ set search_path = ''
 as $$
 declare
   v_player public.players%rowtype;
-  v_rules_version integer := greatest(1, coalesce(p_rules_version, 2));
+  v_rules_version integer := greatest(1, coalesce(p_rules_version, 3));
   v_run_id text;
 begin
   select p.* into v_player
@@ -560,7 +560,7 @@ create or replace function public.submit_adaptive_run_rpc(
   p_adaptation_peak integer,
   p_moves text,
   p_brain_snapshot jsonb,
-  p_rules_version integer default 2
+  p_rules_version integer default 3
 )
 returns boolean
 language plpgsql
@@ -569,7 +569,7 @@ set search_path = ''
 as $$
 declare
   v_player public.players%rowtype;
-  v_rules_version integer := greatest(1, coalesce(p_rules_version, 2));
+  v_rules_version integer := greatest(1, coalesce(p_rules_version, 3));
 begin
   select p.* into v_player
   from public.players p
@@ -645,7 +645,7 @@ create or replace function public.submit_rival_challenge_rpc(
   p_won boolean,
   p_moves text,
   p_defender_brain_snapshot jsonb,
-  p_rules_version integer default 2
+  p_rules_version integer default 3
 )
 returns jsonb
 language plpgsql
@@ -655,7 +655,7 @@ as $$
 declare
   v_challenger public.players%rowtype;
   v_defender public.players%rowtype;
-  v_rules_version integer := greatest(1, coalesce(p_rules_version, 2));
+  v_rules_version integer := greatest(1, coalesce(p_rules_version, 3));
   v_challenge_id uuid;
 begin
   select p.* into v_challenger

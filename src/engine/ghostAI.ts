@@ -2,11 +2,13 @@ import {
   canonicalIndex,
   isEdgeTile,
   predictNextActions,
+  relativeGemDirection,
   type GridPoint,
   type LiveRunLearner,
   type MoveAction,
   type MoveDir,
   type PlayerBrain,
+  type PredictContextEcho,
 } from "./playerModel";
 
 export type HunterRole = "stalker" | "predictor" | "interceptor" | "herder";
@@ -201,16 +203,16 @@ export function selectNextHunterRole(params: {
   difficulty: "easy" | "medium" | "hard";
   isRivalMode: boolean;
 }): HunterRole {
-  if (params.spawnCount <= 1) {
-    if (!params.isRivalMode && params.difficulty !== "hard") return "stalker";
-    const sorted = (
-      Object.entries(params.squadProfile.roleWeights) as Array<[HunterRole, number]>
-    ).sort((a, b) => b[1] - a[1]);
-    return sorted[0]?.[0] ?? "predictor";
+  // Always ensure a Predictor is on the board early (or restored if cleared by a Prism)
+  if (!params.existingRoles.includes("predictor")) {
+    return "predictor";
   }
 
   if (params.spawnCount === 2) {
-    return params.existingRoles.includes("predictor") ? "interceptor" : "predictor";
+    if (!params.isRivalMode && params.difficulty === "easy") return "stalker";
+    return params.squadProfile.roleWeights.interceptor >= params.squadProfile.roleWeights.stalker
+      ? "interceptor"
+      : "stalker";
   }
 
   const counts: Record<HunterRole, number> = {
@@ -223,8 +225,8 @@ export function selectNextHunterRole(params: {
     counts[r] += 1;
   }
 
-  const roles: HunterRole[] = ["predictor", "interceptor", "herder", "stalker"];
-  let bestRole: HunterRole = "predictor";
+  const roles: HunterRole[] = ["interceptor", "herder", "stalker", "predictor"];
+  let bestRole: HunterRole = "interceptor";
   let bestScore = -Infinity;
 
   for (const role of roles) {
@@ -336,6 +338,7 @@ export function planHunterSquadMoves(params: {
   }
 
   const primarySignal = params.signals[0]?.position ?? params.nextSignal ?? null;
+  const openExits = openNeighborCount(params.player, params.gridSize, params.wrapGrid, monolithSet);
 
   const actionProbs = predictNextActions({
     player: params.player,
@@ -348,6 +351,9 @@ export function planHunterSquadMoves(params: {
     nearestEchoDist,
     legalActions: legalPlayerActions,
     brain: params.effectiveBrain,
+    learner: params.learner,
+    monoliths: params.monoliths,
+    openExits,
   });
 
   const rankedActions = (Object.entries(actionProbs) as Array<[MoveAction, number]>).sort(
@@ -369,6 +375,26 @@ export function planHunterSquadMoves(params: {
     params.wrapGrid,
   );
 
+  // Rank player's cardinal escape exits so the squad coordinates to seal distinct exits
+  const curPlayerSigDist = primarySignal
+    ? manhattan(params.player, primarySignal, params.gridSize, params.wrapGrid)
+    : 0;
+  const escapeExits: Array<{ dir: MoveDir; point: GridPoint; key: string; value: number }> = [];
+  for (const d of CARDINAL_DIRS) {
+    const nb = stepDirPoint(params.player, d, params.gridSize, params.wrapGrid);
+    if (!nb || monolithSet.has(`${nb.x},${nb.y}`)) continue;
+    const key = `${nb.x},${nb.y}`;
+    const openNbs = openNeighborCount(nb, params.gridSize, params.wrapGrid, monolithSet);
+    const sigCloser =
+      primarySignal &&
+      manhattan(nb, primarySignal, params.gridSize, params.wrapGrid) < curPlayerSigDist
+        ? 0.35
+        : 0;
+    const val = (actionProbs[d] ?? 0.2) * 2.2 + openNbs * 0.24 + sigCloser;
+    escapeExits.push({ dir: d, point: nb, key, value: val });
+  }
+  escapeExits.sort((a, b) => b.value - a.value);
+
   const centroid = {
     x: params.echoes.reduce((s, e) => s + e.position.x, 0) / params.echoes.length,
     y: params.echoes.reduce((s, e) => s + e.position.y, 0) / params.echoes.length,
@@ -385,7 +411,36 @@ export function planHunterSquadMoves(params: {
   );
 
   const claimedTargets = new Set<string>();
+  const claimedExits = new Set<string>();
   const claimedPoints: GridPoint[] = [];
+
+  const pickBestUnclaimedExit = (preferOppositeCentroid = false): GridPoint | null => {
+    const unclaimed = escapeExits.filter((ex) => !claimedExits.has(ex.key));
+    const pool = unclaimed.length > 0 ? unclaimed : escapeExits;
+    if (pool.length === 0) return null;
+    if (!preferOppositeCentroid) return pool[0]!.point;
+
+    const oppX = Math.max(
+      0,
+      Math.min(params.gridSize - 1, Math.round(params.player.x * 2 - centroid.x)),
+    );
+    const oppY = Math.max(
+      0,
+      Math.min(params.gridSize - 1, Math.round(params.player.y * 2 - centroid.y)),
+    );
+    const oppPt = { x: oppX, y: oppY };
+    let best = pool[0]!.point;
+    let bestScore = -Infinity;
+    for (const ex of pool) {
+      const distOpp = manhattan(ex.point, oppPt, params.gridSize, params.wrapGrid);
+      const s = ex.value - distOpp * 0.45;
+      if (s > bestScore) {
+        bestScore = s;
+        best = ex.point;
+      }
+    }
+    return best;
+  };
 
   for (const echo of ordered) {
     const candidates = getValidHunterMoves(
@@ -397,10 +452,15 @@ export function planHunterSquadMoves(params: {
 
     let goalTile: GridPoint = params.player;
     let intent: HunterIntent = "trail";
+    let assignedExit: GridPoint | null = null;
 
     if (echo.role === "predictor") {
       const p1Key = `${predictedTile1.x},${predictedTile1.y}`;
       goalTile = claimedTargets.has(p1Key) ? predictedTile2 : predictedTile1;
+      if (!samePt(goalTile, params.player)) {
+        assignedExit = goalTile;
+        claimedExits.add(`${goalTile.x},${goalTile.y}`);
+      }
       intent = "predict";
     } else if (echo.role === "interceptor") {
       if (primarySignal) {
@@ -427,24 +487,61 @@ export function planHunterSquadMoves(params: {
           params.gridSize,
           params.wrapGrid,
         );
-        goalTile = playerDistToSig <= 2 ? predictedTile1 : bestGuard;
+        if (playerDistToSig <= 2) {
+          const exitToClose = pickBestUnclaimedExit(false) ?? predictedTile1;
+          goalTile = exitToClose;
+          assignedExit = exitToClose;
+          claimedExits.add(`${exitToClose.x},${exitToClose.y}`);
+        } else {
+          goalTile = bestGuard;
+          const exitBetween = escapeExits.find(
+            (ex) =>
+              !claimedExits.has(ex.key) &&
+              manhattan(ex.point, primarySignal, params.gridSize, params.wrapGrid) <
+                curPlayerSigDist,
+          );
+          if (exitBetween) {
+            assignedExit = exitBetween.point;
+            claimedExits.add(exitBetween.key);
+          }
+        }
       } else {
-        goalTile = predictedTile1;
+        const exitToClose = pickBestUnclaimedExit(false) ?? predictedTile1;
+        goalTile = exitToClose;
+        assignedExit = exitToClose;
+        claimedExits.add(`${exitToClose.x},${exitToClose.y}`);
       }
       intent = "guard";
     } else if (echo.role === "herder") {
-      const oppX = Math.max(
-        0,
-        Math.min(params.gridSize - 1, Math.round(params.player.x * 2 - centroid.x)),
-      );
-      const oppY = Math.max(
-        0,
-        Math.min(params.gridSize - 1, Math.round(params.player.y * 2 - centroid.y)),
-      );
-      goalTile = { x: oppX, y: oppY };
+      const oppExit = pickBestUnclaimedExit(true);
+      if (oppExit) {
+        goalTile = oppExit;
+        assignedExit = oppExit;
+        claimedExits.add(`${oppExit.x},${oppExit.y}`);
+      } else {
+        const oppX = Math.max(
+          0,
+          Math.min(params.gridSize - 1, Math.round(params.player.x * 2 - centroid.x)),
+        );
+        const oppY = Math.max(
+          0,
+          Math.min(params.gridSize - 1, Math.round(params.player.y * 2 - centroid.y)),
+        );
+        goalTile = { x: oppX, y: oppY };
+      }
       intent = "flank";
     } else {
-      if (intensity >= 0.34 && Math.abs(params.effectiveBrain.orbitBias) >= 0.16) {
+      // Stalker: close remaining uncovered escape exit when squad has >= 3 hunters or Phase 2+
+      const openUnclaimedExit =
+        ordered.length >= 3 || params.phase >= 2
+          ? (escapeExits.find((ex) => !claimedExits.has(ex.key))?.point ?? null)
+          : null;
+      if (openUnclaimedExit) {
+        goalTile = openUnclaimedExit;
+        assignedExit = openUnclaimedExit;
+        claimedExits.add(`${openUnclaimedExit.x},${openUnclaimedExit.y}`);
+        intent = "cut";
+      } else if (intensity >= 0.34 && Math.abs(params.effectiveBrain.orbitBias) >= 0.16) {
         goalTile = orbitTarget;
         intent = "cut";
       } else {
@@ -471,6 +568,10 @@ export function planHunterSquadMoves(params: {
         let score = -distGoal * (1.45 + params.pressure.predictionWeight * 0.85);
         score += -distPlayer * (0.25 + params.squadProfile.flankTightness * 0.28);
 
+        if (assignedExit && samePt(cand, assignedExit)) {
+          score += 0.55 + intensity * 0.85;
+        }
+
         if (echo.role === "predictor" || echo.role === "stalker") {
           const heat = params.effectiveBrain.heatmap[canonicalIndex(cand, params.gridSize)] ?? 0.25;
           score += heat * (0.7 + intensity * 0.7);
@@ -489,7 +590,7 @@ export function planHunterSquadMoves(params: {
         } else {
           for (const sib of claimedPoints) {
             const sibDist = manhattan(cand, sib, params.gridSize, params.wrapGrid);
-            if (sibDist === 1) score -= 1.15;
+            if (sibDist === 1) score -= 1.05;
           }
         }
 
@@ -636,9 +737,19 @@ export function getTopPredictedAction(params: {
   nearestEchoDist: number;
   legalActions: readonly MoveAction[];
   brain: PlayerBrain;
+  learner?: LiveRunLearner;
+  echoes?: readonly PredictContextEcho[];
+  monoliths?: readonly { position: GridPoint }[];
 }): MoveAction | null {
   if (params.legalActions.length === 0) return null;
-  const probs = predictNextActions(params);
+  const monolithSet = new Set(
+    (params.monoliths ?? []).map((m) => `${m.position.x},${m.position.y}`),
+  );
+  const openExits = openNeighborCount(params.player, params.gridSize, params.wrapGrid, monolithSet);
+  const probs = predictNextActions({
+    ...params,
+    openExits,
+  });
   let bestAct: MoveAction | null = null;
   let bestProb = -1;
   for (const act of params.legalActions) {
@@ -649,4 +760,68 @@ export function getTopPredictedAction(params: {
     }
   }
   return bestAct;
+}
+
+export function computeReadPrediction(params: {
+  player: GridPoint;
+  gridSize: number;
+  wrapGrid: boolean;
+  signalPos: GridPoint | null;
+  nearestEchoPos: GridPoint | null;
+  nearestEchoDist: number;
+  legalActions: readonly MoveAction[];
+  brain: PlayerBrain;
+  learner: LiveRunLearner;
+  echoes: readonly PredictContextEcho[];
+  monoliths: readonly { position: GridPoint }[];
+}): { action: MoveAction; tile: GridPoint; confidence: number; reason: string } | null {
+  if (params.legalActions.length === 0) return null;
+  const monolithSet = new Set(params.monoliths.map((m) => `${m.position.x},${m.position.y}`));
+  const openExits = openNeighborCount(params.player, params.gridSize, params.wrapGrid, monolithSet);
+  const probs = predictNextActions({
+    player: params.player,
+    gridSize: params.gridSize,
+    wrapGrid: params.wrapGrid,
+    prevAction: params.learner.prevAction,
+    prevDir: params.learner.prevDir,
+    signalPos: params.signalPos,
+    nearestEchoPos: params.nearestEchoPos,
+    nearestEchoDist: params.nearestEchoDist,
+    legalActions: params.legalActions,
+    brain: params.brain,
+    learner: params.learner,
+    echoes: params.echoes,
+    monoliths: params.monoliths,
+    openExits,
+  });
+
+  let bestAct: MoveAction = params.legalActions[0]!;
+  let bestProb = -1;
+  for (const act of params.legalActions) {
+    const p = probs[act] ?? 0;
+    if (p > bestProb) {
+      bestProb = p;
+      bestAct = act;
+    }
+  }
+
+  const tile =
+    bestAct === "P"
+      ? params.player
+      : (stepDirPoint(params.player, bestAct, params.gridSize, params.wrapGrid) ?? params.player);
+  const gemDir = relativeGemDirection(
+    params.player,
+    params.signalPos,
+    params.gridSize,
+    params.wrapGrid,
+  );
+  const recent = params.learner.recentActions.join("") || "start";
+  const reason = `seq:${recent}|gem:${gemDir}|dist:${Math.min(9, params.nearestEchoDist)}`;
+
+  return {
+    action: bestAct,
+    tile,
+    confidence: Math.round(Math.max(0, Math.min(1, bestProb)) * 1000) / 1000,
+    reason,
+  };
 }

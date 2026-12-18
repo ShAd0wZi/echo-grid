@@ -2822,7 +2822,7 @@ input:focus-visible {
 
 .pot-summary-strip {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
   gap: 8px;
 }
 
@@ -2864,6 +2864,10 @@ input:focus-visible {
 
 .pot-summary-item.lost strong {
   color: var(--danger);
+}
+
+.pot-summary-item.read strong {
+  color: oklch(0.76 0.2 252);
 }
 
 .rules-reset-banner {
@@ -2916,7 +2920,7 @@ input:focus-visible {
 
 .telemetry-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
 }
 
@@ -2953,6 +2957,176 @@ input:focus-visible {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+/* ==========================================================================
+   Phase 2 — Predictor "The Read" Strip, Reveal Marker & Learned Habit UI
+   ========================================================================== */
+
+.read-strip {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+}
+
+.read-tally-pill {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 99px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.read-tally-pill strong {
+  color: oklch(0.78 0.18 252);
+  font-weight: 700;
+}
+
+.read-status-badge {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 3px 9px;
+  border-radius: 99px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.read-status-badge.warning {
+  color: oklch(0.82 0.18 252);
+  background: oklch(0.76 0.2 252 / 14%);
+  border-color: oklch(0.76 0.2 252 / 55%);
+  animation: read-warn-pulse 950ms ease-in-out infinite;
+}
+
+.read-status-badge.active {
+  color: var(--prism);
+  background: color-mix(in oklab, var(--prism) 16%, var(--surface));
+  border-color: color-mix(in oklab, var(--prism) 58%, var(--line));
+}
+
+.read-status-badge.hit {
+  color: var(--danger);
+  background: color-mix(in oklab, var(--danger) 14%, var(--surface));
+  border-color: color-mix(in oklab, var(--danger) 55%, var(--line));
+}
+
+.read-status-badge.outsmart {
+  color: var(--signal);
+  background: color-mix(in oklab, var(--signal) 15%, var(--surface));
+  border-color: color-mix(in oklab, var(--signal) 55%, var(--line));
+}
+
+.echo-entity.predictor.reading-warning .echo-body {
+  box-shadow: 0 0 24px oklch(0.78 0.2 252 / 72%);
+  animation: read-warn-pulse 820ms ease-in-out infinite;
+}
+
+.echo-entity.predictor.reading-active .echo-body {
+  border-color: var(--prism);
+  box-shadow: 0 0 26px color-mix(in oklab, var(--prism) 76%, transparent);
+}
+
+.read-reveal-entity {
+  z-index: 5;
+  pointer-events: none;
+}
+
+.read-reveal-reticle {
+  width: 68%;
+  height: 68%;
+  border-radius: 10px;
+  border: 2px dashed oklch(0.78 0.18 252);
+  animation: read-reveal-pop 420ms cubic-bezier(0.22, 1.35, 0.36, 1) forwards;
+}
+
+.read-reveal-entity.hit .read-reveal-reticle {
+  border-color: var(--danger);
+  background: color-mix(in oklab, var(--danger) 14%, transparent);
+}
+
+.read-reveal-entity.outsmart .read-reveal-reticle {
+  border-color: var(--signal);
+  background: color-mix(in oklab, var(--signal) 12%, transparent);
+}
+
+.read-reveal-tag {
+  position: absolute;
+  bottom: -6px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 1px 5px;
+  border-radius: 99px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.read-reveal-entity.hit .read-reveal-tag {
+  color: var(--danger);
+  border-color: color-mix(in oklab, var(--danger) 60%, var(--line));
+}
+
+.read-reveal-entity.outsmart .read-reveal-tag {
+  color: var(--signal);
+  border-color: color-mix(in oklab, var(--signal) 55%, var(--line));
+}
+
+.learned-habit-line {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--fg);
+  margin-bottom: 5px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid color-mix(in oklab, var(--player) 25%, var(--line));
+}
+
+.learned-habit-line span {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--player);
+  margin-right: 4px;
+}
+
+@keyframes read-warn-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.92;
+  }
+  50% {
+    transform: scale(1.04);
+    opacity: 1;
+  }
+}
+
+@keyframes read-reveal-pop {
+  0% {
+    transform: scale(0.65);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
 }
 
 @media (max-width: 560px) {
@@ -3007,7 +3181,7 @@ input:focus-visible {
   }
 
   .board-shell {
-    width: min(100%, calc(100dvh - 294px));
+    width: min(100%, calc(100dvh - 326px));
     padding: 8px;
     border-radius: 15px;
   }
@@ -3031,6 +3205,16 @@ input:focus-visible {
 
   .telemetry-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .read-strip {
+    gap: 6px;
+  }
+
+  .read-tally-pill,
+  .read-status-badge {
+    font-size: 10px;
+    padding: 2px 7px;
   }
 }
 
@@ -3125,6 +3309,10 @@ input:focus-visible {
   .tab-btn {
     font-size: 12px;
     padding: 0 4px;
+  }
+
+  .pot-summary-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

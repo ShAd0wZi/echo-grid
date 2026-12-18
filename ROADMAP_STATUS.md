@@ -9,11 +9,11 @@
 
 | Field | Value |
 | --- | --- |
-| **Current Phase** | **Phase 1 — Make Gems Matter (Near-Miss Pot + Playtest Telemetry)** |
-| **Phase Gate Status** | `TECH PASS` *(Human Playtest: `PENDING` in `PLAYTEST_CHECKLIST.md`; Phase 1 Round 2 QA passed, ready to unlock Phase 2)* |
-| **Rules Version** | `RULES_VERSION = 2` (`src/engine/echoGrid.ts`) |
-| **Determinism Status** | **PASS (Core Engine Pure)** — 0 `Math.random()` / 0 DOM globals in core simulation; 3 pinned `v2` golden replays + `v1` rejection checks + deep-freeze immutability tests passing *(4 documented Edge/replay caveats below)* |
-| **Last Updated** | 2026-12-17 |
+| **Current Phase** | **Phase 2 — A Ghost That Really Reads You ("The Read")** |
+| **Phase Gate Status** | `TECH PASS` *(Round 2 Adversarial QA re-audit passed; 0 open bugs — Phase 2 human playtest pending in `PLAYTEST_CHECKLIST.md`)* |
+| **Rules Version** | `RULES_VERSION = 3` (`src/engine/echoGrid.ts`) |
+| **Determinism Status** | **PASS (Core Engine Pure)** — 0 `Math.random()` / 0 DOM globals in core simulation; 3 pinned `v3` golden replays + `v1`/`v2` rejection checks + deep-freeze immutability tests passing *(4 documented Edge/replay caveats below)* |
+| **Last Updated** | 2026-12-18 |
 
 ---
 
@@ -23,31 +23,32 @@
 | --- | --- | --- | --- |
 | **Phase 0** | Fix the Base + Determinism Audit + Agent Infra | `v1` | `TECH PASS` *(Human Playtest: `PENDING` in `PLAYTEST_CHECKLIST.md`)* |
 | **Phase 1** | Make Gems Matter (Near-Miss Pot + Playtest Telemetry) | `v2` | `TECH PASS` *(Human Playtest: `PENDING` in `PLAYTEST_CHECKLIST.md`)* |
-| **Phase 2** | A Ghost That Really Reads You (The Read) | — | `UNLOCKED` (Phase 1 `TECH PASS`) |
-| **Phase 3** | First Minute & Game Feel | — | `LOCKED` (gated on Phase 2 `TECH PASS`) |
+| **Phase 2** | A Ghost That Really Reads You (The Read) | `v3` | `TECH PASS` *(Human Playtest: `PENDING` in `PLAYTEST_CHECKLIST.md`)* |
+| **Phase 3** | First Minute & Game Feel | — | `UNLOCKED` (Phase 2 `TECH PASS`) |
 | **Phase 4** | Reasons to Come Back | — | `LOCKED` (gated on Phase 3 `TECH PASS`) |
 | **Phase 5** | Online Server Verification & Launch | — | `LOCKED` (gated on Phase 4 `TECH PASS`) |
 
 ---
 
-## Determinism Audit Report (Phase 1 · `RULES_VERSION = 2`)
+## Determinism Audit Report (Phase 2 · `RULES_VERSION = 3`)
 
 Audited core simulation modules: `src/engine/echoGrid.ts`, `src/engine/ghostAI.ts`, `src/engine/director.ts`, `src/engine/playerModel.ts`, `src/engine/replay.ts`.
 
 ### Verified Clean
-- **Zero `Math.random()` inside turn logic:** All tile/spawn/tie-break randomness uses seeded FNV-1a (`hashSeed` / `deterministicTieBreak`) and `mulberry32`.
+- **Zero `Math.random()` inside turn logic:** All tile/spawn/tie-break randomness uses seeded FNV-1a (`hashSeed` / `deterministicTieBreak`) and `mulberry32`. Context Predictor counting, recency decay, and Read guess commitment are 100% deterministic.
   - Non-simulation `Math.random()` calls remain isolated outside core turn logic (`src/engine/storage.ts` fallback token/sync-code helpers — Phase 5 will harden sync codes — and `src/components/ProfileSetupModal.tsx` handle suggestion picker).
 - **Zero DOM / browser globals inside core simulation:** Verified by automated static guardrail test in `src/engine/determinism.test.ts` (forbids `Math.random`, `window`, `document`, `localStorage`, `sessionStorage`, `navigator`, `performance.now`, `Date.now`).
 - **Immutability verified:** Deep-freezing `GameState` before every `step()` and `getDangerMap()` call completes without throwing.
-- **Golden Replays pinned (`src/engine/determinism.test.ts`, `RULES_VERSION = 2`):**
-  - `golden-flow-medium-r1` (Flow Medium, 80 turns, score `721`, `391` pot banked, `263` unbanked pot, `360` max pot, `0` pot lost, 6 signals, ×5 flow, 70 grazes, stateHash `2775770333`)
-  - `2026-12-14` (Daily Mode, 62 turns to death, score `1042`, `612` pot banked, `245` pot lost, `493` max pot, `0` unbanked pot, 6 signals, ×6 flow, 40 grazes, stateHash `2249909911`; confirmed identical regardless of `playerBrain` input)
-  - `golden-flow-hard-r1` (Flow Hard, 60 turns, score `804`, `408` pot banked, `264` pot lost on shield hit, `48` unbanked pot, `264` max pot, 7 signals, ×3 flow, 50 grazes, stateHash `3295943561`)
+- **Hidden Read Guess Isolation verified:** `getDangerMap(state)` produces identical output regardless of `pendingReadGuess`, guaranteeing zero danger-tile leaks prior to the player's move while keeping all physical ghost next moves visibly telegraphed.
+- **Golden Replays pinned (`src/engine/determinism.test.ts`, `RULES_VERSION = 3`):**
+  - `golden-flow-medium-r3` (Flow Medium, 49 turns to death, score `716`, `187` pot banked, `39` pot lost, `125` max pot, `0` unbanked pot, 8 signals, ×4 flow, 15 grazes, `5/8` Reads, stateHash `4030612362`)
+  - `2026-12-14` (Daily Mode, 60 turns to death, score `1674`, `523` pot banked, `93` pot lost, `308` max pot, `0` unbanked pot, 11 signals, ×7 flow, 28 grazes, `8/10` Reads, stateHash `140815678`; confirmed identical regardless of `playerBrain` input)
+  - `golden-flow-hard-r3` (Flow Hard, 38 turns to death, score `316`, `8` pot banked, `96` pot lost, `56` max pot, `0` unbanked pot, 7 signals, ×4 flow, 11 grazes, `6/6` Reads, stateHash `3760687791`)
   - Rival Mode custom player + rival brain replay verified identical across repeated executions.
-- **Rules Versioning enforced:** `RULES_VERSION = 2` attached to `GameState`, `ReplayPayload`, `VerifiedRun`, `SavedActiveRun`, `PlayerProgress`, `PlaytestTelemetryStore`, and `v3.r2.<mode>.<seed>.<cfg>.<moves>[.<handle>]` replay codes (`v2` legacy and `v3.r1` replay codes decode as `rulesVersion: 1` and fail `verifyRun` cleanly under `RULES_VERSION = 2`).
+- **Rules Versioning enforced:** `RULES_VERSION = 3` attached to `GameState`, `ReplayPayload`, `VerifiedRun`, `SavedActiveRun`, `PlayerProgress`, `PlaytestTelemetryStore`, and `v3.r3.<mode>.<seed>.<cfg>.<moves>[.<handle>]` replay codes (`v2` legacy, `v3.r1`, and `v3.r2` replay codes decode cleanly with their original `rulesVersion` and fail `verifyRun` under `RULES_VERSION = 3`).
 
 ### Documented Caveats for Phase 5 (Supabase Edge Function Verification)
-1. **Node `Buffer` fallback in `src/engine/replay.ts` (lines 76 & 92):** `bytesToBase64Url` / `base64UrlToBytes` prefer Web-standard `btoa`/`atob` (natively supported in Deno / Supabase Edge Functions) and only fall back to `Buffer`. When porting `replay.ts` into a strict Deno Edge Function TypeScript context in Phase 5, remove or guard the `Buffer` type reference.
+1. **Node `Buffer` fallback in `src/engine/replay.ts`:** `bytesToBase64Url` / `base64UrlToBytes` prefer Web-standard `btoa`/`atob` (natively supported in Deno / Supabase Edge Functions) and only fall back to `Buffer`. When porting `replay.ts` into a strict Deno Edge Function TypeScript context in Phase 5, remove or guard the `Buffer` type reference.
 2. **Compact `?r=` links omit `playerBrainSnapshot` & `rival`:** `Daily` mode always resets `playerBrainSnapshot` to `createDefaultBrain()`, so Daily `?r=` replays are 100% self-contained. `Flow`, `Lab`, and `Rival` runs depend on `playerBrainSnapshot` (and `rival`), so server-side verification must replay against the submitted/stored `brain_snapshot` (as `adaptive_runs` and `rival_challenges` already store) rather than a compact `?r=` string alone.
 3. **Wall-clock default in `dailySeed(date = new Date())`:** `createGame` and `step` never call `Date.now()` / `new Date()`, but `dailySeed()` defaults to `new Date()` when no date argument is passed. Server/Edge callers should pass an explicit server UTC `Date` or explicit `seed`.
 4. **ES2019+ stable sort reliance:** `ghostAI.ts` (`selectNextHunterRole`, `planHunterSquadMoves`) and `playerModel.ts` rely on ES2019+ deterministic insertion-order `Object.entries()` + stable `Array.prototype.sort` for equal-weight tie-breaks (consistent across V8/Node/Deno and JSC/Bun).
@@ -56,91 +57,117 @@ Audited core simulation modules: `src/engine/echoGrid.ts`, `src/engine/ghostAI.t
 
 ## Latest Bot Benchmark Table
 
-**Command:** `node scripts/run-bot-benchmark.mjs --runs=200 --max-turns=300 --difficulties=easy,medium,hard` *(96.55s)*
-**Rules Version:** `v2` · **Runs/Bot:** `200` · **Turn Cap:** `300` · **Seeds:** deterministic (`bench-r2-<difficulty>-0000..0199`)
+**Command:** `node scripts/run-bot-benchmark.mjs --runs=200 --max-turns=300 --difficulties=easy,medium,hard` *(154.84s)*
+**Rules Version:** `v3` · **Runs/Bot:** `200` · **Turn Cap:** `300` · **Seeds:** deterministic (`bench-r3-<difficulty>-0000..0199`)
 
-### Bot Benchmark — Rules v2 (200 runs/bot, 300-turn cap)
+### Bot Benchmark — Rules v3 (200 runs/bot, 300-turn cap)
 
 | Bot | Easy Median (% vs Top) | Medium Median (% vs Top) | Hard Median (% vs Top) |
 | --- | ---: | ---: | ---: |
-| Goes for gems | 2,333 (87.6%) | 1,072 (82.5%) | 490 (78.5%) |
-| Goes for gems and takes near misses | 2,664 (100.0%) | 1,300 (100.0%) | 624 (100.0%) |
-| Farms near misses, then cashes in | 1,940 (72.8%) | 905 (69.6%) | 562 (90.1%) |
-| Ignores gems | 135 (5.1%) | 135 (10.4%) | 60 (9.6%) |
+| Goes for gems | 1,290 (72.3%) | 710 (79.6%) | 485 (85.4%) |
+| Goes for gems and takes near misses | 1,783 (100.0%) | 892 (100.0%) | 568 (100.0%) |
+| Farms near misses, then cashes in | 953 (53.4%) | 632 (70.9%) | 432 (76.1%) |
+| Ignores gems | 60 (3.4%) | 60 (6.7%) | 60 (10.6%) |
+| Fixed-habit bot | 1,063 (59.6%) | 548 (61.4%) | 498 (87.7%) |
+| Anti-habit / bait bot | 1,511 (84.7%) | 673 (75.4%) | 526 (92.6%) |
 
 #### Easy Breakdown
-| Bot | Median Score | % vs Top Bot | IQR (P25–P75) | Med Turns | Med Signals | Med Grazes | Cap Survival |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Goes for gems | 2,333 | 87.6% | 1,780–2,959 | 252 | 21 | 140 | 28.5% |
-| Goes for gems and takes near misses | 2,664 | 100.0% | 2,233–3,393 | 300 | 21 | 230 | 52.0% |
-| Farms near misses, then cashes in | 1,940 | 72.8% | 1,640–2,313 | 300 | 19 | 207 | 55.0% |
-| Ignores gems | 135 | 5.1% | 135–323 | 300 | 1 | 290 | 85.0% |
+| Bot | Median Score | % vs Top Bot | IQR (P25–P75) | Med Turns | Med Signals | Med Grazes | Read Acc | Cap Survival |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Goes for gems | 1,290 | 72.3% | 844–1,745 | 70 | 12 | 21 | 74.9% (1914/2557) | 0.0% |
+| Goes for gems and takes near misses | 1,783 | 100.0% | 1,212–2,429 | 87 | 13 | 45 | 68.0% (2107/3099) | 0.0% |
+| Farms near misses, then cashes in | 953 | 53.4% | 512–1,382 | 95 | 9 | 55 | 60.9% (2047/3360) | 0.0% |
+| Ignores gems | 60 | 3.4% | 60–438 | 146 | 0 | 137 | 48.0% (2849/5935) | 8.0% |
+| Fixed-habit bot | 1,063 | 59.6% | 730–1,570 | 69 | 11 | 19 | 79.9% (1953/2445) | 0.0% |
+| Anti-habit / bait bot | 1,511 | 84.7% | 1,052–2,095 | 90 | 12 | 34 | 52.2% (1608/3082) | 0.0% |
 
 #### Medium Breakdown
-| Bot | Median Score | % vs Top Bot | IQR (P25–P75) | Med Turns | Med Signals | Med Grazes | Cap Survival |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Goes for gems | 1,072 | 82.5% | 695–1,461 | 107 | 11 | 53 | 0.0% |
-| Goes for gems and takes near misses | 1,300 | 100.0% | 895–1,825 | 129 | 11 | 92 | 0.0% |
-| Farms near misses, then cashes in | 905 | 69.6% | 607–1,348 | 133 | 9 | 98 | 0.5% |
-| Ignores gems | 135 | 10.4% | 60–160 | 165 | 0 | 142 | 6.5% |
+| Bot | Median Score | % vs Top Bot | IQR (P25–P75) | Med Turns | Med Signals | Med Grazes | Read Acc | Cap Survival |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Goes for gems | 710 | 79.6% | 493–1,030 | 58 | 9 | 19 | 72.3% (1425/1971) | 0.0% |
+| Goes for gems and takes near misses | 892 | 100.0% | 664–1,260 | 66 | 9 | 34 | 66.3% (1543/2326) | 0.0% |
+| Farms near misses, then cashes in | 632 | 70.9% | 432–854 | 67 | 6 | 38 | 55.8% (1402/2514) | 0.0% |
+| Ignores gems | 60 | 6.7% | 60–225 | 65 | 0 | 36 | 45.7% (1204/2635) | 0.0% |
+| Fixed-habit bot | 548 | 61.4% | 356–780 | 50 | 8 | 14 | 78.8% (1381/1753) | 0.0% |
+| Anti-habit / bait bot | 673 | 75.4% | 443–989 | 55 | 8 | 18 | 51.5% (1025/1992) | 0.0% |
 
 #### Hard Breakdown
-| Bot | Median Score | % vs Top Bot | IQR (P25–P75) | Med Turns | Med Signals | Med Grazes | Cap Survival |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Goes for gems | 490 | 78.5% | 299–828 | 59 | 5 | 31 | 0.0% |
-| Goes for gems and takes near misses | 624 | 100.0% | 388–1,024 | 66 | 5 | 49 | 0.0% |
-| Farms near misses, then cashes in | 562 | 90.1% | 363–782 | 67 | 5 | 48 | 0.0% |
-| Ignores gems | 60 | 9.6% | 60–108 | 80 | 0 | 65 | 0.0% |
+| Bot | Median Score | % vs Top Bot | IQR (P25–P75) | Med Turns | Med Signals | Med Grazes | Read Acc | Cap Survival |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Goes for gems | 485 | 85.4% | 293–791 | 43 | 7 | 14 | 74.9% (1121/1496) | 0.0% |
+| Goes for gems and takes near misses | 568 | 100.0% | 413–889 | 45 | 7 | 22 | 70.0% (1162/1661) | 0.0% |
+| Farms near misses, then cashes in | 432 | 76.1% | 324–585 | 50 | 4 | 24 | 55.8% (1032/1850) | 0.0% |
+| Ignores gems | 60 | 10.6% | 60–120 | 57 | 0 | 37 | 47.5% (1087/2287) | 0.0% |
+| Fixed-habit bot | 498 | 87.7% | 297–718 | 42 | 7 | 13 | 80.0% (1153/1441) | 0.0% |
+| Anti-habit / bait bot | 526 | 92.6% | 352–771 | 43 | 6 | 14 | 56.1% (865/1543) | 0.0% |
 
-#### Delta vs `v1` Baseline
-- **`Ignores gems` collapsed across all tiers (gems are strictly mandatory):**
-  - Easy: `2,010 (50.0%)` → **`135 (5.1%)`** (-93.3% median score)
-  - Medium: `1,280 (69.1%)` → **`135 (10.4%)`** (-89.5% median score; exact `135` from one-time secret bonuses `ghost_dancer` + `compass`)
-  - Hard: `620 (63.3%)` → **`60 (9.6%)`** (-90.3% median score)
-- **Near-miss risk/reward lift improved across all tiers (`Goes for gems and takes near misses` vs `Goes for gems`):**
-  - Easy: `2,664` vs `2,333` (**+14.2%** lift)
-  - Medium: `1,300` vs `1,072` (**+21.3%** lift)
-  - Hard: `624` vs `490` (**+27.3%** lift)
-- **Difficulty curve stays monotonic:** Easy `2,664` (300t, 52.0% cap) → Medium `1,300` (129t, 0.0% cap) → Hard `624` (66t, 0.0% cap).
+### Predictor Read Accuracy Summary — Rules v3
+
+| Bot | Easy Read Acc | Medium Read Acc | Hard Read Acc | Combined Read Acc |
+| --- | ---: | ---: | ---: | ---: |
+| Goes for gems | 74.9% (1914/2557) | 72.3% (1425/1971) | 74.9% (1121/1496) | 74.0% (4460/6024) |
+| Goes for gems and takes near misses | 68.0% (2107/3099) | 66.3% (1543/2326) | 70.0% (1162/1661) | 67.9% (4812/7086) |
+| Farms near misses, then cashes in | 60.9% (2047/3360) | 55.8% (1402/2514) | 55.8% (1032/1850) | 58.0% (4481/7724) |
+| Ignores gems | 48.0% (2849/5935) | 45.7% (1204/2635) | 47.5% (1087/2287) | 47.3% (5140/10857) |
+| **Fixed-habit bot** *(>=60% gate)* | **79.9% (1953/2445)** | **78.8% (1381/1753)** | **80.0% (1153/1441)** | **79.6% (4487/5639)** |
+| **Anti-habit / bait bot** | **52.2% (1608/3082)** | **51.5% (1025/1992)** | **56.1% (865/1543)** | **52.9% (3498/6617)** |
+
+#### Phase 2 Gate & Delta Highlights (`v3` vs `v2`)
+- **Fixed-habit prediction gate passed cleanly:** Predictor achieves **79.6% combined Read accuracy** (`79.9%` Easy, `78.8%` Medium, `80.0%` Hard) against `Fixed-habit bot` (well above the `>= 60%` gate).
+- **Baiting / breaking habits meaningfully defeats the Read:** `Anti-habit / bait bot` drops Predictor accuracy by **26.7 percentage points** (`52.9%` vs `79.6%`) and outscores `Fixed-habit bot` across every difficulty (`1,511` vs `1,063` Easy, `673` vs `548` Medium, `526` vs `498` Hard).
+- **Gems + Near-Miss balance preserved:** `Goes for gems and takes near misses` remains #1 on all 3 tiers (`1,783` Easy, `892` Medium, `568` Hard; +38.2% / +25.6% / +17.1% lift over `Goes for gems`) while `Ignores gems` stays crushed at **`60` (`3.4%` Easy, `6.7%` Medium, `10.6%` Hard)**.
+- **Monotonic Difficulty Curve preserved:** Easy `1,783` (87t) → Medium `892` (66t) → Hard `568` (45t).
 
 ---
 
 ## Last Builder Changes
 
-**Phase:** Phase 1 — Make Gems Matter (Near-Miss Pot + Playtest Telemetry)
-**Gameplay Rule Changed:** Exactly 1 core gameplay rule change (`RULES_VERSION` `1` → `2`): near-miss graze points (`graze` + `harmony_surge`) now route into an unbanked `nearMissPot` instead of adding directly to `score`; grabbing a gem banks the entire pot into `score`; taking a hit (`shield_break` or `death`) empties the unbanked pot to `0`.
+**Phase:** Phase 2 — A Ghost That Really Reads You ("The Read")
+**Gameplay Rule Changed (`RULES_VERSION` `2` → `3`):** Added **The Read** cycle (`idle` → 1-turn `warning` → `active` hidden guess committed before player move → post-move `resolved` reveal), Context Predictor (`last 3 moves + gem direction + nearest ghost/corner + baseline prior + recency decay`), exit-closing squad coordination for non-Predictor ghosts, and post-run learned habit insights.
 
-### Modified & Added Files
-1. **Core Simulation & Replay (`src/engine/echoGrid.ts`, `src/engine/replay.ts`):**
-   - Bumped `RULES_VERSION = 2`.
-   - Added `nearMissPot`, `totalPotBanked`, `totalPotLost`, `maxPot`, `lastPotBanked`, `lastPotLost` to `GameState`.
-   - Updated `StepEvent` (`pot_banked`, `pot_lost`, `signal.potBanked`, `shield_break.potLost`, `death.potLost`).
-   - Routed `graze` and `harmony_surge` points into `nearMissPot` (tracking `maxPot`), banked full pot on `collectedSignal`, and emptied pot on `shield_break` and `death` (preserving Zen `zen_phase` non-lethal phasing).
-   - Extended `VerifiedRun` in `src/engine/replay.ts` with `potBanked`, `potLost`, and `maxPot`.
-2. **HUD Pot Display, Animations, Run Summary & Guide (`src/components/EchoGrid.tsx`, `src/components/RunSummarySheet.tsx`, `src/components/GuideModal.tsx`, `src/styles.css`):**
-   - Added live `POT` pill (`data-testid="game-pot"`) directly beside `Score` in `.hud-score-row`, with responsive mobile layout for `360x800` & `390x844` (`.hud-strip` `minmax(0, 1fr) auto auto`, zero horizontal overflow/clipping, fixed `.app-shell` → `.echo-shell` selector in `@media (max-width: 400px)`).
-   - Added HUD banking transfer animation (`+pot BANKED` + glow pulse) on gem collection, wipe flash/shake (`-pot WIPED`) on hit/death, and pot callouts in board bursts (`POT +N`, `BANK +N`, `-N POT`).
-   - Added 3-column `Pot Banked` / `Max Pot` / `Pot Lost` summary strip to `RunSummarySheet.tsx` and updated `GuideModal.tsx`.
-3. **Leaderboard Versioning & Compatibility (`docs/supabase-schema.sql`, `src/engine/supabaseClient.ts`, `src/server/onlineService.ts`, `src/engine/storage.ts`, `src/components/OnlineHubModal.tsx`):**
-   - Added `rules_version` to `daily_runs`, `adaptive_runs`, and `rival_challenges` and `best_rules_version` to `players` / `public_players` in `docs/supabase-schema.sql`, scoped `daily_runs` IDs and `adaptive_runs` unique key to `(player_id, rules_version)`, and updated submit RPCs with `p_rules_version integer default 2`.
-   - Updated `onlineService.ts` to filter `rules_version=eq.2` and fall back gracefully on un-migrated live Supabase tables (`-r2-` flow seed prefix & deterministic `verifyRun` checks) plus zero out pre-`v2` `best_rules_version` player scores in `mapPlayerRow`.
-   - Updated `storage.ts` (`loadProgress` & `applyOnlineProfileToProgress`) to reset incompatible `v1` local bests/signals/replays/pending daily submissions when migrating to `RULES_VERSION = 2` while preserving user profile, `PlayerBrain`, streak, themes, secrets, and onboarding completion.
-   - Added `Rules v2 Fresh Rankings` banner to both Global and Daily tabs in `OnlineHubModal.tsx`.
-4. **Local Playtest Run Telemetry (`src/engine/storage.ts`, `src/components/PlaytestTelemetryPanel.tsx`, `src/components/StudioDrawer.tsx`, `src/components/ProfileModal.tsx`, `src/components/EchoGrid.tsx`):**
-   - Added browser-safe telemetry persistence (`loadPlaytestTelemetry`, `recordPlaytestRun`, `incrementPlaytestReplayClicks`, `clearPlaytestTelemetry`, `summarizePlaytestTelemetry`, `buildPlaytestTelemetryExport`) recording timestamp, `rulesVersion`, `mode`, `difficulty`, `seed`, `score`, `turns`, `gemsBanked`, `potBanked`, `potLost`, `maxPot`, `grazes`, `readHits` (`0`), `readAttempts` (`0`), `readAccuracy` (`null`), and `replayClicks`.
-   - Added `PlaytestTelemetryPanel.tsx` inside `StudioDrawer.tsx` (accessible to guests & signed-in players) and own `ProfileModal.tsx`, with `Copy JSON`, `Export JSON`, and `Clear` actions.
-5. **Tests (`src/engine/determinism.test.ts`, `src/engine/echoGrid.test.ts`, `src/engine/storage.test.ts`, `src/server/onlineService.test.ts`, `src/test/echo-ui.test.tsx`):**
-   - Updated golden replays to `RULES_VERSION = 2`, verified `v1` (`v2` & `v3.r1`) codes reject cleanly, added Near-Miss Pot mechanics unit tests, `RULES_VERSION = 2` storage reset & telemetry tests, Supabase `rules_version` isolation + legacy fallback tests, and HUD/Arena/Telemetry UI tests (**10/10 test files, 52/52 tests passing**).
+### Modified Files (22 total — zero edits to `supabase/migrations/`, `drizzle/`, `src/routeTree.gen.ts`, or `LOVABLE` block)
+1. **Deterministic Context Predictor & Learned Habit Insights (`src/engine/playerModel.ts`):**
+   - Extended `LiveRunLearner` with recency-decayed (`0.92` global, `0.78` local) n-gram tables (`ngram3`, `ngram2`, `ngram1`), 8-way `gemDirCounts`, diagonal `axisPref`, `threatActionCounts`, relative `dodgeRelCounts`, `cornerCounts`, and composite `contextCounts`.
+   - Upgraded `predictNextActions` with baseline cold-start priors, last-3-moves ladder, gem direction + axis tie-break preference, nearest-ghost & cornered dodge reflex, visible-danger avoidance (without reading hidden Read state), and deterministic scoring/tie-breaking.
+   - Added `deriveLearnedHabitInsight(learner)` and `learnedHabit` on `RunInsight` (e.g. `"You go left when cornered"`, `"You rush straight toward gems"`, `"You clear horizontal lanes first toward gems"`).
+2. **Exit-Closing Ghost Squad & Read Predictor Bridge (`src/engine/ghostAI.ts`):**
+   - Updated `selectNextHunterRole` to bring `"predictor"` in on Spawn 1 (and restore if cleared by Prism) while preserving Rival squad DNA on Spawn 2+.
+   - Upgraded `planHunterSquadMoves` so `interceptor`, `herder`, and `stalker` coordinate across distinct uncovered escape exits around the player without stacking, while keeping every non-Read ghost move visibly telegraphed.
+   - Added `computeReadPrediction` and enriched `getTopPredictedAction` with full context.
+3. **Core Engine "The Read" Lifecycle (`src/engine/echoGrid.ts`, `src/engine/replay.ts`):**
+   - Bumped `RULES_VERSION = 3`.
+   - Added `ReadPhase`, `ReadGuess`, `ReadReveal`, `read_warning` & `read_resolved` `StepEvent`s, and `readState` / `readCooldown` / `pendingReadGuess` / `lastReadReveal` / `readHits` / `readAttempts` / `readOutsmartStreak` to `GameState`.
+   - Implemented Read resolution: right guess costs `1` shield (preserving pot), or empties `nearMissPot` when unshielded, or resets Flow + `-15` scaled score if both are `0`; wrong guess pays an outsmart bonus (`score` once a gem is banked, `nearMissPot` before first gem).
+   - Verified `getDangerMap(state)` remains strictly invariant to `pendingReadGuess`.
+   - Extended `VerifiedRun` in `src/engine/replay.ts` with `readHits`, `readAttempts`, and `readAccuracy`.
+4. **Storage Versioning, Telemetry & Schema (`src/engine/storage.ts`, `docs/supabase-schema.sql`):**
+   - Updated `loadPlaytestTelemetry` to isolate stale `r2` telemetry and updated `recordPlaytestRun` to record real `readHits`, `readAttempts`, and `readAccuracy`.
+   - Updated `recordRunProgress` so finished runs (`turns >= 1`) always emit `RunInsight` with concrete `learnedHabit` (while keeping `updateBrainFromRun` gated on `mode !== "zen" && turns >= 4`).
+   - Updated default `p_rules_version integer default 3` in `docs/supabase-schema.sql`.
+5. **HUD Read Tally, Warning/Reveal UI, Summary & Mobile CSS (`src/components/EchoGrid.tsx`, `src/components/BoardStage.tsx`, `src/components/RunSummarySheet.tsx`, `src/components/PlaytestTelemetryPanel.tsx`, `src/components/OnlineHubModal.tsx`, `src/components/GuideModal.tsx`, `src/styles.css`):**
+   - Added `.read-strip` with `data-testid="read-tally"` (`Read you X of Y`) and `data-testid="read-status"` (`READ NEXT TURN`, `READ ACTIVE · LOCKED`, post-move `Guessed <X> · READ!/OUTSMARTED!`).
+   - Added subtle Predictor lock-on visual state on `predictor` entities (without leaking `pendingReadGuess`) and brief post-move `data-testid="read-reveal-marker"` on `BoardStage.tsx` + floating Read bursts in `EchoGrid.tsx`.
+   - Rendered concrete `data-testid="learned-habit-insight"` and `data-testid="summary-read-tally"` in `RunSummarySheet.tsx`, added `Read Acc` & `Replay %` to `PlaytestTelemetryPanel.tsx`, and updated `OnlineHubModal.tsx` & `GuideModal.tsx` for Rules v3.
+   - Placed all Phase 2 base CSS rules before `@media (max-width: 560px)` and `@media (max-width: 400px)` for clean responsive layout on `360x800` and `390x844`.
+6. **Benchmark & Test Coverage (`scripts/bot-benchmark.ts`, `src/engine/determinism.test.ts`, `src/engine/echoGrid.test.ts`, `src/engine/playerModel.test.ts`, `src/engine/ghostAI.test.ts`, `src/engine/storage.test.ts`, `src/server/onlineService.test.ts`, `src/test/echo-ui.test.tsx`):**
+   - Added `fixed-habit` and `anti-habit` bots and Read accuracy reporting to `scripts/bot-benchmark.ts`.
+   - Pinned `v3` golden vectors + `v1`/`v2` rejection tests in `determinism.test.ts`, and added unit + jsdom UI tests covering Read lifecycle, zero `getDangerMap` leakage, shield/pot/bonus resolution, Context Predictor `>= 60%` accuracy & recency decay, squad exit coordination, real telemetry Read accuracy, and post-run learned habit UI (**10/10 test files, 59/59 tests passing**).
 
-### Phase 1 QA Remediation (Round 1 — 2/2 Bugs Fixed)
-1. **[MEDIUM] Fixed `.telemetry-grid` mobile CSS cascade override (`src/styles.css`):**
-   - Moved the entire base Phase 1 styles block (`.pot-summary-strip`, `.pot-summary-item*`, `.rules-reset-banner*`, `.telemetry-panel`, `.telemetry-head`, `.telemetry-meta`, `.telemetry-grid`, `.telemetry-stat*`, `.telemetry-actions`) **before** `@media (max-width: 560px)` and `@media (max-width: 400px)` so `@media (max-width: 560px) { .telemetry-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }` overrides the base 4-column grid cleanly on mobile viewports.
-   - Audited all `@media` blocks in `src/styles.css` (`1959`, `1985`, `2958`, `3037`, `3131`) to verify zero base rules appear after responsive overrides.
-2. **[MEDIUM] Blocked keyboard Rewind (`Z` / `Backspace`) from resurrecting a dead run (`src/components/EchoGrid.tsx`, `src/test/echo-ui.test.tsx`):**
-   - Guarded `handleRewind` with `if (replay || showSummary || current.status !== "playing") return;` so `Z` / `Backspace` cannot rewind after death (neither during the 450ms post-death transition nor after closing `RunSummarySheet`).
-   - Synchronized `gameRef.current` updates directly alongside `setGame(...)` in `performAction`, `handleRewind`, `startFreshRun`, `switchMode`, and `switchDifficulty` to eliminate same-frame ref races, and matched the Zen rewind button `disabled` guard (`displayedGame.status !== "playing"`).
-   - Added regression test in `src/test/echo-ui.test.tsx` verifying `Z` / `Backspace` immediately post-death and after closing `RunSummarySheet` cannot resurrect the run or double-record telemetry (**10/10 test files, 53/53 tests passing**).
-- **Remediation Verification:** `npx tsc --noEmit` (exit 0), `npm run lint` (exit 0), `npm run test` (exit 0, 10/10 files, 53/53 tests), `npm run build` (exit 0, `.output/public/sw.js` generated), `npm run build:mobile` (exit 0, `dist-mobile/sw.js` generated with `./workbox-dcde9eb3` and relative precache URLs), static hygiene checks clean (`RULES_VERSION` remains `2`).
+- **Pre-Handoff Verification:** `npx tsc --noEmit` (exit 0), `npm run lint` (exit 0), `npm run test` (exit 0, 10/10 files, 62/62 tests), `npm run build` (exit 0, `.output/public/sw.js` generated), `npm run build:mobile` (exit 0, `dist-mobile/sw.js` generated with `./workbox-dcde9eb3` and relative precache entries), static hygiene checks clean, and full 200-run/300-turn bot benchmark completed (`154.84s`).
+
+### Phase 2 QA Remediation (Round 1 — 3/3 Bugs Fixed)
+Zero core gameplay rule changes (`RULES_VERSION` remains `3`, `src/engine/` untouched during remediation, golden replays and bot benchmark unchanged). Fixed all 3 Round 1 QA bugs across `src/components/EchoGrid.tsx` and added regression tests in `src/test/echo-ui.test.tsx`:
+1. **[HIGH — Fixed] Rewind locked across Read reveal boundary (`src/components/EchoGrid.tsx`, `src/test/echo-ui.test.tsx`):**
+   - Updated `performAction` to clear `undoStack` (and synchronized `undoStackRef`) whenever `next.readState === "resolved"`, `current.readState === "active"`, or `next.lastEvents.some((e) => e.type === "read_resolved")`, naturally disabling the Rewind button (`undoStack.length === 0`) until the next non-Read move.
+   - Added defensive guards in `handleRewind` rejecting `current.readState === "resolved"` and `prevSnapshot.readState === "active"`, reading `undoStackRef.current` synchronously so rapid keystrokes cannot bypass state flush, while confirming `saveActiveRun` never persists `undoStack`.
+   - Added deterministic Medium + Easy regression test in `src/test/echo-ui.test.tsx` verifying both Rewind button and `Z`/`Backspace` cannot rewind onto an `active` Read turn once revealed (including across `idle -> resolved -> active` on Easy).
+2. **[LOW — Fixed] Omit `+0` on simultaneous death + outsmart (`src/components/EchoGrid.tsx`, `src/test/echo-ui.test.tsx`):**
+   - Updated `[data-testid="read-status"]` to omit `+0` when `lastReadReveal.bonusPoints <= 0` (`Guessed ${predictedAction} · OUTSMARTED!`), and updated `pushBurstsFromEvents` to emit `"OUTSMARTED"` (without `+0`) when `!evt.hit && evt.bonusPoints <= 0`.
+   - Added deterministic regression test in `src/test/echo-ui.test.tsx` (`dead-outsmart-0`) verifying both the status badge and floating burst omit `+0`.
+3. **[LOW — Fixed] Unmount cleanup for transient timers & `requestAnimationFrame` handles (`src/components/EchoGrid.tsx`, `src/test/echo-ui.test.tsx`):**
+   - Tracked burst timeout IDs (`burstTimersRef`), `scorePop` (`scorePopRafRef` / `scorePopTimerRef`), `potGainPop` (`potGainRafRef` / `potGainTimerRef`), `triggerShake` (`shakeRafRef` / `shakeTimerRef`), and `logoPulse` (`logoPulseRafRef` / `logoPulseTimerRef`) alongside `potTimerRef`, `summaryTimerRef`, and `toastTimerRef`, clearing all active timers & canceling pending `rAF` handles in the component unmount cleanup `useEffect` (with `mountedRef` guard).
+   - Added deterministic regression test in `src/test/echo-ui.test.tsx` verifying unmount clears every transient timeout and `rAF` handle both pre-rAF and post-rAF mid-animation.
+- **Post-Remediation Verification:** `npx tsc --noEmit` (exit 0), `npm run lint` (exit 0, 0 warnings/errors), `npm run test` (exit 0, `10/10` files, `62/62` tests), `npm run build` (exit 0, `.output/public/sw.js` generated), `npm run build:mobile` (exit 0, `dist-mobile/sw.js` generated with `./workbox-dcde9eb3` and relative precache entries), and static hygiene checks clean.
 
 ---
 
@@ -148,23 +175,22 @@ Audited core simulation modules: `src/engine/echoGrid.ts`, `src/engine/ghostAI.t
 
 | Field | Value |
 | --- | --- |
-| **Verdict** | `TECH PASS` *(All 6 non-browser automated audit areas & Phase 1 gates passed; Round 1 Open Bugs #1 and #2 verified resolved)* |
-| **Phase Audited** | Phase 1 — Make Gems Matter (Near-Miss Pot + Playtest Telemetry · Round 2) |
+| **Verdict** | **`TECH PASS`** *(Round 2 Adversarial QA re-audit — 3/3 Round 1 bugs verified resolved; 0 open bugs)* |
+| **Phase Audited** | Phase 2 — A Ghost That Really Reads You ("The Read") (Round 2) |
 | **Auditor** | Adversarial QA Tester (`qa-tester`) |
-| **Audit Date / Commit** | `2026-12-17` · `39509a5` *(+ Phase 1 working tree)* |
+| **Audit Date / Commit** | `2026-12-18` · Base `db53189` + uncommitted Phase 2 working tree |
 | **Open Bugs** | None |
 
-### Phase 1 Adversarial Audit Breakdown (Round 2 · No-Browser Directive Honored)
+### Independent 6-Area Audit Evidence
 
 | Area | Status | Verified Evidence |
 | --- | --- | --- |
-| **1. Phase Gating, Git Hygiene, Lovable & Server Decoupling** | **PASS** | `git diff 39509a5 --stat` and `src/` diff confirm Phase 1 scope only (0 Phase 2–5 leaks: no Read/Predictor guess, tutorials, chapters, echo race, or Edge Functions; `readHits: 0`, `readAttempts: 0`, `readAccuracy: null` placeholders only). `AGENTS.md` `LOVABLE` block intact; 0 edits to `supabase/migrations/`, `drizzle/`, `src/routeTree.gen.ts`. `grep` returned 0 `echo-grid-neon-survival` refs and 0 `server/` imports in `src/{components,routes,engine}` or `mobile/`. |
-| **2. Typecheck, Lint, SSR + Mobile Builds & `sw.js`** | **PASS** | `npx tsc --noEmit` (exit 0), `npm run lint` (exit 0), `npm run build` (exit 0, `.output/public/sw.js` precaches 16 entries / `./workbox-9e56adfa.js`), `npm run build:mobile` (exit 0, `dist-mobile/sw.js` precaches 10 relative entries / `./workbox-dcde9eb3.js` / `NavigationRoute` -> `index.html`). |
-| **3. Unit, UI, Wildcard Fuzzing & Golden Replays** | **PASS** | `npm run test`: **10/10 test files, 53/53 tests passed** (`determinism.test.ts` 6, `echoGrid.test.ts` 18, `storage.test.ts` 3, `onlineService.test.ts` 10, `echo-ui.test.tsx` 7, `pwa.test.ts` 1, `app-routing.test.tsx` 1, `ghostAI.test.ts` 3, `playerModel.test.ts` 2, `dailyService.test.ts` 2). Pure engine static check, `RULES_VERSION = 2` + `v1` rejection, near-miss pot rules, Rival wildcard fuzzing (`escapePostgrestLikePattern` + exact equality), and dead-run rewind regression test all pass. |
-| **4. Offline `sw.js` & Static PWA Manifest Audit** | **PASS** | Inspected `dist-mobile/sw.js`, `dist-mobile/index.html`, `public/app.webmanifest`, `src/engine/pwa.ts`, and `src/engine/pwa.test.ts`. Relative `./sw.js`, scope `./`, `./workbox-dcde9eb3.js`, relative precache entries (`index.html`, `app.webmanifest`, `assets/*`, icons), and `NavigationRoute` -> `index.html` confirmed. *(Live browser offline reload deferred to `PLAYTEST_CHECKLIST.md` per No-Browser directive.)* |
-| **5. Responsive CSS & jsdom UI Interaction Audit** | **PASS** | Round 1 Bug #1 fixed (`src/styles.css:2823-2956` places `.pot-summary-strip`..`.telemetry-actions` BEFORE `@media (max-width: 560px)` at `2958-3035` with `.telemetry-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }` at `3032-3034` and `@media (max-width: 400px)` at `3037-3129`; all 5 `@media` blocks audited with zero later base overrides). Round 1 Bug #2 fixed (`src/components/EchoGrid.tsx:1171-1197` guards `current.status !== "playing"`, `gameRef.current` stays synced at lines `553`, `901`, `925`, `1066`, `1188`, Zen rewind button disables at `1964`, and `src/test/echo-ui.test.tsx:347-415` passes). *(Live `390x844` / `360x800` visual check deferred per No-Browser directive.)* |
-| **6. Bot Benchmark Reproducibility & CI Workflows** | **PASS** | Re-ran `node scripts/run-bot-benchmark.mjs --runs=200 --max-turns=300 --difficulties=easy,medium,hard` (`88.75s`); every median, IQR, turn, signal, graze, and survival figure matches `ROADMAP_STATUS.md` identically. `Ignores gems` sits at `5.1%` / `10.4%` / `9.6%`; `Goes for gems and takes near misses` leads all tiers (`+14.2%` Easy, `+21.3%` Medium, `+27.3%` Hard vs `Goes for gems`). `.github/workflows/{ci,deploy-web,build-apk}.yml` intact. |
+| **1. Phase Gating, Git Hygiene, Lovable & Server Decoupling** | **PASS** | `git diff db53189 --stat`: 22 Phase 2 files only; zero Phase 3–5 scope leaks (`ProfileSetupModal` intact, no 3 tutorials, no hit-stop/haptics/Read audio sting, no chapters/echo-race/Edge Functions). `LOVABLE:BEGIN..END` intact in `AGENTS.md`; zero edits to `supabase/migrations/`, `drizzle/`, `src/routeTree.gen.ts`. `grep -rn "echo-grid-neon-survival" README.md .github/workflows src mobile scripts` -> 0 matches; `grep -rn "server/" src/components src/routes src/engine mobile` -> 0 matches. |
+| **2. Typecheck, Lint, Web SSR + Mobile Builds & `sw.js`** | **PASS** | `npx tsc --noEmit` (exit 0), `npm run lint` (exit 0, 0 errors/warnings), `npm run build` (exit 0, `.output/public/sw.js` `2250` B with `./workbox-9e56adfa` & 16 precache entries), `npm run build:mobile` (exit 0, `dist-mobile/sw.js` `1715` B with `./workbox-dcde9eb3` & 10 precache entries). |
+| **3. Adversarial Code Audit, Bug Remediation & Full Test Suite** | **PASS** | `npm run test` passed cleanly (`10/10` files, `62/62` tests, zero uncaught errors). Verified all 3 Round 1 fixes: (1) Rewind locked across Read reveal (`EchoGrid.tsx:1174-1182, 1324-1353, 2101-2122`): `performAction` clears `undoStack`/`undoStackRef` on `active -> resolved`, `handleRewind` synchronously checks `undoStackRef`, `current.readState === "resolved"`, and `prevSnapshot.readState === "active"`, and `saveActiveRun` never persists `undoStack`, making peeking/rewinding across `active -> resolved` or `idle -> resolved -> active` (Easy 3 rewinds) impossible via Rewind button, `Z`, `Backspace`, or active-run reload; (2) `OUTSMARTED!` omits `+0` in both `[data-testid="read-status"]` (`EchoGrid.tsx:2172`) and `.fx-float` bursts (`EchoGrid.tsx:474-479`); (3) all transient timeouts and `rAF` handles in `EchoGrid.tsx` (`burstTimersRef`, `potTimerRef`, `summaryTimerRef`, `toastTimerRef`, `shake`/`logoPulse`/`scorePop`/`potGain` refs + `mountedRef`) are tracked and cleaned up on unmount. Read secrecy (`getDangerMap`, `BoardStage.tsx`), Read penalties/bonuses, `playerModel.ts` Context Predictor, `ghostAI.ts` exit-closing squad, Daily neutral brain, `RULES_VERSION = 3` isolation, telemetry Read Acc, and wildcard escaping verified clean. |
+| **4. Offline `sw.js` & Static PWA Manifest *(No Live Browser)*** | **PASS** | `dist-mobile/sw.js` uses relative `define(["./workbox-dcde9eb3"],...)`, relative precache URLs (`index.html`, `app.webmanifest`, `assets/index-*.css`, `assets/index-*.js`, icons), and `NavigationRoute(createHandlerBoundToURL("index.html"))`. `dist-mobile/index.html` uses `./` relative script/CSS/manifest/icon paths. `public/app.webmanifest` uses `"start_url": "./"` and `"scope": "./"`. `src/engine/pwa.ts` uses `./sw.js` / `./` (live browser reload deferred to `PLAYTEST_CHECKLIST.md`). |
+| **5. Responsive CSS Cascade & jsdom UI Audit *(No Live Browser)*** | **PASS** | `src/styles.css` places all Phase 2 rules (lines `2962–3130`) before `@media (max-width: 560px)` (`3132–3219`) and `@media (max-width: 400px)` (`3221–3317`), reserving board viewport height (`calc(100dvh - 326px)`) and wrapping `.pot-summary-strip` into 2 columns at `<= 400px`. All 11 jsdom UI tests in `src/test/echo-ui.test.tsx` pass cleanly including Read Rewind lock, `+0` omission, and unmount timer/rAF cleanup regressions (live `390x844` / `360x800` inspection deferred to `PLAYTEST_CHECKLIST.md`). |
+| **6. Bot Benchmark Reproducibility & `>= 60%` Read Accuracy Gate** | **PASS** | `node scripts/run-bot-benchmark.mjs --runs=200 --max-turns=300 --difficulties=easy,medium,hard` (`89.57s`) matched `ROADMAP_STATUS.md` identically across all tables: `Fixed-habit bot` Read Acc **79.9%** Easy (`1953/2445`), **78.8%** Medium (`1381/1753`), **80.0%** Hard (`1153/1441`), **79.6%** combined (`4487/5639`); `Anti-habit` dropped accuracy to **52.9%** (`3498/6617`) and outscored `Fixed-habit` on all tiers (`1,511` vs `1,063`, `673` vs `548`, `526` vs `498`); `Ignores gems` remained crushed at **60** (`3.4%`/`6.7%`/`10.6%`). `.github/workflows/{ci,deploy-web,build-apk}.yml` wired properly (Phase 0–2 commits remain local ahead of `origin/main`). |
 
-### Open Bugs (Phase 1 Round 2)
+### Open Bugs
 None
-

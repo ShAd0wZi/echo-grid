@@ -749,19 +749,22 @@ export function recordRunProgress(
     next.stats.totalSignals += state.signalsCollected;
     next.stats.totalEchoesCleared += state.echoesCleared;
 
-    // Evolve the player's Playstyle Brain from every finished non-Zen run!
+    // Evolve the player's Playstyle Brain from every finished non-Zen run (>= 4 turns)
+    // and always compute a concrete learned-habit insight when any moves were played.
+    const telemetry = {
+      score: state.score,
+      turns: state.turn,
+      signalsCollected: state.signalsCollected,
+      peakFlow: state.peakFlow,
+      grazes: state.grazes,
+      learner: state.liveLearner,
+      deathCause: state.deathCause,
+      adaptationPeak: state.adaptationPeak,
+    };
     if (state.mode !== "zen" && state.turn >= 4) {
-      const telemetry = {
-        score: state.score,
-        turns: state.turn,
-        signalsCollected: state.signalsCollected,
-        peakFlow: state.peakFlow,
-        grazes: state.grazes,
-        learner: state.liveLearner,
-        deathCause: state.deathCause,
-        adaptationPeak: state.adaptationPeak,
-      };
       next.brain = updateBrainFromRun(current.brain, telemetry);
+    }
+    if (state.turn >= 1) {
       insight = generateRunInsight(telemetry, next.brain);
     }
   }
@@ -883,6 +886,11 @@ function defaultTelemetryStore(): PlaytestTelemetryStore {
 export function loadPlaytestTelemetry(): PlaytestTelemetryStore {
   const stored = safeReadJson<Partial<PlaytestTelemetryStore>>(PLAYTEST_TELEMETRY_KEY);
   if (!stored) return defaultTelemetryStore();
+  if (typeof stored.rulesVersion === "number" && stored.rulesVersion !== RULES_VERSION) {
+    const fresh = defaultTelemetryStore();
+    savePlaytestTelemetry(fresh);
+    return fresh;
+  }
 
   const runs = Array.isArray(stored.runs)
     ? stored.runs.filter(
@@ -895,7 +903,7 @@ export function loadPlaytestTelemetry(): PlaytestTelemetryStore {
     : [];
 
   return {
-    rulesVersion: typeof stored.rulesVersion === "number" ? stored.rulesVersion : RULES_VERSION,
+    rulesVersion: RULES_VERSION,
     replayClicks:
       typeof stored.replayClicks === "number" && stored.replayClicks >= 0
         ? Math.floor(stored.replayClicks)
@@ -913,6 +921,8 @@ function savePlaytestTelemetry(store: PlaytestTelemetryStore): void {
 
 export function recordPlaytestRun(state: GameState): PlaytestTelemetryStore {
   const current = loadPlaytestTelemetry();
+  const readAccuracy =
+    state.readAttempts > 0 ? Math.round((state.readHits / state.readAttempts) * 1000) / 10 : null;
   const record: PlaytestRunRecord = {
     id: `${Date.now().toString(36)}-${createClientId().slice(0, 6)}`,
     timestamp: new Date().toISOString(),
@@ -927,9 +937,9 @@ export function recordPlaytestRun(state: GameState): PlaytestTelemetryStore {
     potLost: state.totalPotLost,
     maxPot: state.maxPot,
     grazes: state.grazes,
-    readHits: 0,
-    readAttempts: 0,
-    readAccuracy: null,
+    readHits: state.readHits,
+    readAttempts: state.readAttempts,
+    readAccuracy,
   };
   const next: PlaytestTelemetryStore = {
     rulesVersion: RULES_VERSION,

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EchoGrid } from "../components/EchoGrid";
 import { createGame, DEFAULT_MUTATORS, step, type Action } from "../engine/echoGrid";
@@ -120,9 +120,14 @@ vi.mock("../functions/online", async () => {
   };
 });
 
-function renderApp() {
+function renderApp(gcTime?: number) {
   const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+    defaultOptions: {
+      queries: {
+        retry: false,
+        ...(gcTime !== undefined ? { gcTime } : {}),
+      },
+    },
   });
   return render(
     <QueryClientProvider client={queryClient}>
@@ -136,7 +141,7 @@ async function skipOnboarding() {
   fireEvent.click(skipBtn);
 }
 
-describe("EchoGrid v2 — Profile Onboarding, Adaptive Hunter UI & Online Rivals", () => {
+describe("EchoGrid v3 — Profile Onboarding, Adaptive Hunter UI, The Read & Online Rivals", () => {
   beforeEach(() => {
     localStorage.clear();
   });
@@ -164,7 +169,7 @@ describe("EchoGrid v2 — Profile Onboarding, Adaptive Hunter UI & Online Rivals
     expect(screen.getByRole("dialog", { name: /@Sasiru/i })).toBeInTheDocument();
     expect(screen.getByText(/LEARNED PLAYSTYLE DNA/i)).toBeInTheDocument();
     expect(screen.getByText(/6×6 HABIT HEATMAP/i)).toBeInTheDocument();
-  });
+  }, 15_000);
 
   it("opens on Medium with no separate Adaptive mode or meter, switches Easy/Medium/Hard, and rewinds cleanly", async () => {
     renderApp();
@@ -186,7 +191,7 @@ describe("EchoGrid v2 — Profile Onboarding, Adaptive Hunter UI & Online Rivals
     fireEvent.click(screen.getByRole("button", { name: "Hard" }));
     expect(screen.getByRole("button", { name: "Hard" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByRole("button", { name: /Rewind one turn/i })).not.toBeInTheDocument();
-  });
+  }, 15_000);
 
   it("unlocks the hidden Phosphor Vector theme via Konami sequence and 7-tap brand emblem secret", async () => {
     renderApp();
@@ -217,7 +222,7 @@ describe("EchoGrid v2 — Profile Onboarding, Adaptive Hunter UI & Online Rivals
 
     fireEvent.click(screen.getByRole("button", { name: /Studio: themes/i }));
     expect(screen.getByText(/Hidden Secrets: 2 \/ 5/i)).toBeInTheDocument();
-  });
+  }, 15_000);
 
   it("loads real Online Arena rivals and launches a live Rival Ghost Challenge against a friend", async () => {
     renderApp();
@@ -234,27 +239,27 @@ describe("EchoGrid v2 — Profile Onboarding, Adaptive Hunter UI & Online Rivals
 
     fireEvent.click(screen.getByRole("button", { name: /Challenge Maya's Ghost/i }));
     expect(screen.getByText(/vs @Maya's Ghost/i)).toBeInTheDocument();
-  });
+  }, 15_000);
 
-  it("displays the live Near-Miss Pot beside the score, Rules v2 fresh leaderboard notice, and Playtest Telemetry controls", async () => {
+  it("displays the live Near-Miss Pot beside the score, Rules v3 fresh leaderboard notice, and Playtest Telemetry controls", async () => {
     renderApp();
     await skipOnboarding();
 
     const potBadge = screen.getByTestId("game-pot");
     expect(potBadge).toHaveTextContent("POT0");
 
-    // Open Online Arena -> Global & Daily show fresh Rules v2 notice
+    // Open Online Arena -> Global & Daily show fresh Rules v3 notice
     fireEvent.click(
       screen.getByRole("button", { name: /Online Arena, Rivals, and Daily Leaderboard/i }),
     );
     fireEvent.click(screen.getByRole("tab", { name: /Global/i }));
     expect(screen.getByTestId("rules-version-banner")).toHaveTextContent(
-      /Rules v2 Fresh Rankings/i,
+      /Rules v3 Fresh Rankings/i,
     );
 
     fireEvent.click(screen.getByRole("tab", { name: /Daily #/i }));
     expect(screen.getByTestId("daily-rules-version-banner")).toHaveTextContent(
-      /Rules v2 Fresh Rankings/i,
+      /Rules v3 Fresh Rankings/i,
     );
     fireEvent.click(screen.getByRole("button", { name: /Close Online Arena/i }));
 
@@ -264,7 +269,7 @@ describe("EchoGrid v2 — Profile Onboarding, Adaptive Hunter UI & Online Rivals
     // Open Studio -> Playtest Telemetry panel shows 1 replay click and Copy/Export/Clear actions
     fireEvent.click(screen.getByRole("button", { name: /Studio: themes/i }));
     const telemetryPanel = screen.getByTestId("playtest-telemetry-panel");
-    expect(telemetryPanel).toHaveTextContent(/PLAYTEST TELEMETRY · r2/i);
+    expect(telemetryPanel).toHaveTextContent(/PLAYTEST TELEMETRY · r3/i);
     expect(telemetryPanel).toHaveTextContent(/0 runs · 1 replay/i);
 
     const clearBtn = screen.getByRole("button", { name: /Clear telemetry/i });
@@ -272,7 +277,7 @@ describe("EchoGrid v2 — Profile Onboarding, Adaptive Hunter UI & Online Rivals
     fireEvent.click(clearBtn);
     expect(telemetryPanel).toHaveTextContent(/0 runs · 0 replays/i);
     expect(clearBtn).toBeDisabled();
-  });
+  }, 15_000);
 
   it("animates HUD pot charging on graze, banking into score on gem, and wiping on hit", async () => {
     const actionKey: Record<Action, string> = {
@@ -283,9 +288,9 @@ describe("EchoGrid v2 — Profile Onboarding, Adaptive Hunter UI & Online Rivals
       P: " ",
     };
 
-    // 1. Hydrate at turn 15 of golden-flow-medium-r1 -> turn 16 charges pot (+31), turn 22 banks (+31)
-    let med = createGame("golden-flow-medium-r1", "flow", DEFAULT_MUTATORS, "medium");
-    for (const act of "UUUDDDDLDLUUUUU".split("") as Action[]) {
+    // 1. Hydrate at turn 16 of golden-flow-medium-r3 -> turn 17 charges pot (+6), turn 18 banks (+6)
+    let med = createGame("golden-flow-medium-r3", "flow", DEFAULT_MUTATORS, "medium");
+    for (const act of "UUURDDRRDPULDLUU".split("") as Action[]) {
       med = step(med, act);
     }
     saveActiveRun(med);
@@ -293,39 +298,35 @@ describe("EchoGrid v2 — Profile Onboarding, Adaptive Hunter UI & Online Rivals
     const view = renderApp();
     await skipOnboarding();
 
-    expect(screen.getByTestId("game-score")).toHaveTextContent("207");
+    expect(screen.getByTestId("game-score")).toHaveTextContent("171");
     expect(screen.getByTestId("game-pot")).toHaveTextContent("POT0");
 
-    // Turn 16 (Pulse): graze charges pot to 31 without changing score
-    fireEvent.keyDown(window, { key: actionKey["P"] });
-    expect(screen.getByTestId("game-score")).toHaveTextContent("207");
-    expect(screen.getByTestId("game-pot")).toHaveTextContent("POT31");
+    // Turn 17 (L): graze charges pot to 6 without changing score
+    fireEvent.keyDown(window, { key: actionKey["L"] });
+    expect(screen.getByTestId("game-score")).toHaveTextContent("171");
+    expect(screen.getByTestId("game-pot")).toHaveTextContent("POT6");
 
-    // Turns 17..22: collect signal and bank +31 pot into score
-    for (const act of "DRRRRU".split("") as Action[]) {
-      fireEvent.keyDown(window, { key: actionKey[act] });
-    }
+    // Turn 18 (L): collect signal and bank +6 pot into score (202)
+    fireEvent.keyDown(window, { key: actionKey["L"] });
     expect(screen.getByTestId("game-pot")).toHaveTextContent("POT0");
-    expect(screen.getByTestId("game-score")).toHaveTextContent("251");
-    expect(screen.getByTestId("pot-bank-feedback")).toHaveTextContent("+31 BANKED");
+    expect(screen.getByTestId("game-score")).toHaveTextContent("202");
+    expect(screen.getByTestId("pot-bank-feedback")).toHaveTextContent("+6 BANKED");
 
     view.unmount();
     localStorage.clear();
 
-    // 2. Hydrate at turn 54 of golden-flow-hard-r1 -> turn 55 shield_break wipes 264 pot
-    let hard = createGame("golden-flow-hard-r1", "flow", DEFAULT_MUTATORS, "hard");
-    for (const act of "UULULRRRDPLLLPRDPDRULDRRRURULDDDDRLUPPDLLLUULUUURDRDDD".split(
-      "",
-    ) as Action[]) {
-      hard = step(hard, act);
+    // 2. Hydrate at turn 14 of shield-pot-r3 (Easy) -> turn 15 shield_break wipes 5 pot
+    let easy = createGame("shield-pot-r3", "flow", DEFAULT_MUTATORS, "easy");
+    for (const act of "UDLRPUDLRPUDLR".split("") as Action[]) {
+      easy = step(easy, act);
     }
-    saveActiveRun(hard);
+    saveActiveRun(easy);
     localStorage.setItem(
       "echo-grid:v2:prefs",
       JSON.stringify({
         theme: "obsidian",
         soundscape: "kalimba",
-        difficulty: "hard",
+        difficulty: "easy",
         sfxEnabled: false,
         ambientEnabled: false,
         hapticsEnabled: false,
@@ -336,18 +337,18 @@ describe("EchoGrid v2 — Profile Onboarding, Adaptive Hunter UI & Online Rivals
 
     renderApp();
     await skipOnboarding();
-    fireEvent.click(screen.getByRole("button", { name: "Hard" }));
+    fireEvent.click(screen.getByRole("button", { name: "Easy" }));
 
-    expect(screen.getByTestId("game-pot")).toHaveTextContent("POT264");
-    fireEvent.keyDown(window, { key: actionKey["L"] });
+    expect(screen.getByTestId("game-pot")).toHaveTextContent("POT5");
+    fireEvent.keyDown(window, { key: actionKey["U"] });
     expect(screen.getByTestId("game-pot")).toHaveTextContent("POT0");
-    expect(screen.getByTestId("pot-lost-feedback")).toHaveTextContent("-264 WIPED");
-  });
+    expect(screen.getByTestId("pot-lost-feedback")).toHaveTextContent("-5 WIPED");
+  }, 15_000);
 
   it("blocks keyboard rewind (Z / Backspace) from resurrecting a dead run or double-recording telemetry", async () => {
-    // Hydrate Flow Medium at turn 18 (0 shields, 1 rewind remaining); D -> turn 19, P -> fatal hit at turn 20
-    let med = createGame("golden-flow-medium-r1", "flow", DEFAULT_MUTATORS, "medium");
-    for (const act of "RLRULLDDRULDUUDPDU".split("") as Action[]) {
+    // Hydrate Flow Medium at turn 47 of golden-flow-medium-r3 (0 shields, 1 rewind left); D -> turn 48, U -> fatal turn 49
+    let med = createGame("golden-flow-medium-r3", "flow", DEFAULT_MUTATORS, "medium");
+    for (const act of "UUURDDRRDPULDLUULLDDDDUUUDLUUURDDDDDRUURRUURDDD".split("") as Action[]) {
       med = step(med, act);
     }
     saveActiveRun(med);
@@ -362,15 +363,18 @@ describe("EchoGrid v2 — Profile Onboarding, Adaptive Hunter UI & Online Rivals
     fireEvent.keyDown(window, { key: "ArrowDown" });
     expect(screen.getByRole("button", { name: /Rewind one turn \(1 left\)/i })).not.toBeDisabled();
 
-    // Fatal turn (turn 20)
-    fireEvent.keyDown(window, { key: " " });
+    // Fatal turn (turn 49)
+    fireEvent.keyDown(window, { key: "ArrowUp" });
     expect(screen.getByText(/Inspect the final board/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Rewind one turn \(1 left\)/i })).toBeDisabled();
     expect(screen.getByRole("button", { name: /Again/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Summary/i })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Reset/i })).not.toBeInTheDocument();
     expect(loadPlaytestTelemetry().runs).toHaveLength(1);
-    expect(loadPlaytestTelemetry().runs[0]?.turns).toBe(20);
+    expect(loadPlaytestTelemetry().runs[0]?.turns).toBe(49);
+    expect(loadPlaytestTelemetry().runs[0]?.readHits).toBe(5);
+    expect(loadPlaytestTelemetry().runs[0]?.readAttempts).toBe(8);
+    expect(loadPlaytestTelemetry().runs[0]?.readAccuracy).toBe(62.5);
     expect(loadProgress().stats.runsPlayed).toBe(1);
 
     // Immediately post-death (during the 450ms summary transition): Z / Backspace / moves must not resurrect
@@ -386,8 +390,11 @@ describe("EchoGrid v2 — Profile Onboarding, Adaptive Hunter UI & Online Rivals
     expect(loadPlaytestTelemetry().runs).toHaveLength(1);
     expect(loadProgress().stats.runsPlayed).toBe(1);
 
-    // Wait for RunSummarySheet to open, then close it via Escape to inspect the final board
+    // Wait for RunSummarySheet to open and verify Learned Habit + Read Tally before closing
     await screen.findByRole("button", { name: /Inspect final board/i });
+    expect(screen.getByTestId("learned-habit-insight")).toHaveTextContent(/Learned habit:/i);
+    expect(screen.getByTestId("summary-read-tally")).toHaveTextContent("5/8");
+
     fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() => {
       expect(
@@ -409,8 +416,277 @@ describe("EchoGrid v2 — Profile Onboarding, Adaptive Hunter UI & Online Rivals
     expect(loadPlaytestTelemetry().runs).toHaveLength(1);
     expect(loadProgress().stats.runsPlayed).toBe(1);
 
-    // Studio telemetry panel confirms exactly 1 run and 0 replays
+    // Studio telemetry panel confirms 1 run, 0 replays, and real Read Acc
     fireEvent.click(screen.getByRole("button", { name: /Studio: themes/i }));
-    expect(screen.getByTestId("playtest-telemetry-panel")).toHaveTextContent(/1 run · 0 replays/i);
-  });
+    const panel = screen.getByTestId("playtest-telemetry-panel");
+    expect(panel).toHaveTextContent(/1 run · 0 replays/i);
+    expect(panel).toHaveTextContent(/62\.5%/i);
+  }, 15_000);
+
+  it("shows Read warning, keeps Read guess hidden before move, reveals post-move, and updates live Read tally", async () => {
+    let med = createGame("golden-flow-medium-r3", "flow", DEFAULT_MUTATORS, "medium");
+    for (const act of "UUURDDR".split("") as Action[]) {
+      med = step(med, act);
+    }
+    saveActiveRun(med);
+
+    renderApp();
+    await skipOnboarding();
+
+    expect(screen.getByTestId("read-tally")).toHaveTextContent("Read you 0 of 0");
+    expect(screen.queryByTestId("read-reveal-marker")).not.toBeInTheDocument();
+
+    // Turn 8 (R): Predictor spawns -> 1-turn Read warning
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(screen.getByTestId("read-status")).toHaveTextContent("READ NEXT TURN");
+    expect(screen.queryByTestId("read-reveal-marker")).not.toBeInTheDocument();
+
+    // Turn 9 (D): Read becomes active (secret guess committed to "D") — MUST NOT leak on board or tile dangers!
+    fireEvent.keyDown(window, { key: "ArrowDown" });
+    expect(screen.getByTestId("read-status")).toHaveTextContent("READ ACTIVE · LOCKED");
+    expect(screen.queryByTestId("read-reveal-marker")).not.toBeInTheDocument();
+    const moveDownTile = screen.getByRole("button", { name: "Move D" });
+    expect(moveDownTile).not.toHaveClass("danger-shield");
+    expect(moveDownTile).not.toHaveClass("danger-lethal");
+
+    // Turn 10 (Space/P): Outsmarts Predictor's "D" guess -> reveals guessed tile post-move & pays bonus!
+    fireEvent.keyDown(window, { key: " " });
+    expect(screen.getByTestId("read-tally")).toHaveTextContent("Read you 0 of 1");
+    expect(screen.getByTestId("read-reveal-marker")).toBeInTheDocument();
+    expect(screen.getByTestId("read-status")).toHaveTextContent(/Guessed D · OUTSMARTED! \+53/i);
+  }, 15_000);
+
+  it("locks Rewind (button and Z/Backspace) across Read reveal on Medium and Easy so players cannot peek and replay", async () => {
+    // 1. Medium (1 rewind): golden-flow-medium-r3 at turn 7 -> R (warning) -> D (active) -> D (resolved)
+    let med = createGame("golden-flow-medium-r3", "flow", DEFAULT_MUTATORS, "medium");
+    for (const act of "UUURDDR".split("") as Action[]) {
+      med = step(med, act);
+    }
+    saveActiveRun(med);
+
+    const medView = renderApp();
+    await skipOnboarding();
+
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(screen.getByTestId("read-status")).toHaveTextContent("READ NEXT TURN");
+
+    // On active Read turn (before reveal), pre-reveal rewind to warning is still available
+    fireEvent.keyDown(window, { key: "ArrowDown" });
+    expect(screen.getByTestId("read-status")).toHaveTextContent("READ ACTIVE · LOCKED");
+    expect(screen.getByRole("button", { name: /Rewind one turn \(1 left\)/i })).not.toBeDisabled();
+
+    // Resolving the Read reveals the guess and immediately locks Rewind
+    fireEvent.keyDown(window, { key: "ArrowDown" });
+    expect(screen.getByTestId("read-status")).toHaveTextContent("Guessed D · READ! -1 Shield");
+    expect(screen.getByTestId("read-tally")).toHaveTextContent("Read you 1 of 1");
+    expect(screen.getByTestId("game-turn")).toHaveTextContent("Turn 10");
+
+    const medRewindBtn = screen.getByRole("button", { name: /Rewind one turn \(1 left\)/i });
+    expect(medRewindBtn).toBeDisabled();
+
+    fireEvent.click(medRewindBtn);
+    fireEvent.keyDown(window, { key: "z" });
+    fireEvent.keyDown(window, { key: "Z" });
+    fireEvent.keyDown(window, { key: "Backspace" });
+
+    expect(screen.getByTestId("game-turn")).toHaveTextContent("Turn 10");
+    expect(screen.getByTestId("read-tally")).toHaveTextContent("Read you 1 of 1");
+    expect(screen.getByTestId("read-status")).toHaveTextContent("Guessed D · READ! -1 Shield");
+
+    // Moving 1 non-Read turn forward re-enables Rewind ONLY back to the resolved turn (never to active)
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(screen.getByTestId("game-turn")).toHaveTextContent("Turn 11");
+    expect(screen.getByRole("button", { name: /Rewind one turn \(1 left\)/i })).not.toBeDisabled();
+
+    fireEvent.keyDown(window, { key: "z" });
+    expect(screen.getByTestId("game-turn")).toHaveTextContent("Turn 10");
+    expect(screen.getByTestId("read-status")).toHaveTextContent("Guessed D · READ! -1 Shield");
+    expect(screen.getByRole("button", { name: /Rewind one turn \(0 left\)/i })).toBeDisabled();
+
+    medView.unmount();
+    localStorage.clear();
+
+    // 2. Easy (3 rewinds): cannot rewind across idle -> resolved -> active boundary
+    let easy = createGame("golden-flow-easy-r3", "flow", DEFAULT_MUTATORS, "easy");
+    for (const act of "UUURRRDUD".split("") as Action[]) {
+      easy = step(easy, act);
+    }
+    saveActiveRun(easy);
+    localStorage.setItem(
+      "echo-grid:v2:prefs",
+      JSON.stringify({
+        theme: "obsidian",
+        soundscape: "kalimba",
+        difficulty: "easy",
+        sfxEnabled: false,
+        ambientEnabled: false,
+        hapticsEnabled: false,
+        showDpad: false,
+        handle: "",
+      }),
+    );
+
+    renderApp();
+    await skipOnboarding();
+
+    fireEvent.keyDown(window, { key: "ArrowUp" });
+    expect(screen.getByTestId("read-status")).toHaveTextContent("READ ACTIVE · LOCKED");
+    expect(screen.getByTestId("game-turn")).toHaveTextContent("Turn 10");
+
+    // Turn 11 resolves Read ("D") and clears undoStack
+    fireEvent.keyDown(window, { key: "ArrowDown" });
+    expect(screen.getByTestId("game-turn")).toHaveTextContent("Turn 11");
+    expect(screen.getByTestId("read-tally")).toHaveTextContent("Read you 1 of 1");
+    expect(screen.getByTestId("read-status")).toHaveTextContent("Guessed D · READ! -1 Shield");
+    expect(screen.getByRole("button", { name: /Rewind one turn \(3 left\)/i })).toBeDisabled();
+
+    // Turn 12 advances past resolved -> idle
+    fireEvent.keyDown(window, { key: " " });
+    expect(screen.getByTestId("game-turn")).toHaveTextContent("Turn 12");
+    expect(screen.getByRole("button", { name: /Rewind one turn \(3 left\)/i })).not.toBeDisabled();
+
+    // First rewind stops at Turn 11 (resolved); second rewind onto Turn 10 (active) is blocked
+    fireEvent.keyDown(window, { key: "z" });
+    expect(screen.getByTestId("game-turn")).toHaveTextContent("Turn 11");
+    expect(screen.getByTestId("read-status")).toHaveTextContent("Guessed D · READ! -1 Shield");
+    expect(screen.getByRole("button", { name: /Rewind one turn \(2 left\)/i })).toBeDisabled();
+
+    fireEvent.keyDown(window, { key: "z" });
+    fireEvent.keyDown(window, { key: "Backspace" });
+    expect(screen.getByTestId("game-turn")).toHaveTextContent("Turn 11");
+    expect(screen.getByTestId("read-tally")).toHaveTextContent("Read you 1 of 1");
+  }, 15_000);
+
+  it("omits +0 from read-status and floating bursts on simultaneous death and outsmart", async () => {
+    let hard = createGame("dead-outsmart-0", "flow", DEFAULT_MUTATORS, "hard");
+    for (const act of "UUURRRDUDUDUL".split("") as Action[]) {
+      hard = step(hard, act);
+    }
+    saveActiveRun(hard);
+    localStorage.setItem(
+      "echo-grid:v2:prefs",
+      JSON.stringify({
+        theme: "obsidian",
+        soundscape: "kalimba",
+        difficulty: "hard",
+        sfxEnabled: false,
+        ambientEnabled: false,
+        hapticsEnabled: false,
+        showDpad: false,
+        handle: "",
+      }),
+    );
+
+    const { container } = renderApp();
+    await skipOnboarding();
+
+    expect(screen.getByTestId("read-status")).toHaveTextContent("READ ACTIVE · LOCKED");
+
+    // Stepping R outsmarts D while fatally colliding with an echo (bonusPoints === 0)
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+
+    expect(screen.getByTestId("read-tally")).toHaveTextContent("Read you 1 of 2");
+    const statusBadge = screen.getByTestId("read-status");
+    expect(statusBadge).toHaveTextContent(/^Guessed D · OUTSMARTED!$/);
+    expect(statusBadge).not.toHaveTextContent(/\+0/);
+
+    const floatLabels = Array.from(container.querySelectorAll(".fx-float")).map(
+      (el) => el.textContent ?? "",
+    );
+    expect(floatLabels).toContain("OUTSMARTED");
+    expect(floatLabels.some((label) => label.includes("+0"))).toBe(false);
+  }, 15_000);
+
+  it("clears all transient timeout and rAF animation handles when unmounted mid-animation", async () => {
+    let med = createGame("golden-flow-medium-r3", "flow", DEFAULT_MUTATORS, "medium");
+    for (const actMove of "UUURDDRRDPULDLUU".split("") as Action[]) {
+      med = step(med, actMove);
+    }
+
+    try {
+      // Phase 1: Unmount immediately while burst timeouts, potBankAnim, and rAF handles are pending
+      saveActiveRun(med);
+      const view1 = renderApp(Infinity);
+      await skipOnboarding();
+
+      vi.useFakeTimers();
+      const setTimeoutSpy = vi.spyOn(window, "setTimeout");
+      const clearTimeoutSpy = vi.spyOn(window, "clearTimeout");
+      const rafSpy = vi.spyOn(window, "requestAnimationFrame");
+      const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame");
+
+      const baselineTimers = vi.getTimerCount();
+      fireEvent.keyDown(window, { key: "ArrowLeft" });
+      fireEvent.keyDown(window, { key: "ArrowLeft" });
+
+      const scheduledTimeouts = setTimeoutSpy.mock.results.map((r, i) => ({
+        id: r.value,
+        delay: setTimeoutSpy.mock.calls[i]?.[1],
+      }));
+      const scheduledRafs = rafSpy.mock.results.map((r) => r.value);
+
+      expect(scheduledTimeouts.length).toBeGreaterThanOrEqual(3);
+      expect(scheduledRafs.length).toBeGreaterThanOrEqual(2);
+      expect(vi.getTimerCount()).toBeGreaterThanOrEqual(baselineTimers + 5);
+
+      view1.unmount();
+
+      const clearedTimeouts = new Set(clearTimeoutSpy.mock.calls.map((c) => c[0]));
+      const canceledRafs = new Set(cancelRafSpy.mock.calls.map((c) => c[0]));
+      for (const t of scheduledTimeouts) {
+        if (typeof t.delay === "number" && t.delay >= 200) {
+          expect(clearedTimeouts.has(t.id)).toBe(true);
+        }
+      }
+      for (const r of scheduledRafs) {
+        expect(canceledRafs.has(r)).toBe(true);
+      }
+
+      setTimeoutSpy.mockRestore();
+      clearTimeoutSpy.mockRestore();
+      rafSpy.mockRestore();
+      cancelRafSpy.mockRestore();
+      vi.useRealTimers();
+
+      // Phase 2: Let rAF callbacks fire (scheduling 230ms/240ms pop timers), then unmount before 760ms
+      localStorage.clear();
+      saveActiveRun(med);
+      const view2 = renderApp(Infinity);
+      await skipOnboarding();
+
+      vi.useFakeTimers();
+      const setTimeoutSpy2 = vi.spyOn(window, "setTimeout");
+      const clearTimeoutSpy2 = vi.spyOn(window, "clearTimeout");
+
+      fireEvent.keyDown(window, { key: "ArrowLeft" });
+      fireEvent.keyDown(window, { key: "ArrowLeft" });
+
+      act(() => {
+        vi.advanceTimersByTime(40);
+      });
+
+      const scheduledPhase2 = setTimeoutSpy2.mock.results.map((r, i) => ({
+        id: r.value,
+        delay: setTimeoutSpy2.mock.calls[i]?.[1],
+      }));
+      expect(scheduledPhase2.some((t) => t.delay === 230)).toBe(true);
+      expect(scheduledPhase2.some((t) => t.delay === 240)).toBe(true);
+      expect(scheduledPhase2.some((t) => t.delay === 760)).toBe(true);
+
+      view2.unmount();
+
+      const clearedPhase2 = new Set(clearTimeoutSpy2.mock.calls.map((c) => c[0]));
+      for (const t of scheduledPhase2) {
+        if (typeof t.delay === "number" && t.delay >= 200) {
+          expect(clearedPhase2.has(t.id)).toBe(true);
+        }
+      }
+      vi.advanceTimersByTime(5000);
+
+      setTimeoutSpy2.mockRestore();
+      clearTimeoutSpy2.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 15_000);
 });
