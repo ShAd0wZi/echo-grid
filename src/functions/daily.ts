@@ -29,6 +29,14 @@ export const submitDailyRun = createServerFn({ method: "POST" })
       ...(input?.handle ? { handle: String(input.handle) } : {}),
       ...(input?.tokenHash ? { tokenHash: String(input.tokenHash) } : {}),
       ...(input?.playerId ? { playerId: String(input.playerId) } : {}),
+      ...(typeof input?.claimedScore === "number" ? { claimedScore: input.claimedScore } : {}),
+      ...(typeof input?.claimedSignals === "number"
+        ? { claimedSignals: input.claimedSignals }
+        : {}),
+      ...(typeof input?.claimedTurns === "number" ? { claimedTurns: input.claimedTurns } : {}),
+      ...(typeof input?.claimedPeakFlow === "number"
+        ? { claimedPeakFlow: input.claimedPeakFlow }
+        : {}),
     }),
   )
   .handler(async ({ data }): Promise<SubmitDailyResult> => {

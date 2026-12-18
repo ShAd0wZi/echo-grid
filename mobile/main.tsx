@@ -17,6 +17,7 @@ const queryClient = new QueryClient({
 const params = new URLSearchParams(window.location.search);
 const initialReplayCode = params.get("r") ?? undefined;
 const initialRivalHandle = params.get("rival") ?? undefined;
+const initialChallengeMode = params.get("challenge") ?? undefined;
 
 const container = document.getElementById("root");
 if (container) {
@@ -26,6 +27,7 @@ if (container) {
         <EchoGrid
           {...(initialReplayCode ? { initialReplayCode } : {})}
           {...(initialRivalHandle ? { initialRivalHandle } : {})}
+          {...(initialChallengeMode ? { initialChallengeMode } : {})}
         />
       </QueryClientProvider>
     </StrictMode>,

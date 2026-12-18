@@ -12,8 +12,20 @@ import {
   type Difficulty,
   type Mode,
 } from "./echoGrid";
-import { createDefaultBrain, type PlayerBrain, type RivalProfile } from "./playerModel";
-import { buildReplayTimeline, decodeReplayCode, encodeReplayCode, verifyRun } from "./replay";
+import {
+  createDefaultBrain,
+  deriveFriendHabitSummary,
+  type PlayerBrain,
+  type RivalProfile,
+} from "./playerModel";
+import {
+  buildReplayTimeline,
+  decodeReplayCode,
+  encodeReplayCode,
+  packMoves,
+  unpackMoves,
+  verifyRun,
+} from "./replay";
 import { loadActiveRun, saveActiveRun } from "./storage";
 
 function deepFreeze<T>(value: T): T {
@@ -476,5 +488,25 @@ describe("Core Simulation Determinism & Golden Replay Suite", () => {
         expect(rule.re.test(source), `${rel} must not reference ${rule.name}`).toBe(false);
       }
     }
+  });
+
+  it("round-trips base64url replay packing without Node Buffer even when btoa/atob are absent", () => {
+    const sampleMoves = "URDLPUURRDDLLPPURDL";
+    const expectedPacked = packMoves(sampleMoves);
+    const origBtoa = globalThis.btoa;
+    const origAtob = globalThis.atob;
+    Object.defineProperty(globalThis, "btoa", { configurable: true, value: undefined });
+    Object.defineProperty(globalThis, "atob", { configurable: true, value: undefined });
+    try {
+      const fallbackPacked = packMoves(sampleMoves);
+      expect(fallbackPacked).toBe(expectedPacked);
+      expect(unpackMoves(fallbackPacked)).toBe(sampleMoves);
+    } finally {
+      Object.defineProperty(globalThis, "btoa", { configurable: true, value: origBtoa });
+      Object.defineProperty(globalThis, "atob", { configurable: true, value: origAtob });
+    }
+
+    const brain = { ...createDefaultBrain(), runsAnalyzed: 6, orbitBias: 0.65 };
+    expect(deriveFriendHabitSummary(brain)).toBe(deriveFriendHabitSummary(brain));
   });
 });

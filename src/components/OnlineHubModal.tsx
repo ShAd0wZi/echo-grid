@@ -8,6 +8,7 @@ import {
   Flame,
   Ghost,
   Globe,
+  Link2,
   Search,
   Share2,
   Swords,
@@ -17,7 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { dailyNumber, RULES_VERSION } from "../engine/echoGrid";
-import { ARCHETYPE_META } from "../engine/playerModel";
+import { ARCHETYPE_META, deriveFriendHabitSummary } from "../engine/playerModel";
 import type { DailyAttemptRecord } from "../engine/storage";
 import type {
   OnlineAdaptiveEntry,
@@ -53,6 +54,8 @@ type OnlineHubModalProps = {
   onSearchChange: (q: string) => void;
   onInspectPlayer: (player: OnlinePlayerProfile) => void;
   onChallengePlayer: (player: OnlinePlayerProfile) => void;
+  onChallengeHabit?: (player: OnlinePlayerProfile) => void;
+  onShareHabitLink?: (handle: string) => Promise<boolean>;
   onWatchAdaptiveRun: (entry: OnlineAdaptiveEntry) => void;
   onWatchDailyEntry: (entry: DailyEntry) => void;
   onRaceDailyEntry: (entry: DailyEntry) => void;
@@ -97,6 +100,8 @@ export function OnlineHubModal({
   onSearchChange,
   onInspectPlayer,
   onChallengePlayer,
+  onChallengeHabit,
+  onShareHabitLink,
   onWatchAdaptiveRun,
   onWatchDailyEntry,
   onRaceDailyEntry,
@@ -108,6 +113,7 @@ export function OnlineHubModal({
 }: OnlineHubModalProps) {
   const [tab, setTab] = useState<HubTab>(initialTab);
   const [copiedInvite, setCopiedInvite] = useState(false);
+  const [copiedHabitHandle, setCopiedHabitHandle] = useState<string | null>(null);
   const [copiedDailyCard, setCopiedDailyCard] = useState(false);
 
   const days = lastSevenUtcDates(seed);
@@ -195,20 +201,43 @@ export function OnlineHubModal({
                 </div>
               </div>
             </div>
-            <button
-              type="button"
-              className="mini-pill-btn accent"
-              onClick={async () => {
-                const ok = await onShareInviteLink();
-                if (ok) {
-                  setCopiedInvite(true);
-                  window.setTimeout(() => setCopiedInvite(false), 1800);
-                }
-              }}
-            >
-              {copiedInvite ? <Check size={13} /> : <Share2 size={13} />}
-              {copiedInvite ? "Copied!" : "Invite"}
-            </button>
+            <div style={{ display: "inline-flex", gap: 6, flexShrink: 0 }}>
+              {onShareHabitLink && (
+                <button
+                  type="button"
+                  className="mini-pill-btn"
+                  data-testid="hub-copy-habit-challenge-btn"
+                  onClick={async () => {
+                    const ok = await onShareHabitLink(myProfile.handle);
+                    if (ok) {
+                      setCopiedHabitHandle(myProfile.handle);
+                      window.setTimeout(() => setCopiedHabitHandle(null), 1800);
+                    }
+                  }}
+                >
+                  {copiedHabitHandle === myProfile.handle ? (
+                    <Check size={13} />
+                  ) : (
+                    <Link2 size={13} />
+                  )}
+                  {copiedHabitHandle === myProfile.handle ? "Copied!" : "Habit Link"}
+                </button>
+              )}
+              <button
+                type="button"
+                className="mini-pill-btn accent"
+                onClick={async () => {
+                  const ok = await onShareInviteLink();
+                  if (ok) {
+                    setCopiedInvite(true);
+                    window.setTimeout(() => setCopiedInvite(false), 1800);
+                  }
+                }}
+              >
+                {copiedInvite ? <Check size={13} /> : <Share2 size={13} />}
+                {copiedInvite ? "Copied!" : "Invite"}
+              </button>
+            </div>
           </div>
         )}
 
@@ -296,6 +325,7 @@ export function OnlineHubModal({
                     : ""}
                   Target {Math.max(120, myProfile.bestAdaptiveScore)} pts
                 </div>
+                <div className="rival-habit-line">{deriveFriendHabitSummary(myProfile.brain)}</div>
               </div>
               <button
                 type="button"
@@ -315,6 +345,7 @@ export function OnlineHubModal({
             ) : players.length > 0 ? (
               players.map((player) => {
                 const arch = ARCHETYPE_META[player.archetype] ?? ARCHETYPE_META.uncalibrated;
+                const habitSummary = deriveFriendHabitSummary(player.brain);
                 return (
                   <div
                     key={player.id}
@@ -338,20 +369,63 @@ export function OnlineHubModal({
                           {isAdvancedUnlocked ? `${arch.shortName} · ` : ""}
                           {player.bestAdaptiveScore} pts · {player.ghostWins}W–{player.ghostLosses}L
                         </div>
+                        <div className="rival-habit-line" data-testid="friend-habit-summary">
+                          {habitSummary}
+                        </div>
                       </div>
                     </button>
-                    <button
-                      type="button"
-                      className="mini-pill-btn"
-                      aria-label={`Challenge ${player.handle}'s Ghost`}
-                      onClick={() => {
-                        onChallengePlayer(player);
-                        onClose();
-                      }}
-                    >
-                      <Swords size={13} />
-                      Fight
-                    </button>
+                    <div className="rival-card-actions">
+                      {onShareHabitLink && (
+                        <button
+                          type="button"
+                          className="mini-pill-btn"
+                          title={`Copy Habit Duel link for @${player.handle}`}
+                          aria-label={`Copy Habit Challenge link for ${player.handle}`}
+                          data-testid={`copy-habit-link-${player.handle}`}
+                          onClick={async () => {
+                            const ok = await onShareHabitLink(player.handle);
+                            if (ok) {
+                              setCopiedHabitHandle(player.handle);
+                              window.setTimeout(() => setCopiedHabitHandle(null), 1800);
+                            }
+                          }}
+                        >
+                          {copiedHabitHandle === player.handle ? (
+                            <Check size={13} />
+                          ) : (
+                            <Link2 size={13} />
+                          )}
+                        </button>
+                      )}
+                      {onChallengeHabit && (
+                        <button
+                          type="button"
+                          className="mini-pill-btn"
+                          title={`Habit Duel vs @${player.handle}`}
+                          aria-label={`Habit Duel ${player.handle}'s Ghost`}
+                          data-testid={`habit-duel-btn-${player.handle}`}
+                          onClick={() => {
+                            onChallengeHabit(player);
+                            onClose();
+                          }}
+                        >
+                          <Ghost size={13} />
+                          Habit
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="mini-pill-btn accent"
+                        aria-label={`Challenge ${player.handle}'s Ghost`}
+                        onClick={() => {
+                          onChallengePlayer(player);
+                          onClose();
+                        }}
+                      >
+                        <Swords size={13} />
+                        Fight
+                      </button>
+                    </div>
                   </div>
                 );
               })

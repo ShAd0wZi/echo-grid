@@ -3613,6 +3613,100 @@ input:focus-visible {
   background: var(--surface);
 }
 
+/* Phase 5: Friend Habit-Ghost Challenges & Hardened Sync Code UI */
+.friend-habit-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--player) 8%, var(--surface));
+  border: 1px solid color-mix(in oklab, var(--player) 32%, var(--line));
+}
+
+.rival-habit-line {
+  font-size: 11px;
+  color: var(--player);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rival-bar-habit {
+  font-size: 10.5px;
+  color: var(--muted);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rival-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.habit-duel-chip {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--player);
+  background: color-mix(in oklab, var(--player) 15%, var(--surface));
+  border: 1px solid color-mix(in oklab, var(--player) 42%, var(--line));
+}
+
+.sync-code-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.sync-code-box .sync-code-row {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.sync-legacy-warning {
+  font-size: 11px;
+  color: var(--prism);
+  margin-top: 3px;
+}
+
+.sync-rotate-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+}
+
+.sync-rotate-status {
+  font-size: 11px;
+}
+
+.sync-rotate-status.ok {
+  color: var(--signal);
+}
+
+.sync-rotate-status.err {
+  color: var(--echo);
+}
+
 @media (max-width: 560px) {
   .echo-shell {
     padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
@@ -3726,6 +3820,20 @@ input:focus-visible {
   .read-status-badge {
     font-size: 10px;
     padding: 2px 7px;
+  }
+
+  .rival-card {
+    flex-wrap: wrap;
+  }
+
+  .rival-card-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .sync-code-value {
+    font-size: 12px;
+    word-break: break-all;
   }
 
   .tutorial-banner {

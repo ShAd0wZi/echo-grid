@@ -18,6 +18,7 @@ import {
 import { getChapterById, getNextChapterId } from "../engine/chapters";
 import { DIFFICULTY_CONFIGS, phaseName, type GameState } from "../engine/echoGrid";
 import {
+  deriveFriendHabitSummary,
   deriveLearnedHabitInsight,
   type AvatarGlyph,
   type RunInsight,
@@ -34,6 +35,7 @@ type RunSummarySheetProps = {
   secretNotices?: string[];
   insight?: RunInsight | null;
   isAdvancedUnlocked?: boolean;
+  challengeMode?: "rival" | "habit";
   isDailyCounted?: boolean;
   dailyShareCard?: string;
   dailyPercentile?: number;
@@ -65,6 +67,7 @@ export function RunSummarySheet({
   secretNotices = [],
   insight,
   isAdvancedUnlocked = false,
+  challengeMode = "rival",
   isDailyCounted = true,
   dailyShareCard,
   dailyPercentile,
@@ -206,7 +209,10 @@ export function RunSummarySheet({
 
         {/* Rival Duel Verdict Banner */}
         {isRival && game.rival && (
-          <div className={`rival-verdict-card ${game.rivalCracked ? "won" : "lost"}`}>
+          <div
+            className={`rival-verdict-card ${game.rivalCracked ? "won" : "lost"}`}
+            data-testid="rival-verdict-card"
+          >
             <Swords
               size={18}
               color={game.rivalCracked ? "var(--signal)" : "var(--echo)"}
@@ -214,9 +220,13 @@ export function RunSummarySheet({
             />
             <div style={{ flex: 1 }}>
               <div style={{ fontWeight: 700, fontSize: 13 }}>
+                {challengeMode === "habit" ? "Habit Duel · " : ""}
                 {game.rivalCracked
                   ? `Victory! Beat @${game.rival.handle}'s ${game.rival.targetScore} pt target`
                   : `${Math.max(0, game.rival.targetScore - game.score)} pts short of @${game.rival.handle}'s ${game.rival.targetScore} pt target`}
+              </div>
+              <div style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 2 }}>
+                @{game.rival.handle}&apos;s Ghost: {deriveFriendHabitSummary(game.rival.brain)}
               </div>
               <div style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 2 }}>
                 {game.rivalCracked

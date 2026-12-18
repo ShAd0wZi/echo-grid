@@ -8,6 +8,8 @@ import {
   EyeOff,
   Ghost,
   KeyRound,
+  Link2,
+  RefreshCw,
   RotateCcw,
   Share2,
   ShieldAlert,
@@ -16,11 +18,16 @@ import {
 } from "lucide-react";
 import {
   ARCHETYPE_META,
+  deriveFriendHabitSummary,
   ghostLevelForBrain,
   topBlindSpot,
   type BrainTraits,
 } from "../engine/playerModel";
-import type { PlayerProgress, PlaytestTelemetryStore } from "../engine/storage";
+import {
+  isLegacySyncCode,
+  type PlayerProgress,
+  type PlaytestTelemetryStore,
+} from "../engine/storage";
 import type { OnlinePlayerProfile, OnlineRivalChallengeEntry } from "../engine/supabaseClient";
 import { AvatarSigil } from "./AvatarSigil";
 import { PlaytestTelemetryPanel } from "./PlaytestTelemetryPanel";
@@ -38,7 +45,10 @@ type ProfileModalProps = {
   onClearTelemetry?: () => void;
   onToggleAdvanced?: () => void;
   onChallengeGhost: (target: OnlinePlayerProfile) => void;
+  onChallengeHabit?: (target: OnlinePlayerProfile) => void;
   onShareGhostLink: (handle: string) => Promise<boolean>;
+  onShareHabitLink?: (handle: string) => Promise<boolean>;
+  onRotateSyncCode?: () => Promise<{ ok: boolean; error?: string; localOnly?: boolean }>;
   onEditProfile?: () => void;
   onResetBrain?: () => void;
   onClose: () => void;
@@ -67,19 +77,27 @@ export function ProfileModal({
   onClearTelemetry,
   onToggleAdvanced,
   onChallengeGhost,
+  onChallengeHabit,
   onShareGhostLink,
+  onShareHabitLink,
+  onRotateSyncCode,
   onEditProfile,
   onResetBrain,
   onClose,
 }: ProfileModalProps) {
   const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedHabitLink, setCopiedHabitLink] = useState(false);
   const [showCode, setShowCode] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [rotatingCode, setRotatingCode] = useState(false);
+  const [rotateStatus, setRotateStatus] = useState<{ ok: boolean; msg: string } | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
 
   const arch = ARCHETYPE_META[profile.brain.archetype] ?? ARCHETYPE_META.uncalibrated;
+  const habitSummary = deriveFriendHabitSummary(profile.brain);
   const levelInfo = ghostLevelForBrain(profile.brain);
   const blindSpot = topBlindSpot(profile.brain);
+  const legacySync = syncCode ? isLegacySyncCode(syncCode) : false;
   const totalDefenses = profile.ghostWins + profile.ghostLosses;
   const defensePct =
     totalDefenses > 0 ? Math.round((profile.ghostWins / totalDefenses) * 100) : null;
@@ -136,6 +154,17 @@ export function ProfileModal({
           </button>
         </div>
 
+        {/* Friend Habit Summary Callout */}
+        <div className="friend-habit-callout" data-testid="profile-habit-summary">
+          <Ghost size={15} color="var(--player)" style={{ flexShrink: 0, marginTop: 1 }} />
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div className="field-label" style={{ marginBottom: 2 }}>
+              LEARNED GHOST HABIT
+            </div>
+            <div style={{ fontSize: 12.5, fontWeight: 600 }}>{habitSummary}</div>
+          </div>
+        </div>
+
         {/* Archetype & Ghost Tactics Banner (gated until Advanced unlocked) */}
         {isAdvancedUnlocked && (
           <div
@@ -183,36 +212,61 @@ export function ProfileModal({
               {copiedLink ? <Check size={15} /> : <Share2 size={15} />}
               {copiedLink ? "Ghost Link Copied!" : "Share My Ghost"}
             </button>
-            <button
-              type="button"
-              className="secondary-cta"
-              onClick={() => {
-                onChallengeGhost(profile);
-                onClose();
-              }}
-            >
-              <Swords size={15} />
-              Spar My Ghost
-            </button>
+            {onShareHabitLink ? (
+              <button
+                type="button"
+                className="secondary-cta"
+                data-testid="share-habit-link-btn"
+                onClick={async () => {
+                  const ok = await onShareHabitLink(profile.handle);
+                  if (ok) {
+                    setCopiedHabitLink(true);
+                    window.setTimeout(() => setCopiedHabitLink(false), 1800);
+                  }
+                }}
+              >
+                {copiedHabitLink ? <Check size={15} /> : <Link2 size={15} />}
+                {copiedHabitLink ? "Habit Link Copied!" : "Copy Habit Challenge"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="secondary-cta"
+                onClick={() => {
+                  onChallengeGhost(profile);
+                  onClose();
+                }}
+              >
+                <Swords size={15} />
+                Spar My Ghost
+              </button>
+            )}
           </div>
         ) : (
           <div className="cta-grid">
             <button
               type="button"
               className="primary-cta"
+              data-testid="profile-habit-duel-btn"
               onClick={() => {
-                onChallengeGhost(profile);
+                if (onChallengeHabit) {
+                  onChallengeHabit(profile);
+                } else {
+                  onChallengeGhost(profile);
+                }
                 onClose();
               }}
             >
               <Swords size={15} />
-              Challenge @{profile.handle}
+              Habit Duel @{profile.handle}
             </button>
             <button
               type="button"
               className="secondary-cta"
               onClick={async () => {
-                const ok = await onShareGhostLink(profile.handle);
+                const ok = onShareHabitLink
+                  ? await onShareHabitLink(profile.handle)
+                  : await onShareGhostLink(profile.handle);
                 if (ok) {
                   setCopiedLink(true);
                   window.setTimeout(() => setCopiedLink(false), 1800);
@@ -220,7 +274,7 @@ export function ProfileModal({
               }}
             >
               {copiedLink ? <Check size={15} /> : <Share2 size={15} />}
-              {copiedLink ? "Copied!" : "Share Rival"}
+              {copiedLink ? "Copied!" : "Share Habit Duel"}
             </button>
           </div>
         )}
@@ -389,9 +443,15 @@ export function ProfileModal({
               return (
                 <div key={ch.id} className="duel-history-row">
                   <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: 12.5, fontWeight: 600 }}>{outcomeText}</div>
+                    <div style={{ fontSize: 12.5, fontWeight: 600 }}>
+                      {outcomeText}
+                      {ch.challengeMode === "habit" && (
+                        <span className="habit-duel-chip">HABIT DUEL</span>
+                      )}
+                    </div>
                     <div style={{ fontSize: 11, color: "var(--muted)" }}>
                       {ch.challengerScore} / {ch.targetScore} pts · {ch.turns} turns
+                      {ch.defenderHabitSummary ? ` · ${ch.defenderHabitSummary}` : ""}
                     </div>
                   </div>
                   <span className={`duel-badge ${positive ? "win" : "loss"}`}>
@@ -411,31 +471,95 @@ export function ProfileModal({
         {isOwnProfile && (
           <div className="profile-footer-box">
             {syncCode && (
-              <div className="sync-code-row">
-                <div style={{ minWidth: 0 }}>
-                  <div
-                    className="field-label"
-                    style={{ display: "inline-flex", alignItems: "center", gap: 5 }}
-                  >
-                    <KeyRound size={12} />
-                    CROSS-DEVICE SYNC CODE {onlineSynced ? "· LIVE" : "· LOCAL"}
+              <div className="sync-code-box">
+                <div className="sync-code-row">
+                  <div style={{ minWidth: 0 }}>
+                    <div
+                      className="field-label"
+                      style={{ display: "inline-flex", alignItems: "center", gap: 5 }}
+                    >
+                      <KeyRound size={12} />
+                      CROSS-DEVICE SYNC CODE {onlineSynced ? "· LIVE" : "· LOCAL"}
+                    </div>
+                    <div className="sync-code-value" data-testid="sync-code-display">
+                      {showCode
+                        ? syncCode
+                        : legacySync
+                          ? "ECHO-••••••"
+                          : "ECHO-••••-••••-••••-••••"}
+                    </div>
+                    {legacySync && (
+                      <div className="sync-legacy-warning" data-testid="legacy-sync-badge">
+                        Legacy 6-char code — upgrade to 16-char code for stronger protection
+                      </div>
+                    )}
                   </div>
-                  <div className="sync-code-value">{showCode ? syncCode : "ECHO-••••••"}</div>
+                  <div style={{ display: "inline-flex", gap: 6, flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="mini-pill-btn"
+                      aria-label={showCode ? "Hide sync code" : "Reveal sync code"}
+                      onClick={() => setShowCode((v) => !v)}
+                    >
+                      {showCode ? <EyeOff size={13} /> : <Eye size={13} />}
+                    </button>
+                    <button type="button" className="mini-pill-btn" onClick={copySyncCode}>
+                      {copiedCode ? <Check size={13} /> : <Copy size={13} />}
+                      {copiedCode ? "Copied" : "Copy"}
+                    </button>
+                  </div>
                 </div>
-                <div style={{ display: "inline-flex", gap: 6 }}>
-                  <button
-                    type="button"
-                    className="mini-pill-btn"
-                    aria-label={showCode ? "Hide sync code" : "Reveal sync code"}
-                    onClick={() => setShowCode((v) => !v)}
-                  >
-                    {showCode ? <EyeOff size={13} /> : <Eye size={13} />}
-                  </button>
-                  <button type="button" className="mini-pill-btn" onClick={copySyncCode}>
-                    {copiedCode ? <Check size={13} /> : <Copy size={13} />}
-                    {copiedCode ? "Copied" : "Copy"}
-                  </button>
-                </div>
+
+                {onRotateSyncCode && (
+                  <div className="sync-rotate-row">
+                    <button
+                      type="button"
+                      className="mini-pill-btn accent"
+                      data-testid="rotate-sync-code-btn"
+                      disabled={rotatingCode}
+                      onClick={async () => {
+                        setRotatingCode(true);
+                        setRotateStatus(null);
+                        try {
+                          const res = await onRotateSyncCode();
+                          if (res.ok) {
+                            setShowCode(true);
+                            setRotateStatus({
+                              ok: true,
+                              msg: res.localOnly
+                                ? "Local Sync Code rotated (offline mode)."
+                                : legacySync
+                                  ? "Upgraded to 16-char Sync Code!"
+                                  : "Sync Code rotated — old code invalidated.",
+                            });
+                          } else {
+                            setRotateStatus({
+                              ok: false,
+                              msg: res.error ?? "Could not rotate Sync Code.",
+                            });
+                          }
+                        } finally {
+                          setRotatingCode(false);
+                        }
+                      }}
+                    >
+                      <RefreshCw size={12} />
+                      {rotatingCode
+                        ? "Updating…"
+                        : legacySync
+                          ? "Upgrade Legacy Code"
+                          : "Rotate Sync Code"}
+                    </button>
+                    {rotateStatus && (
+                      <span
+                        className={`sync-rotate-status ${rotateStatus.ok ? "ok" : "err"}`}
+                        role="status"
+                      >
+                        {rotateStatus.msg}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 

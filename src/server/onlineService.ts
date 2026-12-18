@@ -8,6 +8,7 @@ import {
 } from "../engine/playerModel";
 import { verifyRun } from "../engine/replay";
 import {
+  invokeEdgeFunction,
   isSupabaseConfigured,
   normalizeLookupHandle,
   supabaseRpc,
@@ -54,11 +55,16 @@ export type SubmitDailyInput = {
   handle?: string;
   clientId: string;
   tokenHash?: string;
+  claimedScore?: number;
+  claimedSignals?: number;
+  claimedTurns?: number;
+  claimedPeakFlow?: number;
 };
 
 export type SubmitDailyResult = {
   accepted: boolean;
   reason?: string;
+  code?: string;
   status: OnlineConnectionStatus;
   verifiedScore: number;
   verifiedSignals: number;
@@ -86,6 +92,7 @@ export type UpsertProfileResult = {
   ok: boolean;
   status: OnlineConnectionStatus;
   profile?: OnlinePlayerProfile;
+  code?: string;
   error?: string;
 };
 
@@ -96,12 +103,17 @@ export type SubmitAdaptiveInput = {
   moves: string;
   difficulty?: "easy" | "medium" | "hard";
   brainSnapshot: PlayerBrain;
+  claimedScore?: number;
+  claimedSignals?: number;
+  claimedTurns?: number;
+  claimedPeakFlow?: number;
 };
 
 export type SubmitAdaptiveResult = {
   accepted: boolean;
   status: OnlineConnectionStatus;
   reason?: string;
+  code?: string;
   verifiedScore: number;
   verifiedSignals: number;
   verifiedTurns: number;
@@ -115,13 +127,24 @@ export type SubmitRivalChallengeInput = {
   moves: string;
   playerBrainSnapshot: PlayerBrain;
   rival: RivalProfile;
+  challengeMode?: "rival" | "habit";
+  claimedScore?: number;
+  claimedSignals?: number;
+  claimedTurns?: number;
+  claimedWon?: boolean;
+  claimedTargetScore?: number;
 };
 
 export type SubmitRivalChallengeResult = {
   accepted: boolean;
   status: OnlineConnectionStatus;
   reason?: string;
+  code?: string;
   won: boolean;
+  challengeMode?: "rival" | "habit";
+  targetScore?: number;
+  defenderHabitSummary?: string;
+  challengerHabitSummary?: string;
   verifiedScore: number;
   verifiedSignals: number;
   verifiedTurns: number;
@@ -211,7 +234,26 @@ type RawChallengeRow = {
   turns: number;
   won: boolean;
   moves: string;
+  challenge_mode?: string;
+  defender_habit_summary?: string;
+  challenger_habit_summary?: string;
   created_at: string;
+};
+
+type EdgeVerifyResponse = {
+  ok?: boolean;
+  accepted?: boolean;
+  code?: string;
+  error?: string;
+  reason?: string;
+  verifiedScore?: number;
+  verifiedSignals?: number;
+  verifiedTurns?: number;
+  won?: boolean;
+  targetScore?: number;
+  challengeMode?: "rival" | "habit";
+  defenderHabitSummary?: string;
+  challengerHabitSummary?: string;
 };
 
 const VALID_GLYPHS = new Set<AvatarGlyph>(["diamond", "orbit", "prism", "wave", "hex", "crown"]);
@@ -309,7 +351,9 @@ export async function upsertOnlineProfile(input: UpsertProfileInput): Promise<Up
       ? "That handle is already claimed — try another."
       : res.error?.includes("UNAUTHORIZED_PROFILE")
         ? "Profile credentials didn't match. Restore with your Sync Code."
-        : (res.error ?? "Could not save profile.");
+        : res.error?.includes("INVALID_SYNC_CODE")
+          ? "Invalid sync code format — try rotating your Sync Code."
+          : (res.error ?? "Could not save profile.");
     return { ok: false, status: "live", error: friendly };
   }
 
@@ -325,37 +369,65 @@ export async function restoreOnlineProfile(params: {
   newClientId: string;
   newTokenHash: string;
 }): Promise<UpsertProfileResult> {
-  const res = await supabaseRpc<RawPlayerRow>(
-    "restore_profile_by_sync_code",
+  const edgeRes = await invokeEdgeFunction<{
+    ok?: boolean;
+    code?: string;
+    error?: string;
+    profile?: RawPlayerRow;
+  }>(
+    "verify-run",
     {
-      p_sync_code_hash: params.syncCodeHash,
-      p_new_client_id: params.newClientId,
-      p_new_token_hash: params.newTokenHash,
+      action: "restore_profile",
+      syncCodeHash: params.syncCodeHash,
+      newClientId: params.newClientId,
+      newTokenHash: params.newTokenHash,
     },
     true,
   );
 
-  if (res.status !== "live") {
+  if (edgeRes.status === "unconfigured") {
     return {
       ok: false,
-      status: res.status,
+      status: "unconfigured",
       error: "Connect Supabase to restore an online profile.",
     };
   }
-  if (res.error || !res.data) {
+  if (edgeRes.status === "offline") {
+    return {
+      ok: false,
+      status: "offline",
+      error: edgeRes.error ?? "Network error restoring profile.",
+    };
+  }
+  if (edgeRes.httpStatus === 429 || edgeRes.code === "RATE_LIMITED") {
     return {
       ok: false,
       status: "live",
-      error: res.error?.includes("PROFILE_NOT_FOUND")
-        ? "No profile matched that Sync Code."
-        : (res.error ?? "Could not restore profile."),
+      code: "RATE_LIMITED",
+      error: "Too many sync restore attempts. Please wait 15 minutes and try again.",
+    };
+  }
+  if (edgeRes.code === "PROFILE_NOT_FOUND") {
+    return {
+      ok: false,
+      status: "live",
+      code: "PROFILE_NOT_FOUND",
+      error: "No profile matched that Sync Code.",
+    };
+  }
+  if (edgeRes.httpStatus >= 400 || !edgeRes.data?.ok || !edgeRes.data.profile) {
+    return {
+      ok: false,
+      status: "live",
+      ...(edgeRes.code ? { code: edgeRes.code } : {}),
+      error: edgeRes.error ?? "Could not restore profile.",
     };
   }
 
   return {
     ok: true,
     status: "live",
-    profile: mapPlayerRow(res.data, res.data.id),
+    profile: mapPlayerRow(edgeRes.data.profile, edgeRes.data.profile.id),
   };
 }
 
@@ -477,18 +549,14 @@ export async function fetchPlayerRivalChallenges(
       turns: r.turns,
       won: r.won,
       moves: r.moves,
+      ...(r.challenge_mode === "habit" || r.challenge_mode === "rival"
+        ? { challengeMode: r.challenge_mode }
+        : {}),
+      ...(r.defender_habit_summary ? { defenderHabitSummary: r.defender_habit_summary } : {}),
+      ...(r.challenger_habit_summary ? { challengerHabitSummary: r.challenger_habit_summary } : {}),
       createdAt: r.created_at,
     })),
   };
-}
-
-function isLegacyRpcSignatureError(error?: string): boolean {
-  if (!error) return false;
-  return (
-    error.includes("p_rules_version") ||
-    error.includes("Could not find the function") ||
-    error.includes("PGRST202")
-  );
 }
 
 export async function fetchAdaptiveLeaderboard(
@@ -563,6 +631,7 @@ export async function submitVerifiedAdaptiveRun(
     return {
       accepted: false,
       status: isSupabaseConfigured() ? "live" : "unconfigured",
+      code: "INVALID_REPLAY",
       reason: verified.reason ?? "Invalid move sequence.",
       verifiedScore: verified.score,
       verifiedSignals: verified.signals,
@@ -570,33 +639,44 @@ export async function submitVerifiedAdaptiveRun(
     };
   }
 
-  const basePayload = {
-    p_client_id: input.clientId,
-    p_token_hash: input.tokenHash,
-    p_seed: input.seed,
-    p_score: verified.score,
-    p_signals: verified.signals,
-    p_turns: verified.turns,
-    p_peak_flow: verified.peakFlow,
-    p_adaptation_peak: verified.adaptationPeak,
-    p_moves: input.moves,
-    p_brain_snapshot: brain,
-  };
-
-  let res = await supabaseRpc<boolean>(
-    "submit_adaptive_run_rpc",
-    { ...basePayload, p_rules_version: RULES_VERSION },
-    true,
-  );
-  if (res.status === "live" && isLegacyRpcSignatureError(res.error)) {
-    res = await supabaseRpc<boolean>("submit_adaptive_run_rpc", basePayload, true);
-  }
-
-  if (res.status !== "live" || res.error) {
+  if (!verified.finished || verified.state.status !== "dead") {
     return {
       accepted: false,
-      status: res.status,
-      reason: res.error ?? "Could not save run to Supabase.",
+      status: isSupabaseConfigured() ? "live" : "unconfigured",
+      code: "RUN_NOT_FINISHED",
+      reason: "RUN_NOT_FINISHED: Live runs must end fatally before submitting.",
+      verifiedScore: verified.score,
+      verifiedSignals: verified.signals,
+      verifiedTurns: verified.turns,
+    };
+  }
+
+  const edgeRes = await invokeEdgeFunction<EdgeVerifyResponse>(
+    "verify-run",
+    {
+      action: "adaptive",
+      rulesVersion: RULES_VERSION,
+      clientId: input.clientId,
+      tokenHash: input.tokenHash,
+      seed: input.seed,
+      moves: input.moves,
+      difficulty: diff,
+      brainSnapshot: brain,
+      claimedScore: input.claimedScore ?? verified.score,
+      claimedSignals: input.claimedSignals ?? verified.signals,
+      claimedTurns: input.claimedTurns ?? verified.turns,
+      claimedPeakFlow: input.claimedPeakFlow ?? verified.peakFlow,
+    },
+    true,
+  );
+
+  if (edgeRes.status !== "live" || edgeRes.httpStatus >= 400 || !edgeRes.data?.accepted) {
+    return {
+      accepted: false,
+      status: edgeRes.status,
+      ...(edgeRes.code ? { code: edgeRes.code } : {}),
+      reason:
+        edgeRes.data?.reason ?? edgeRes.error ?? "Could not verify and save run via Edge Function.",
       verifiedScore: verified.score,
       verifiedSignals: verified.signals,
       verifiedTurns: verified.turns,
@@ -606,9 +686,9 @@ export async function submitVerifiedAdaptiveRun(
   return {
     accepted: true,
     status: "live",
-    verifiedScore: verified.score,
-    verifiedSignals: verified.signals,
-    verifiedTurns: verified.turns,
+    verifiedScore: edgeRes.data.verifiedScore ?? verified.score,
+    verifiedSignals: edgeRes.data.verifiedSignals ?? verified.signals,
+    verifiedTurns: edgeRes.data.verifiedTurns ?? verified.turns,
   };
 }
 
@@ -630,6 +710,7 @@ export async function submitVerifiedRivalChallenge(
     return {
       accepted: false,
       status: isSupabaseConfigured() ? "live" : "unconfigured",
+      code: "INVALID_REPLAY",
       reason: verified.reason ?? "Invalid challenge replay.",
       won: false,
       verifiedScore: verified.score,
@@ -638,40 +719,52 @@ export async function submitVerifiedRivalChallenge(
     };
   }
 
-  const won = verified.score >= cleanRival.targetScore;
-  const basePayload = {
-    p_client_id: input.clientId,
-    p_token_hash: input.tokenHash,
-    p_defender_id: input.defenderId,
-    p_seed: input.seed,
-    p_target_score: cleanRival.targetScore,
-    p_challenger_score: verified.score,
-    p_signals: verified.signals,
-    p_turns: verified.turns,
-    p_won: won,
-    p_moves: input.moves,
-    p_defender_brain_snapshot: cleanRival.brain,
-  };
-
-  let res = await supabaseRpc<{ challenge_id?: string }>(
-    "submit_rival_challenge_rpc",
-    { ...basePayload, p_rules_version: RULES_VERSION },
-    true,
-  );
-  if (res.status === "live" && isLegacyRpcSignatureError(res.error)) {
-    res = await supabaseRpc<{ challenge_id?: string }>(
-      "submit_rival_challenge_rpc",
-      basePayload,
-      true,
-    );
-  }
-
-  if (res.status !== "live" || res.error) {
+  if (!verified.finished || verified.state.status !== "dead") {
     return {
       accepted: false,
-      status: res.status,
-      reason: res.error ?? "Could not record rival challenge online.",
-      won,
+      status: isSupabaseConfigured() ? "live" : "unconfigured",
+      code: "RUN_NOT_FINISHED",
+      reason: "RUN_NOT_FINISHED: Challenge runs must end fatally before submitting.",
+      won: false,
+      verifiedScore: verified.score,
+      verifiedSignals: verified.signals,
+      verifiedTurns: verified.turns,
+    };
+  }
+
+  const challengeMode = input.challengeMode === "habit" ? "habit" : "rival";
+  const localWon = verified.score >= cleanRival.targetScore;
+  const edgeRes = await invokeEdgeFunction<EdgeVerifyResponse>(
+    "verify-run",
+    {
+      action: "rival",
+      challengeMode,
+      rulesVersion: RULES_VERSION,
+      clientId: input.clientId,
+      tokenHash: input.tokenHash,
+      defenderId: input.defenderId,
+      defenderHandle: cleanRival.handle,
+      seed: input.seed,
+      moves: input.moves,
+      playerBrainSnapshot: playerBrain,
+      claimedTargetScore: input.claimedTargetScore ?? cleanRival.targetScore,
+      claimedScore: input.claimedScore ?? verified.score,
+      claimedSignals: input.claimedSignals ?? verified.signals,
+      claimedTurns: input.claimedTurns ?? verified.turns,
+      claimedWon: input.claimedWon ?? localWon,
+    },
+    true,
+  );
+
+  if (edgeRes.status !== "live" || edgeRes.httpStatus >= 400 || !edgeRes.data?.accepted) {
+    return {
+      accepted: false,
+      status: edgeRes.status,
+      ...(edgeRes.code ? { code: edgeRes.code } : {}),
+      reason:
+        edgeRes.data?.reason ?? edgeRes.error ?? "Could not verify and record rival challenge.",
+      won: localWon,
+      challengeMode,
       verifiedScore: verified.score,
       verifiedSignals: verified.signals,
       verifiedTurns: verified.turns,
@@ -681,10 +774,18 @@ export async function submitVerifiedRivalChallenge(
   return {
     accepted: true,
     status: "live",
-    won,
-    verifiedScore: verified.score,
-    verifiedSignals: verified.signals,
-    verifiedTurns: verified.turns,
+    won: edgeRes.data.won ?? localWon,
+    challengeMode: edgeRes.data.challengeMode ?? challengeMode,
+    ...(edgeRes.data.targetScore !== undefined ? { targetScore: edgeRes.data.targetScore } : {}),
+    ...(edgeRes.data.defenderHabitSummary
+      ? { defenderHabitSummary: edgeRes.data.defenderHabitSummary }
+      : {}),
+    ...(edgeRes.data.challengerHabitSummary
+      ? { challengerHabitSummary: edgeRes.data.challengerHabitSummary }
+      : {}),
+    verifiedScore: edgeRes.data.verifiedScore ?? verified.score,
+    verifiedSignals: edgeRes.data.verifiedSignals ?? verified.signals,
+    verifiedTurns: edgeRes.data.verifiedTurns ?? verified.turns,
   };
 }
 
@@ -790,7 +891,23 @@ export async function verifyAndSubmitOnlineDailyRun(
     return {
       accepted: false,
       status: leaderboard.status,
+      code: "INVALID_REPLAY",
       reason: verified.reason ?? "Invalid move sequence.",
+      verifiedScore: verified.score,
+      verifiedSignals: verified.signals,
+      verifiedTurns: verified.turns,
+      totalRuns: leaderboard.totalRuns,
+      leaderboard,
+    };
+  }
+
+  if (!verified.finished || verified.state.status !== "dead") {
+    const leaderboard = await queryOnlineDailyLeaderboard(seed, currentPlayerId);
+    return {
+      accepted: false,
+      status: leaderboard.status,
+      code: "RUN_NOT_FINISHED",
+      reason: "RUN_NOT_FINISHED: Daily runs must end fatally before submitting.",
       verifiedScore: verified.score,
       verifiedSignals: verified.signals,
       verifiedTurns: verified.turns,
@@ -835,32 +952,30 @@ export async function verifyAndSubmitOnlineDailyRun(
     }
   }
 
-  const basePayload = {
-    p_client_id: input.clientId,
-    p_token_hash: input.tokenHash,
-    p_seed: seed,
-    p_score: verified.score,
-    p_signals: verified.signals,
-    p_turns: verified.turns,
-    p_peak_flow: verified.peakFlow,
-    p_moves: input.moves,
-  };
-
-  let saved = await supabaseRpc<boolean>(
-    "submit_daily_run_rpc",
-    { ...basePayload, p_rules_version: RULES_VERSION },
+  const edgeRes = await invokeEdgeFunction<EdgeVerifyResponse>(
+    "verify-run",
+    {
+      action: "daily",
+      rulesVersion: RULES_VERSION,
+      clientId: input.clientId,
+      tokenHash: input.tokenHash,
+      seed,
+      moves: input.moves,
+      claimedScore: input.claimedScore ?? verified.score,
+      claimedSignals: input.claimedSignals ?? verified.signals,
+      claimedTurns: input.claimedTurns ?? verified.turns,
+      claimedPeakFlow: input.claimedPeakFlow ?? verified.peakFlow,
+    },
     true,
   );
-  if (saved.status === "live" && isLegacyRpcSignatureError(saved.error)) {
-    saved = await supabaseRpc<boolean>("submit_daily_run_rpc", basePayload, true);
-  }
 
   const leaderboard = await queryOnlineDailyLeaderboard(seed, currentPlayerId);
-  if (saved.status !== "live" || saved.error) {
+  if (edgeRes.status !== "live" || edgeRes.httpStatus >= 400 || !edgeRes.data?.accepted) {
     return {
       accepted: false,
-      status: saved.status,
-      reason: saved.error ?? "Supabase is not configured yet.",
+      status: edgeRes.status,
+      ...(edgeRes.code ? { code: edgeRes.code } : {}),
+      reason: edgeRes.data?.reason ?? edgeRes.error ?? "Supabase verification unavailable.",
       verifiedScore: verified.score,
       verifiedSignals: verified.signals,
       verifiedTurns: verified.turns,
@@ -872,9 +987,9 @@ export async function verifyAndSubmitOnlineDailyRun(
   return {
     accepted: true,
     status: "live",
-    verifiedScore: verified.score,
-    verifiedSignals: verified.signals,
-    verifiedTurns: verified.turns,
+    verifiedScore: edgeRes.data.verifiedScore ?? verified.score,
+    verifiedSignals: edgeRes.data.verifiedSignals ?? verified.signals,
+    verifiedTurns: edgeRes.data.verifiedTurns ?? verified.turns,
     totalRuns: leaderboard.totalRuns,
     ...(leaderboard.myRank !== undefined ? { rank: leaderboard.myRank } : {}),
     ...(leaderboard.myPercentile !== undefined ? { percentile: leaderboard.myPercentile } : {}),

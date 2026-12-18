@@ -9,10 +9,10 @@
 
 | Field | Value |
 | --- | --- |
-| **Current Phase** | **Phase 4 — Reasons to Come Back** |
-| **Phase Gate Status** | `TECH PASS` *(Phase 4 Adversarial QA Round 2 passed — all 7/7 Round 1 bugs verified fixed; live browser checks deferred to `PLAYTEST_CHECKLIST.md`)* |
-| **Rules Version** | `RULES_VERSION = 4` (`src/engine/echoGrid.ts` — bumped `3 -> 4` for deterministic `chapter` & `echo` modes + `status: "won"` / `maxPotBanked`; Flow/Daily/Rival scoring, Read, and Near-Miss Pot unchanged) |
-| **Determinism Status** | **PASS (Core Engine + Chapters + Tutorial Pure)** — 0 `Math.random()` / 0 DOM globals in all 6 core simulation modules (`echoGrid.ts`, `ghostAI.ts`, `director.ts`, `playerModel.ts`, `replay.ts`, `chapters.ts`) + `tutorial.ts`; 3 pinned `v4` golden replays + Daily divergent-`PlayerBrain` gem isolation + `v1`/`v2`/`v3` rejection checks + Echo/Chapter determinism tests passing *(4 documented Edge/replay caveats below)* |
+| **Current Phase** | **Phase 5 — Online Security & Launch Readiness** |
+| **Phase Gate Status** | `TECH PASS` *(Human Playtest: `PENDING` in `PLAYTEST_CHECKLIST.md`)* |
+| **Rules Version** | `RULES_VERSION = 4` (`src/engine/echoGrid.ts` — unchanged from Phase 4; Phase 5 changes online security, verification, sync codes, Habit Duels, and launch packaging only) |
+| **Determinism Status** | **PASS (Core Engine + Chapters + Tutorial + Edge Function Verifier Pure)** — 0 `Math.random()` / 0 DOM globals / 0 Node `Buffer` in core simulation & `supabase/functions/verify-run/{handler,index}.ts`; 3 pinned `v4` golden replays + Daily divergent-`PlayerBrain` gem isolation + `v1`/`v2`/`v3` rejection checks + RFC 4648 base64url fallback + Echo/Chapter determinism tests passing |
 | **Last Updated** | 2026-12-18 |
 
 ---
@@ -26,7 +26,7 @@
 | **Phase 2** | A Ghost That Really Reads You (The Read) | `v3` | `TECH PASS` *(Human Playtest: `PENDING` in `PLAYTEST_CHECKLIST.md`)* |
 | **Phase 3** | First Minute & Game Feel | `v3` | `TECH PASS` *(Human Playtest: `PENDING` in `PLAYTEST_CHECKLIST.md`)* |
 | **Phase 4** | Reasons to Come Back | `v4` | `TECH PASS` *(Human Playtest: `PENDING` in `PLAYTEST_CHECKLIST.md`)* |
-| **Phase 5** | Online Server Verification & Launch | — | `UNLOCKED` (Phase 4 `TECH PASS`) |
+| **Phase 5** | Online Security & Launch Readiness | `v4` | `TECH PASS` *(Human Playtest: `PENDING` in `PLAYTEST_CHECKLIST.md`)* |
 
 ---
 
@@ -47,17 +47,17 @@ Audited core simulation modules: `src/engine/echoGrid.ts`, `src/engine/ghostAI.t
   - Rival Mode custom player + rival brain replay, Chapters `ch1`–`ch5`, and Race Your Echo (`~<packedEchoMoves>`) replay code round-trips verified deterministic across repeated runs.
 - **Rules Versioning enforced:** `RULES_VERSION = 4` attached to `GameState`, `ReplayPayload`, `VerifiedRun`, `SavedActiveRun`, `PlayerProgress`, `PlaytestTelemetryStore`, and `v3.r4.<mode>.<seed>.<cfg>.<moves>[.<handle>][.~<echoMoves>]` replay codes (`v2` legacy, `v3.r1`, `v3.r2`, and `v3.r3` replay codes decode cleanly with their original `rulesVersion` and fail `verifyRun` under `RULES_VERSION = 4`).
 
-### Documented Caveats for Phase 5 (Supabase Edge Function Verification)
-1. **Node `Buffer` fallback in `src/engine/replay.ts`:** `bytesToBase64Url` / `base64UrlToBytes` prefer Web-standard `btoa`/`atob` (natively supported in Deno / Supabase Edge Functions) and only fall back to `Buffer`. When porting `replay.ts` into a strict Deno Edge Function TypeScript context in Phase 5, remove or guard the `Buffer` type reference.
-2. **Compact `?r=` links omit `playerBrainSnapshot` & `rival`:** `Daily` mode always resets `playerBrainSnapshot` to `createDefaultBrain()`, so Daily `?r=` replays are 100% self-contained. `Flow`, `Lab`, and `Rival` runs depend on `playerBrainSnapshot` (and `rival`), so server-side verification must replay against the submitted/stored `brain_snapshot` (as `adaptive_runs` and `rival_challenges` already store) rather than a compact `?r=` string alone.
-3. **Wall-clock default in `dailySeed(date = new Date())`:** `createGame` and `step` never call `Date.now()` / `new Date()`, but `dailySeed()` defaults to `new Date()` when no date argument is passed. Server/Edge callers should pass an explicit server UTC `Date` or explicit `seed`.
+### Documented Caveats for Edge Function Verification (`RULES_VERSION = 4`)
+1. **Deno-Pure `src/engine/replay.ts` (Fixed in Phase 5):** Removed Node `Buffer` fallback in `bytesToBase64Url` / `base64UrlToBytes` in favor of Web-standard `btoa`/`atob` + pure RFC 4648 base64url encoder/decoder. Verified Deno/Web compatible across `replay.ts` and `supabase/functions/verify-run/{handler,index}.ts` (with `deno.json` enabling `sloppy-imports`).
+2. **Compact `?r=` links omit `playerBrainSnapshot` & `rival`:** `Daily` mode always resets `playerBrainSnapshot` to `createDefaultBrain()`, so Daily `?r=` replays are 100% self-contained. `Flow` and `Rival` Edge submissions verify against the submitted `brainSnapshot` / DB-authoritative `players.brain_json` + `best_adaptive_score`.
+3. **Wall-clock default in `dailySeed(date = new Date())`:** `createGame` and `step` never call `Date.now()` / `new Date()`, and `supabase/functions/verify-run/handler.ts` checks `isAllowedDailySeedAt(seed, nowMs)` using explicit server time (`env.now ?? new Date()`).
 4. **ES2019+ stable sort reliance:** `ghostAI.ts` (`selectNextHunterRole`, `planHunterSquadMoves`) and `playerModel.ts` rely on ES2019+ deterministic insertion-order `Object.entries()` + stable `Array.prototype.sort` for equal-weight tie-breaks (consistent across V8/Node/Deno and JSC/Bun).
 
 ---
 
 ## Latest Bot Benchmark Table
 
-**Command:** `node scripts/run-bot-benchmark.mjs --runs=200 --max-turns=300 --difficulties=easy,medium,hard` *(177.55s)*
+**Command:** `node scripts/run-bot-benchmark.mjs --runs=200 --max-turns=300 --difficulties=easy,medium,hard` *(109.16s)*
 **Rules Version:** `v4` · **Runs/Bot:** `200` · **Turn Cap:** `300` · **Seeds:** deterministic (`bench-r4-<difficulty>-0000..0199`)
 
 ### Bot Benchmark — Rules v4 (200 runs/bot, 300-turn cap)
@@ -120,34 +120,66 @@ Audited core simulation modules: `src/engine/echoGrid.ts`, `src/engine/ghostAI.t
 
 ## Last Builder Changes
 
-**Phase:** Phase 4 — Reasons to Come Back
-**Gameplay Rules:** `RULES_VERSION` bumped from `3` to `4` in `src/engine/echoGrid.ts` (`chapter` & `echo` modes, `status: "won"`, `maxPotBanked`; existing `flow`/`daily`/`rival` scoring, Read, and Near-Miss Pot unchanged).
+**Phase:** Phase 5 — Online Security & Launch Readiness (Code + Local Verification Only)
+**Gameplay Rules:** `RULES_VERSION` remains `4` (zero gameplay simulation changes; verified identical 200-run/300-turn bot benchmark and golden replay hashes).
 
-### Modified & Added Files (22 total — zero Phase 5 leakage; zero edits to `supabase/migrations/`, `drizzle/`, `src/routeTree.gen.ts`, or `LOVABLE` block)
-1. **Shared-Seed Daily Run, 1 Counted Attempt & Shareable Chat Result Card (`src/engine/storage.ts`, `src/engine/replay.ts`, `src/server/onlineService.ts`, `docs/supabase-schema.sql`, `src/components/EchoGrid.tsx`, `src/components/RunSummarySheet.tsx`, `src/components/OnlineHubModal.tsx`):**
-   - Verified `Daily` mode determinism across divergent `PlayerBrain` profiles (initial board & successive gem spawns byte-for-byte identical).
-   - Enforced strict 1 counted Daily attempt per UTC date locally (`dailyAttemptsByDate`, `hasCompletedDailyToday`, `dailyCounted` in Playtest Telemetry, `markDailySubmittedOnline`), in `onlineService.ts` (`daily_runs` lookup + duplicate rejection), and in `docs/supabase-schema.sql` (`on conflict (id) do nothing`); re-entering Daily same day displays `Daily Attempt Complete · Practice Mode` without overwriting Daily bests or re-submitting scores.
-   - Added `formatDailyShareCard` + shareable card preview & `Copy Result` buttons (with copy confirmation feedback) in `RunSummarySheet` (`data-testid="daily-share-card"`, `data-testid="copy-daily-result-btn"`) and `OnlineHubModal` (`data-testid="daily-hub-share-card"`, `data-testid="hub-copy-daily-result-btn"`).
-2. **Short Progression Chapters (`src/engine/chapters.ts`, `src/engine/echoGrid.ts`, `src/engine/storage.ts`, `src/engine/sound.ts`, `src/components/EchoGrid.tsx`, `src/components/RunSummarySheet.tsx`):**
-   - Created pure deterministic 5-stage Chapter catalog (`ch1` Stalker, `ch2` Interceptor, `ch3` Herder, `ch4` Predictor + The Read, `ch5` Boss combining full squad + Monoliths + The Read), sequential unlock & completion persistence (`PlayerProgress.chapters`), inline `.chapter-strip` selector, `.chapter-brief` goal tracker, and Chapter Clear + `Next Chapter` CTA.
-3. **Race Your Echo Mode (`src/engine/echoGrid.ts`, `src/engine/replay.ts`, `src/engine/storage.ts`, `src/components/BoardStage.tsx`, `src/components/EchoGrid.tsx`):**
-   - Added deterministic `"echo"` mode where an active Player Echo phantom (`traceEchoTrajectory`, `echoPhantom`, visible `.echo-trail-hazard` tiles & `data-testid="echo-phantom-entity"`) replays your `lastCompletedRun` trajectory (or `DEFAULT_ECHO_FALLBACK_MOVES` seeded fallback when no prior run exists), round-trips deterministically through `encodeReplayCode` / `decodeReplayCode` (`~<packedEchoMoves>`), and records `echoRacesCompleted` / `bestEchoTurns`.
-4. **Goal-Based Unlocks for Themes, Sigils & Colors + Progression Gating (`src/engine/storage.ts`, `src/components/StudioDrawer.tsx`, `src/components/ProfileSetupModal.tsx`, `src/components/ProfileModal.tsx`, `src/components/GuideModal.tsx`, `src/components/RunSummarySheet.tsx`, `src/styles.css`):**
-   - Added `aurora` theme (`[data-theme="aurora"]`), `SIGIL_DEFINITIONS`, `COLOR_DEFINITIONS`, and `getCosmeticCatalog` unlocking themes, sigils, and colors from concrete goals (starter defaults unlocked Turn 1; lock badges & progress labels shown in Studio & Profile Setup and persisted across reloads).
-   - Focused new players on core modes (`Flow`, `Daily`, `Chapters`, `Echo`) while hiding Secrets pop-ups/trackers, `Lab` / `Zen` mode pills, and Playstyle DNA / Player Types panels until unlocked (`runsPlayed >= 3` or `ch5` clear) OR enabled via `"Show Advanced (Lab, Secrets & DNA)"` (`data-testid="toggle-show-advanced"`).
-5. **Tests & Builds (`src/engine/chapters.test.ts`, `src/engine/echoGrid.test.ts`, `src/engine/determinism.test.ts`, `src/engine/storage.test.ts`, `src/server/onlineService.test.ts`, `src/test/echo-ui.test.tsx`):**
-   - Added unit + jsdom integration tests for all 5 Chapters, Race Your Echo mode & replay round-trip, Daily divergent-brain gem equality + 1-attempt lock + shareable chat result card copy feedback, goal cosmetic unlocks, and Advanced/Secrets/Lab/DNA gating (**13/13 test files, 83/83 tests passing**).
-   - **Pre-Handoff Verification:** `npx tsc --noEmit` (exit 0), `npm run lint` (exit 0, 0 errors/warnings), `npm run test` (exit 0, `13/13` files, `83/83` tests), `npm run build` (exit 0, `.output/public/sw.js` 2250 B), `npm run build:mobile` (exit 0, `dist-mobile/sw.js` 1715 B, relative `./workbox-dcde9eb3` & relative precache entries), static hygiene checks clean, and full 200-run/300-turn bot benchmark complete (`177.55s`).
+### Modified & Added Files (zero edits to `supabase/migrations/`, `drizzle/`, `src/routeTree.gen.ts`, or `AGENTS.md` `LOVABLE` block)
+1. **Deno-Compatible Supabase Edge Function Replay Verifier (`supabase/functions/verify-run/{deno.json,handler.ts,index.ts}`, `src/engine/replay.ts`):**
+   - Removed Node `Buffer` fallback from `src/engine/replay.ts` using Web `btoa`/`atob` + pure RFC 4648 base64url fallback (`bytesToBase64UrlFallback` / `base64UrlToBytesFallback`), keeping all core simulation modules 100% pure and Deno-compatible.
+   - Created `handleVerifyRunRequest` in `supabase/functions/verify-run/handler.ts` (and thin Deno entrypoint `index.ts` + `deno.json` with `unstable: ["sloppy-imports"]`), reusing `verifyRun`, `RULES_VERSION`, `dailySeed`, `sanitizeBrain`, `deriveFriendHabitSummary`, and `deriveLearnedHabitInsight` directly from `src/engine/`.
+   - Authenticates `(clientId, tokenHash)` against `public.player_secrets` using `SERVICE_ROLE_KEY`, enforces `rulesVersion === RULES_VERSION` (`400`), validates UTC daily seed window via `isAllowedDailySeedAt`, performs server-side defender lookup from `public.players` for rival/habit duels, replays `moves` via `verifyRun`, and rejects tampered payloads (`SCORE_MISMATCH`, `SIGNALS_MISMATCH`, `TURNS_MISMATCH`, `PEAK_FLOW_MISMATCH`, `WON_MISMATCH`, `TARGET_SCORE_MISMATCH`, `INVALID_REPLAY`, `UNAUTHORIZED_PROFILE`, `DAILY_ALREADY_RECORDED`).
+   - Supports `action: "restore_profile"` routing to rate-limited `restore_profile_by_sync_code` and surfacing `429 RATE_LIMITED` / `404 PROFILE_NOT_FOUND`.
+2. **Standalone SQL Migration & Schema Hardening (`docs/migrations/001_phase5_server_verification_and_security.sql`, `docs/supabase-schema.sql`):**
+   - Revoked `public`, `anon`, `authenticated` execute privileges from `submit_daily_run_rpc`, `submit_adaptive_run_rpc`, and `submit_rival_challenge_rpc`, granting execute ONLY to `service_role`.
+   - Hardened `submit_rival_challenge_rpc` so `target_score`, `defender_handle`, `defender_brain_snapshot`, and `won` are derived strictly server-side from `public.players`, and added backwards-compatible Habit Duel metadata columns (`challenge_mode`, `defender_habit_summary`, `challenger_habit_summary`).
+   - Added `public.sync_restore_attempts` (RLS enabled, zero `anon`/`authenticated` grants), enforced 5-failed-attempts / 15-minute window rate-limiting inside `restore_profile_by_sync_code` (persisting failed attempts cleanly and raising `'RATE_LIMITED'`, resetting on success, enforcing 64-char SHA-256 sync-code hash validation), and fixed `upsert_player_profile` sync-code update (`set sync_code_hash = v_sync_hash` instead of `coalesce(...)`).
+3. **Hardened Sync Codes, Edge Submission Routing & Friend Habit-Ghost Challenges (`src/engine/storage.ts`, `src/engine/supabaseClient.ts`, `src/engine/playerModel.ts`, `src/server/onlineService.ts`, `src/functions/daily.ts`, `src/routes/index.tsx`, `mobile/main.tsx`, `src/components/{EchoGrid,OnlineHubModal,ProfileModal,ProfileSetupModal,RunSummarySheet}.tsx`, `src/styles.css`):**
+   - Replaced `Math.random()` in `src/engine/storage.ts` (`randomHex` / `generateSyncCode`) with strict `crypto.getRandomValues` rejection sampling producing 16-char Crockford-style `ECHO-XXXX-XXXX-XXXX-XXXX` codes (`80` bits entropy) + `isLegacySyncCode` / `isValidSyncCodeFormat` / `normalizeSyncCode` backwards-compatibility.
+   - Added `Rotate Sync Code` / `Upgrade Legacy Code` action in `ProfileModal` and clean `429 RATE_LIMITED` display + 28-char input handling in `ProfileSetupModal`.
+   - Added `invokeEdgeFunction` in `src/engine/supabaseClient.ts` and routed `daily`, `adaptive`, `rival`/`habit`, and `restore_profile` calls in `src/server/onlineService.ts` through `/functions/v1/verify-run`, never bypassing `4xx` security rejections.
+   - Added `deriveFriendHabitSummary(brain)` in `src/engine/playerModel.ts`, displaying friend habit summaries on Online Arena Rivals cards, Profile Modal, Rival HUD bar, and Run Summary, plus `?rival=<handle>&challenge=habit` Habit Duel links and SSR metadata.
+4. **itch.io HTML5 Web Bundle & Google Play `.aab` CI Workflows (`scripts/build-itch.mjs`, `package.json`, `eslint.config.js`, `src/engine/pwa.ts`, `.github/workflows/deploy-itch.yml`, `.github/workflows/build-apk.yml`, `scripts/prepare-android.mjs`):**
+   - Added `npm run build:itch` (`scripts/build-itch.mjs`) building relative `./` HTML5 web output into `dist-itch/` (excluding SW files, verifying zero root `/assets/` URLs) and packaging `dist-itch/echo-grid-itch-web.zip` with pure Node deflate/CRC32; hardened `isEmbeddedIframe()` in `src/engine/pwa.ts`.
+   - Added `.github/workflows/deploy-itch.yml` (`workflow_dispatch` + `v*` tags) uploading `echo-grid-itch-web.zip` and gating optional Butler push strictly on `secrets.ITCHIO_API_KEY` + `secrets.ITCHIO_TARGET`.
+   - Updated `.github/workflows/build-apk.yml` and `scripts/prepare-android.mjs` to build, `jarsigner -verify`, and publish Google Play Android App Bundles (`./gradlew bundleRelease` -> `app-release.aab` / `echo-grid-play-aab-v...` artifact) alongside signed sideload APKs.
+5. **Security & Launch Verification Tests (`src/server/edgeVerify.test.ts`, `src/test/launch-builds.test.ts`, `src/server/onlineService.test.ts`, `src/engine/storage.test.ts`, `src/engine/pwa.test.ts`, `src/engine/determinism.test.ts`, `src/test/app-routing.test.tsx`, `src/test/echo-ui.test.tsx`):**
+   - Verified `npx tsc --noEmit` (exit 0), `npm run lint` (exit 0), `npm run test` (**15/15 files, 107/107 tests passing**), `npm run build` (`.output/public/sw.js` generated), `npm run build:mobile` (`dist-mobile/sw.js` relative precache), `npm run build:itch` (`dist-itch/echo-grid-itch-web.zip` passes `unzip -t`), static hygiene checks clean, and full 200-run/300-turn bot benchmark (`109.16s`) identical to Phase 4 `v4` baseline.
 
-### Phase 4 QA Remediation (Round 1 — 7/7 Bugs Fixed)
-- **Bug #1 (`src/components/BoardStage.tsx`):** Removed duplicated `{game.echoPhantom}` SVG block from inside `<svg className="tile-danger-icon" viewBox="0 0 24 24">`, keeping Echo phantom trail/preview SVG exclusively in `.ribbon-layer`.
-- **Bug #2 (`src/components/EchoGrid.tsx`):** Updated the HUD Rewind button visibility predicate to render whenever `displayedGame.mode !== "zen" && !displayedGame.mutators.purist && (displayedGame.rewindsLeft > 0 || displayedGame.rewindsUsed > 0 || (displayedGame.mode === "chapter" && displayedGame.chapterId ? getChapterById(displayedGame.chapterId).initialRewinds > 0 : DIFFICULTY_CONFIGS[displayedGame.difficulty].initialRewinds > 0))` so Chapter 5 Boss (`initialRewinds: 1`) displays and uses its 1 rewind cleanly while keeping the Read-reveal rewind lock intact.
-- **Bug #3 (`src/styles.css`):** Added `position: relative;` (and `.locked` states) to `.sigil-choice` and `.hue-swatch` plus `pointer-events: none;` on `.cosmetic-lock-pill` before `@media (max-width: 560px)` so lock pills anchor inside their respective sigil buttons.
-- **Bug #4 (`src/engine/storage.ts`, `src/components/ProfileSetupModal.tsx`, `src/components/EchoGrid.tsx`):** Added `sanitizeUnlockedTheme` and reconciled `prefs.theme` against `progress.unlockedThemes` on hydration, effect application, and `updatePrefs`; restricted `avatarGlyph`/`avatarHue` legacy grandfathering in `loadProgress()` strictly to `storedRulesVersion < 4` while sanitizing locked `v4` equipped sigils/colors back to starter defaults; removed `|| glyph === item.id` / `|| hue === c.hue` lock bypasses and clamped initial state in `ProfileSetupModal.tsx`; guarded `onSelectCosmetic` and `syncProfileToSupabase` against locked sigils/colors.
-- **Bug #5 (`src/engine/storage.ts`):** Isolated `recordRunProgress()` for Daily mode so intermediate `!finished` steps and Practice runs after `hasCompletedDailyToday(current, state.seed)` never mutate `bests.dailyByDate`, `bestSignals.dailyByDate`, `bestRunReplay.dailyByDate`, or `dailyStreak`; Daily bests, streak, and `dailyAttemptsByDate[seed]` are now recorded atomically only on `finished && state.turn > 0` for the uncompleted Daily attempt.
-- **Bug #6 (`src/components/EchoGrid.tsx`):** Filtered secret themes (`!def.secret || allowSecretsNow`) in the mid-run unlock toast branch so Konami/Stillness secret theme names do not toast while Secrets/Advanced are gated.
-- **Bug #7 (`src/components/EchoGrid.tsx`, `src/routes/index.tsx`):** Passed `practice: summaryMeta.dailyCounted === false` into `buildShareCard()` for Daily runs in `onShareCard`, and passed `decoded.options` + `decoded.echoMoves` (`echoIsFallback: false`) into `verifyRun()` in `src/routes/index.tsx` for accurate `?r=` Echo/Chapter SSR `<meta>` verification.
-- **Remediation Regression Tests & Verification (`src/engine/storage.test.ts`, `src/test/app-routing.test.tsx`, `src/test/echo-ui.test.tsx`):** Added 7 regression tests covering all 7 fixes. Verified `npx tsc --noEmit` (exit 0), `npm run lint` (exit 0), `npm run test` (**13/13 files, 90/90 tests**), `npm run build` (exit 0, `.output/public/sw.js` 2.2 KB), `npm run build:mobile` (exit 0, `dist-mobile/sw.js` 1.7 KB with relative `./workbox-dcde9eb3` and relative precache entries), static hygiene checks clean, and `src/engine/{echoGrid,ghostAI,director,playerModel}.ts` untouched (`RULES_VERSION` stays `4`).
+### Phase 5 QA Remediation (Round 1 — 3/3 Bugs Fixed)
+1. **Bug 1 (HIGH) — Enforced Fatal Run Completion (`status === "dead"`) in Replay Verifiers (`supabase/functions/verify-run/handler.ts`, `src/server/onlineService.ts`, `src/server/edgeVerify.test.ts`, `src/server/onlineService.test.ts`, `src/server/dailyService.test.ts`):**
+   - Enforced `verified.valid && verified.finished && verified.state.status === "dead"` across `handleVerifyRunRequest` (`daily`, `adaptive`, `rival`) and `onlineService.ts` (`submitVerifiedAdaptiveRun`, `submitVerifiedRivalChallenge`, `verifyAndSubmitOnlineDailyRun`), rejecting incomplete runs with HTTP `422` / `code: "RUN_NOT_FINISHED"` (`accepted: false, reason: "RUN_NOT_FINISHED: ..."`).
+   - Replaced all incomplete test run fixtures in `edgeVerify.test.ts`, `onlineService.test.ts`, and `dailyService.test.ts` with genuine deterministic fatal runs ending in `status === "dead"`, and added security tests verifying `moves: "U"` / unfinished runs are rejected across `daily`, `adaptive`, and `rival`.
+2. **Bug 2 (HIGH) — Closed Sync-Code Rate-Limit Bypass & Revoked `anon`/`authenticated` RPC Access (`docs/migrations/001_phase5_server_verification_and_security.sql`, `docs/supabase-schema.sql`, `supabase/functions/verify-run/handler.ts`, `src/server/edgeVerify.test.ts`):**
+   - Revoked `execute` on `public.restore_profile_by_sync_code(text, text, text, text)` from `public, anon, authenticated` and granted execute ONLY to `service_role` in both SQL migration and schema.
+   - Removed client-spoofable `x-forwarded-for` and attacker-controlled `newClientId` / `'anon:' || v_client_id` fallbacks from `extractClientIp` / `handleVerifyRunRequest` and SQL `restore_profile_by_sync_code`, bucketing requests without trusted `cf-connecting-ip` / `x-real-ip` headers into a shared `'ip:unverified'` bucket alongside a secondary `'code:' || v_sync_hash` bucket (10 misses / 15m).
+   - Added automated tests in `edgeVerify.test.ts` proving both `newClientId` rotation without IP headers and `X-Forwarded-For` header spoofing hit `429 RATE_LIMITED` on the 6th attempt, plus SQL privilege/fallback assertions.
+3. **Bug 3 (MEDIUM) — Prevented Local Sync Code Overwrite & False Invalidation on Offline Rotation (`src/components/EchoGrid.tsx`, `src/components/ProfileModal.tsx`, `src/test/echo-ui.test.tsx`):**
+   - Updated `syncProfileToSupabase` (`options?: { requireLiveSync?: boolean }`, returning `status: OnlineConnectionStatus`) and `onRotateSyncCode` so rotating/upgrading a Sync Code on any online-capable profile (`isSupabaseConfigured()`, existing `playerId`, `onlineSynced`, or `status === "offline"`) requires confirmed `status === "live"` sync; offline failures preserve the existing `syncCode` and surface `"Offline: couldn't reach server to rotate Sync Code. Your previous code remains active."`.
+   - Restricted offline-only local rotation strictly to unconfigured local-only profiles (`!onlineProfile && !isSupabaseConfigured()`), reporting `"Local Sync Code rotated (offline mode)."` without claiming server invalidation, and added regression tests in `src/test/echo-ui.test.tsx`.
+
+---
+
+## Manual Production Deployment Instructions (Run Only When Ready to Go Live)
+
+1. **Supabase SQL Migration:**
+   - Open your Supabase Dashboard -> **SQL Editor** -> run the full contents of `docs/migrations/001_phase5_server_verification_and_security.sql` (or `docs/supabase-schema.sql` on a brand-new project).
+   - Verify in **Database -> Functions** / **API Docs** that `submit_daily_run_rpc`, `submit_adaptive_run_rpc`, `submit_rival_challenge_rpc`, and `restore_profile_by_sync_code` are executable only by `service_role`, and `sync_restore_attempts` has RLS enabled with no public access.
+2. **Deploy Supabase Edge Function (`verify-run`):**
+   - Ensure Supabase CLI is authenticated (`npx supabase login` and `npx supabase link --project-ref <YOUR_PROJECT_REF>`).
+   - Verify Edge Function secrets exist (Supabase sets `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` automatically; confirm via `npx supabase secrets list`).
+   - Deploy: `npx supabase functions deploy verify-run --no-verify-jwt` (the function performs its own strict `(clientId, tokenHash)` authentication against `public.player_secrets` and also accepts the public `anon` `apikey`/`Authorization` header from static PWA / itch.io / Android clients).
+3. **GitHub Actions Secrets & CI Deployment:**
+   - Configure repository secrets in GitHub -> **Settings -> Secrets and variables -> Actions**:
+     - Web / Mobile / itch.io Supabase client env: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`.
+     - Optional itch.io automated Butler upload: `ITCHIO_API_KEY`, `ITCHIO_TARGET` (e.g. `username/echo-grid`).
+     - Google Play Upload Keystore (required before Play Console upload): `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
+   - Push commits / tag `v*` to trigger CI, GitHub Pages PWA deploy (`deploy-web.yml`), Android `.aab` + `.apk` workflow (`build-apk.yml`), and itch.io bundle workflow (`deploy-itch.yml`).
+4. **itch.io Manual Upload (if not using Butler):**
+   - Run `npm run build:itch` locally (with `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` set) or download the `echo-grid-itch-web` artifact from GitHub Actions.
+   - Upload `dist-itch/echo-grid-itch-web.zip` to itch.io -> **Kind of project: HTML**, check **"This file will be played in the browser"**, enable **Mobile friendly** / **Fullscreen button**, and save.
+5. **Google Play Console Upload:**
+   - Download `echo-grid-play-aab-v2.0.<run>` (signed with permanent `ANDROID_KEYSTORE_*` secrets) from GitHub Actions `build-apk.yml`.
+   - Upload `echo-grid-v2.0.<run>.aab` to Google Play Console -> **Testing -> Internal testing** (or Production) release track.
 
 ---
 
@@ -155,22 +187,22 @@ Audited core simulation modules: `src/engine/echoGrid.ts`, `src/engine/ghostAI.t
 
 | Field | Value |
 | --- | --- |
-| **Verdict** | `TECH PASS` *(Round 2 Adversarial QA — all 7/7 Round 1 Open Bugs verified resolved; live browser disabled per user directive)* |
-| **Phase Audited** | Phase 4 — Reasons to Come Back |
-| **Auditor** | `qa-tester` *(Adversarial QA Subagent — non-browser mode)* |
-| **Audit Date / Commit** | 2026-12-18 *(based on `97522df` + uncommitted Phase 4 working tree)* |
+| **Verdict** | `TECH PASS` |
+| **Phase Audited** | Phase 5 — Online Security & Launch Readiness |
+| **Auditor** | Adversarial QA Tester (`.agents/agents/qa-tester.md`) |
+| **Audit Date / Commit** | 2026-12-18 (Round 2) · base `a675a9e` + Phase 5 working tree |
 
-### 6-Area Audit Summary (Non-Browser Mode)
+### Phase 5 Adversarial Audit Evidence (6 Areas — No Live Browser / No Live Deploy)
 
-| Audit Area | Status | Verified Evidence |
+| Audit Area | Result | Evidence |
 | --- | --- | --- |
-| **1. Phase Gating, Git Hygiene, Lovable Boundaries, Legacy Refs & Server Decoupling** | `PASS` | `git diff 97522df --stat` (23 modified tracked files incl. `ROADMAP_STATUS.md` + 2 new chapter files `chapters.ts`/`chapters.test.ts`) strictly scoped to Phase 4 with zero Phase 5 leakage (`supabase/functions/` absent; `supabase/migrations/`, `drizzle/`, `src/routeTree.gen.ts` untouched; `<!-- LOVABLE:BEGIN --> ... <!-- LOVABLE:END -->` intact in `AGENTS.md`; 0 `echo-grid-neon-survival` matches; 0 `server/` imports in `src/components`, `src/routes`, `src/engine`, or `mobile`). |
-| **2. Typecheck, Lint, Web SSR + Mobile Builds & `sw.js` Artifacts** | `PASS` | `npx tsc --noEmit` (exit 0), `npm run lint` (exit 0, zero warnings/errors), `npm run build` (exit 0, `.output/public/sw.js` 2,250 B + `workbox-9e56adfa.js` generated), `npm run build:mobile` (exit 0, `dist-mobile/sw.js` 1,715 B + `workbox-dcde9eb3.js` generated). |
-| **3. Adversarial Code Audit, Regression Checks & Full Test Suite** | `PASS` | `npm run test` passed **13/13** files (**90/90** tests, 0 skipped), including `RULES_VERSION = 4` enforcement, Daily divergent-`PlayerBrain` isolation, Chapters 1–5, Race Your Echo round-trip, wildcard fuzzing (`onlineService.test.ts`), and all 7 Round 1 bug fixes verified by code inspection + regression tests (`BoardStage.tsx`, `EchoGrid.tsx`, `storage.ts`, `ProfileSetupModal.tsx`, `routes/index.tsx`, `styles.css`). |
-| **4. Offline `sw.js` & Static PWA Manifest Audit *(No Live Browser)*** | `PASS` | `dist-mobile/sw.js` imports relative `./workbox-dcde9eb3`, precaches relative entries (`index.html`, `app.webmanifest`, icons, hashed `assets/index-*.{css,js}`), and binds `NavigationRoute` to `index.html`; `dist-mobile/index.html` and `public/app.webmanifest` use `./` relative URLs; `src/engine/pwa.ts` + `pwa.test.ts` verified. *(Live airplane-mode reload remains deferred to `PLAYTEST_CHECKLIST.md`.)* |
-| **5. Responsive CSS Cascade & jsdom UI Audit *(No Live Browser)*** | `PASS` | `echo-ui.test.tsx` (**22/22**) and `app-routing.test.tsx` (**2/2**) pass. Verified in `src/styles.css` that `.sigil-choice` (`line 2394`) and `.hue-swatch` (`line 2425`) have `position: relative` before `@media (max-width: 560px)` (`line 3616`) and `@media (max-width: 400px)` (`line 3741`), `.cosmetic-lock-pill` uses `pointer-events: none` (`line 3605`), `.cosmetic-goal-grid` uses `minmax(0, 1fr)`, and Phase 4 rules precede responsive `@media` overrides. *(Live `390x844` / `360x800` visual check deferred to `PLAYTEST_CHECKLIST.md`.)* |
-| **6. Bot Benchmark Reproducibility & CI** | `PASS` | `node scripts/run-bot-benchmark.mjs --runs=200 --max-turns=300 --difficulties=easy,medium,hard` (`104.07s`) reproduced the `v4` table **identically** (`Goes for gems + near misses` #1 at `1,652`/`865`/`628`, `Ignores gems` at `82`/`60`/`60`, `Fixed-habit` Read Acc `79.5%` combined [`81.6%`/`78.4%`/`77.8%`], `Anti-habit` Read Acc `53.9%`). `.github/workflows/{ci,deploy-web,build-apk}.yml` cleanly wired; `gh run list --limit 5` shows remote `origin/main` workflows (local Phase 0–4 commits unpushed). |
+| **1. Lovable Boundaries, Secrets, Hygiene & Decoupling** | **PASS** | `supabase/migrations/` & `drizzle/` absent; `git diff AGENTS.md src/routeTree.gen.ts PLAYTEST_CHECKLIST.md` clean; 0 `echo-grid-neon-survival` matches across `README.md`, `.github/workflows`, `src`, `mobile`, `scripts`, `supabase`, `docs`; 0 `server/` imports in `src/{components,routes,engine}`, `mobile/`, or `supabase/functions/`; 0 direct `submit_*_rpc` / `restore_profile_by_sync_code` calls in `src/` non-test files; 0 leaked secret values in `dist-mobile/`, `dist-itch/`, `.output/public/` (only env var key string `"SUPABASE_SERVICE_ROLE_KEY"` inside `readProcessEnv` returning `undefined` in browsers). |
+| **2. Typecheck, Lint, Builds & `sw.js` / `itch.io` Artifacts** | **PASS** | `npx tsc --noEmit` (exit 0), `npm run lint` (exit 0), `npm run build` (exit 0, `.output/public/sw.js` generated with `./workbox-9e56adfa.js` & 16 precache entries), `npm run build:mobile` (exit 0, `dist-mobile/sw.js` imports `./workbox-dcde9eb3`, precaches 10 relative entries including `index.html`, `app.webmanifest`, `assets/*`, icons, binds `NavigationRoute` to `index.html`), `npm run build:itch` (exit 0, `dist-itch/index.html` relative `./assets/`, zero SW files, `unzip -t dist-itch/echo-grid-itch-web.zip` clean with 11 files, 271.3 KB / 277,774 bytes). |
+| **3. Security, SQL, Edge Verifier & Round 1 Bug Remediation + Test Suite** | **PASS** | `npm run test` passed (**15/15 files, 107/107 tests**, 0 skipped). Verified all 3 Round 1 Open Bugs resolved: **(1)** `handleVerifyRunRequest` (`supabase/functions/verify-run/handler.ts:468-474`) & `onlineService.ts` (`642-652`, `722-733`, `904-917`) enforce `verified.valid && verified.finished && verified.state.status === "dead"` (`422 RUN_NOT_FINISHED`) across `daily`, `adaptive`, and `rival`, with fatal fixtures & unfinished-run rejections tested in `edgeVerify.test.ts`, `onlineService.test.ts`, and `dailyService.test.ts`; **(2)** `restore_profile_by_sync_code(text, text, text, text)` is revoked from `public, anon, authenticated` and granted ONLY to `service_role` in `docs/migrations/001_phase5_server_verification_and_security.sql:471,476` & `docs/supabase-schema.sql:886,894`, `extractClientIp` ignores `x-forwarded-for` and `newClientId` using `cf-connecting-ip` / `x-real-ip` or `'ip:unverified'` alongside `'code:' \|\| v_sync_hash` in SQL, and `edgeVerify.test.ts:635-781` proves both `newClientId` rotation and `X-Forwarded-For` spoofing hit `429 RATE_LIMITED`; **(3)** `EchoGrid.tsx` (`syncProfileToSupabase:862-875`, `onRotateSyncCode:3077-3117`) & `ProfileModal.tsx:520-540` require `status === "live"` before overwriting `syncCode` on online-capable profiles, keep previous code intact on offline failures, restrict local rotation to unconfigured local-only profiles, and pass regression tests in `echo-ui.test.tsx:1457-1546`. |
+| **4. Offline `sw.js`, itch.io Bundle & Android `.aab` CI** | **PASS** | Inspected `dist-mobile/sw.js`, `.output/public/sw.js`, `dist-itch/index.html`, `src/engine/pwa.ts` (`isEmbeddedIframe`), `.github/workflows/{ci,deploy-web,deploy-itch,build-apk}.yml`, and `scripts/prepare-android.mjs` (`bundleRelease` -> `app-release.aab`, `jarsigner -verify`, `echo-grid-play-aab-v...` artifact). *(Live browser offline/subpath verification deferred to `PLAYTEST_CHECKLIST.md` per no-browser directive.)* |
+| **5. Responsive CSS Cascade & jsdom UI Audit** | **PASS** | `src/styles.css` places all Phase 5 base classes (`3616-3708`) before `@media (max-width: 560px)` (`3710`), `@media (max-width: 400px)` (`3849`), and `@media (prefers-reduced-motion: reduce)` (`3965`), including responsive `.rival-card` wrapping and `.sync-code-value` break rules; all 24 tests in `src/test/echo-ui.test.tsx` and 3 tests in `src/test/app-routing.test.tsx` pass. *(Live mobile viewport checks deferred to `PLAYTEST_CHECKLIST.md`.)* |
+| **6. Bot Benchmark & Manual Deploy Docs** | **PASS** | `node scripts/run-bot-benchmark.mjs --runs=200 --max-turns=300 --difficulties=easy,medium,hard` (`104.29s`) matched `ROADMAP_STATUS.md` `v4` table identically (`1,652` / `865` / `628` top bot; `79.5%` Fixed-habit combined Read Acc vs `53.9%` Anti-habit). Manual deployment instructions in `ROADMAP_STATUS.md:162-182` accurately cover SQL migration, `service_role`-only verification for `restore_profile_by_sync_code` & `submit_*_rpc`, `verify-run` Edge Function (`--no-verify-jwt`), GitHub Actions secrets, itch.io zip, and Play Console `.aab`. |
 
 ### Open Bugs
 
-None *(All 7 Round 1 Open Bugs independently verified resolved in Round 2).*
+None.

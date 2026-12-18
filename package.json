@@ -8,6 +8,7 @@
     "build": "vite build",
     "build:dev": "vite build --mode development",
     "build:mobile": "vite build --config vite.mobile.config.ts",
+    "build:itch": "node scripts/build-itch.mjs",
     "preview": "vite preview",
     "lint": "eslint .",
     "format": "prettier --write .",

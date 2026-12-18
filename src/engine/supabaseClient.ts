@@ -90,6 +90,9 @@ export type OnlineRivalChallengeEntry = {
   turns: number;
   won: boolean;
   moves: string;
+  challengeMode?: "rival" | "habit";
+  defenderHabitSummary?: string;
+  challengerHabitSummary?: string;
   createdAt: string;
 };
 
@@ -329,6 +332,80 @@ export async function supabaseRpc<T>(
   } catch (err) {
     return {
       data: null,
+      status: "offline",
+      error: err instanceof Error ? err.message : "Network error",
+    };
+  }
+}
+
+export type EdgeFunctionResult<T> = {
+  data: T | null;
+  httpStatus: number;
+  status: OnlineConnectionStatus;
+  code?: string;
+  error?: string;
+};
+
+export async function invokeEdgeFunction<T>(
+  fnName: string,
+  payload: Record<string, unknown>,
+  preferServiceRole = false,
+): Promise<EdgeFunctionResult<T>> {
+  const cfg = getSupabaseConfig(preferServiceRole);
+  if (!cfg) {
+    return { data: null, httpStatus: 0, status: "unconfigured", error: "SUPABASE_UNCONFIGURED" };
+  }
+
+  try {
+    const res = await fetch(`${cfg.url}/functions/v1/${fnName}`, {
+      method: "POST",
+      headers: {
+        apikey: cfg.key,
+        Authorization: `Bearer ${cfg.key}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(payload),
+    });
+
+    const text = await res.text().catch(() => "");
+    let parsed: Record<string, unknown> | null = null;
+    if (text) {
+      try {
+        const raw = JSON.parse(text) as unknown;
+        if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+          parsed = raw as Record<string, unknown>;
+        }
+      } catch {
+        // ignore non-JSON response
+      }
+    }
+
+    if (!res.ok) {
+      const code = parsed && typeof parsed["code"] === "string" ? parsed["code"] : undefined;
+      const error =
+        (parsed && typeof parsed["error"] === "string" && parsed["error"]) ||
+        (parsed && typeof parsed["reason"] === "string" && parsed["reason"]) ||
+        (parsed && typeof parsed["message"] === "string" && parsed["message"]) ||
+        `HTTP ${res.status}`;
+      return {
+        data: parsed as T | null,
+        httpStatus: res.status,
+        status: "live",
+        ...(code ? { code } : {}),
+        error,
+      };
+    }
+
+    return {
+      data: (parsed as T | null) ?? null,
+      httpStatus: res.status,
+      status: "live",
+    };
+  } catch (err) {
+    return {
+      data: null,
+      httpStatus: 0,
       status: "offline",
       error: err instanceof Error ? err.message : "Network error",
     };

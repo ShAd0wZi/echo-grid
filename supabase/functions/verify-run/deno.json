@@ -1,0 +1,6 @@
+{
+  "unstable": ["sloppy-imports"],
+  "compilerOptions": {
+    "strict": true
+  }
+}

@@ -4,20 +4,29 @@ import { decodeReplayCode, verifyRun } from "../engine/replay";
 import { normalizeLookupHandle } from "../engine/supabaseClient";
 
 export const Route = createFileRoute("/")({
-  validateSearch: (search: Record<string, unknown>): { r?: string; rival?: string } => {
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { r?: string; rival?: string; challenge?: string } => {
     const r = typeof search["r"] === "string" ? search["r"] : undefined;
     const rival = typeof search["rival"] === "string" ? search["rival"] : undefined;
+    const challenge = typeof search["challenge"] === "string" ? search["challenge"] : undefined;
     return {
       ...(r ? { r } : {}),
       ...(rival ? { rival } : {}),
+      ...(challenge ? { challenge } : {}),
     };
   },
   head: ({ match }) => {
-    const search = match.search as { r?: string; rival?: string } | undefined;
+    const search = match.search as { r?: string; rival?: string; challenge?: string } | undefined;
     const validRivalHandle = search?.rival ? normalizeLookupHandle(search.rival) : null;
+    const isHabitDuel = search?.challenge === "habit";
     if (validRivalHandle) {
-      const title = `Echo Grid — Challenge @${validRivalHandle}'s Living Ghost`;
-      const description = `Can you outsmart @${validRivalHandle}'s learned playstyle? Play instantly on iOS, Android, or Desktop.`;
+      const title = isHabitDuel
+        ? `Echo Grid — Habit Duel vs @${validRivalHandle}'s Ghost`
+        : `Echo Grid — Challenge @${validRivalHandle}'s Living Ghost`;
+      const description = isHabitDuel
+        ? `Your habits vs @${validRivalHandle}'s learned Ghost Brain. Play the Habit Duel on iOS, Android, or Desktop.`
+        : `Can you outsmart @${validRivalHandle}'s learned playstyle? Play instantly on iOS, Android, or Desktop.`;
       return {
         meta: [
           { title },
@@ -84,11 +93,12 @@ export const Route = createFileRoute("/")({
 });
 
 function IndexPage() {
-  const { r, rival } = Route.useSearch();
+  const { r, rival, challenge } = Route.useSearch();
   return (
     <EchoGrid
       {...(r ? { initialReplayCode: r } : {})}
       {...(rival ? { initialRivalHandle: rival } : {})}
+      {...(challenge ? { initialChallengeMode: challenge } : {})}
     />
   );
 }

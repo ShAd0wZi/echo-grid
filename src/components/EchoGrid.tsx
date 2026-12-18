@@ -67,6 +67,7 @@ import {
 import {
   ARCHETYPE_META,
   createDefaultBrain,
+  deriveFriendHabitSummary,
   ghostLevelForBrain,
   type AvatarGlyph,
   type RivalProfile,
@@ -98,6 +99,7 @@ import {
   createAuthToken,
   createClientId,
   COLOR_DEFINITIONS,
+  generateSyncCode,
   hasCompletedDailyToday,
   incrementPlaytestReplayClicks,
   isAdvancedUnlocked,
@@ -129,10 +131,12 @@ import {
   type TutorialSession,
 } from "../engine/tutorial";
 import {
+  isSupabaseConfigured,
   normalizeLookupHandle,
   playerToRivalProfile,
   sha256Hex,
   type OnlineAdaptiveEntry,
+  type OnlineConnectionStatus,
   type OnlinePlayerProfile,
 } from "../engine/supabaseClient";
 import {
@@ -303,9 +307,11 @@ function clearRafRef(ref: { current: number | null }) {
 export function EchoGrid({
   initialReplayCode,
   initialRivalHandle,
+  initialChallengeMode,
 }: {
   initialReplayCode?: string;
   initialRivalHandle?: string;
+  initialChallengeMode?: string;
 }) {
   const queryClient = useQueryClient();
 
@@ -358,6 +364,9 @@ export function EchoGrid({
   const [pendingRivalHandle, setPendingRivalHandle] = useState<string | null>(() =>
     initialRivalHandle ? normalizeLookupHandle(initialRivalHandle) : null,
   );
+  const [activeChallengeMode, setActiveChallengeMode] = useState<"rival" | "habit">(() =>
+    initialChallengeMode === "habit" ? "habit" : "rival",
+  );
   const [rivalSearch, setRivalSearch] = useState("");
   const [showSummary, setShowSummary] = useState(false);
   const [summaryMeta, setSummaryMeta] = useState<{
@@ -381,6 +390,7 @@ export function EchoGrid({
   const progressRef = useRef<PlayerProgress | null>(progress);
   const prefsRef = useRef<Preferences>(prefs);
   const activeChapterIdRef = useRef<ChapterId>(activeChapterId);
+  const activeChallengeModeRef = useRef<"rival" | "habit">(activeChallengeMode);
   const dragOrigin = useRef<{ x: number; y: number; pointerId: number } | null>(null);
   const runCounter = useRef(0);
   const burstIdRef = useRef(1);
@@ -772,15 +782,20 @@ export function EchoGrid({
   }, [startFreshRun]);
 
   const startRivalChallenge = useCallback(
-    (target: OnlinePlayerProfile) => {
+    (target: OnlinePlayerProfile, challengeMode: "rival" | "habit" = "rival") => {
+      activeChallengeModeRef.current = challengeMode;
+      setActiveChallengeMode(challengeMode);
       const rivalProfile = playerToRivalProfile(target);
       startFreshRun("rival", {
         rival: rivalProfile,
         difficulty: "medium",
       });
+      const habitSummary = deriveFriendHabitSummary(rivalProfile.brain);
       const archName = ARCHETYPE_META[rivalProfile.archetype]?.name ?? "Living Ghost";
       showToast(
-        `Facing @${rivalProfile.handle}'s Ghost (${archName}) · Target ${rivalProfile.targetScore} pts`,
+        challengeMode === "habit"
+          ? `Habit Duel vs @${rivalProfile.handle} · ${habitSummary} · Target ${rivalProfile.targetScore} pts`
+          : `Facing @${rivalProfile.handle}'s Ghost (${archName}) · Target ${rivalProfile.targetScore} pts`,
       );
     },
     [startFreshRun, showToast],
@@ -791,7 +806,13 @@ export function EchoGrid({
     async (
       currentProgress: PlayerProgress,
       draft: { handle: string; avatarGlyph: AvatarGlyph; avatarHue: number; bio: string },
-    ): Promise<{ ok: boolean; error?: string; updatedProgress?: PlayerProgress }> => {
+      options?: { requireLiveSync?: boolean },
+    ): Promise<{
+      ok: boolean;
+      status: OnlineConnectionStatus;
+      error?: string;
+      updatedProgress?: PlayerProgress;
+    }> => {
       const tokenHash = await sha256Hex(currentProgress.profile.authToken);
       const syncCodeHash = await sha256Hex(currentProgress.profile.syncCode);
       const { level } = ghostLevelForBrain(currentProgress.brain);
@@ -819,7 +840,11 @@ export function EchoGrid({
       });
 
       if (res.status === "live" && !res.ok) {
-        return { ok: false, error: res.error ?? "Could not save online profile." };
+        return {
+          ok: false,
+          status: "live",
+          error: res.error ?? "Could not save online profile.",
+        };
       }
 
       if (res.ok && res.profile) {
@@ -831,10 +856,25 @@ export function EchoGrid({
           return next;
         });
         void queryClient.invalidateQueries({ queryKey: ["online-players"] });
-        return { ok: true, updatedProgress: synced };
+        return { ok: true, status: "live", updatedProgress: synced };
       }
 
-      // Supabase unconfigured or offline: save cleanly locally and mark pending sync
+      const wasOnlineProfile = Boolean(
+        currentProgress.profile.playerId || currentProgress.profile.onlineSynced,
+      );
+      if (
+        options?.requireLiveSync &&
+        (res.status === "offline" || wasOnlineProfile || isSupabaseConfigured())
+      ) {
+        return {
+          ok: false,
+          status: res.status,
+          error:
+            "Offline: couldn't reach server to rotate Sync Code. Your previous code remains active.",
+        };
+      }
+
+      // Supabase unconfigured or offline (non-rotation): save cleanly locally and mark pending sync
       const localOnly: PlayerProgress = {
         ...currentProgress,
         profile: {
@@ -855,13 +895,17 @@ export function EchoGrid({
         savePreferences(next);
         return next;
       });
-      return { ok: true, updatedProgress: localOnly };
+      return { ok: true, status: res.status, updatedProgress: localOnly };
     },
     [queryClient],
   );
 
   const launchPendingRivalIfAny = useCallback(
-    async (rivalHandle: string | null, activeProgress: PlayerProgress) => {
+    async (
+      rivalHandle: string | null,
+      activeProgress: PlayerProgress,
+      challengeMode: "rival" | "habit" = activeChallengeModeRef.current,
+    ) => {
       if (!rivalHandle) return;
       setPendingRivalHandle(null);
       try {
@@ -874,7 +918,7 @@ export function EchoGrid({
           },
         });
         if (res.player) {
-          startRivalChallenge(res.player);
+          startRivalChallenge(res.player, challengeMode);
         } else {
           showToast(
             res.status === "live"
@@ -917,6 +961,12 @@ export function EchoGrid({
     const params = new URLSearchParams(window.location.search);
     const code = initialReplayCode ?? params.get("r");
     const rivalParam = initialRivalHandle ?? params.get("rival");
+    const challengeParam = initialChallengeMode ?? params.get("challenge");
+    const resolvedChallengeMode: "rival" | "habit" = challengeParam === "habit" ? "habit" : "rival";
+    if (rivalParam) {
+      activeChallengeModeRef.current = resolvedChallengeMode;
+      setActiveChallengeMode(resolvedChallengeMode);
+    }
     const decoded = code ? decodeReplayCode(code) : null;
 
     const validRivalHandle = rivalParam ? normalizeLookupHandle(rivalParam) : null;
@@ -983,7 +1033,7 @@ export function EchoGrid({
       }
     } else if (validRivalHandle && !rivalDeepLinkHandledRef.current) {
       rivalDeepLinkHandledRef.current = true;
-      void launchPendingRivalIfAny(validRivalHandle, loadedProgress);
+      void launchPendingRivalIfAny(validRivalHandle, loadedProgress, resolvedChallengeMode);
     } else {
       const resumed = loadActiveRun("flow", loadedPrefs.difficulty);
       if (resumed) {
@@ -1035,6 +1085,7 @@ export function EchoGrid({
       window.removeEventListener("beforeinstallprompt", onBeforeInstall);
     };
   }, [
+    initialChallengeMode,
     initialReplayCode,
     initialRivalHandle,
     launchPendingRivalIfAny,
@@ -1343,6 +1394,10 @@ export function EchoGrid({
               handle: activeProgress.profile.handle,
               clientId: activeProgress.clientId,
               tokenHash,
+              claimedScore: finishedGame.score,
+              claimedSignals: finishedGame.signalsCollected,
+              claimedTurns: finishedGame.turn,
+              claimedPeakFlow: finishedGame.peakFlow,
               ...(activeProgress.profile.playerId
                 ? { playerId: activeProgress.profile.playerId }
                 : {}),
@@ -1366,6 +1421,10 @@ export function EchoGrid({
               moves: finishedGame.moves,
               difficulty: finishedGame.difficulty,
               brainSnapshot: finishedGame.playerBrainSnapshot,
+              claimedScore: finishedGame.score,
+              claimedSignals: finishedGame.signalsCollected,
+              claimedTurns: finishedGame.turn,
+              claimedPeakFlow: finishedGame.peakFlow,
             },
           });
           if (res.accepted) {
@@ -1386,6 +1445,12 @@ export function EchoGrid({
               moves: finishedGame.moves,
               playerBrainSnapshot: finishedGame.playerBrainSnapshot,
               rival: finishedGame.rival,
+              challengeMode: activeChallengeModeRef.current,
+              claimedTargetScore: finishedGame.rival.targetScore,
+              claimedScore: finishedGame.score,
+              claimedSignals: finishedGame.signalsCollected,
+              claimedTurns: finishedGame.turn,
+              claimedWon: finishedGame.score >= finishedGame.rival.targetScore,
             },
           });
           if (res.accepted) {
@@ -1992,6 +2057,14 @@ export function EchoGrid({
     [getPublicAppBaseUrl],
   );
 
+  const buildHabitChallengeUrl = useCallback(
+    (handle: string): string => {
+      const base = getPublicAppBaseUrl();
+      return `${base}?rival=${encodeURIComponent(handle)}&challenge=habit`;
+    },
+    [getPublicAppBaseUrl],
+  );
+
   const copyText = async (text: string): Promise<boolean> => {
     try {
       if (navigator.share && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent)) {
@@ -2365,9 +2438,17 @@ export function EchoGrid({
                 <div className="rival-bar-title">
                   <Swords size={12} />
                   vs @{displayedGame.rival.handle}&apos;s Ghost
+                  {activeChallengeMode === "habit" && (
+                    <span className="habit-duel-chip" data-testid="hud-habit-duel-badge">
+                      HABIT DUEL
+                    </span>
+                  )}
                   <span className="ghost-lv-pill sm">
                     {ARCHETYPE_META[displayedGame.rival.archetype]?.shortName ?? "Rival"}
                   </span>
+                </div>
+                <div className="rival-bar-habit" data-testid="rival-bar-habit">
+                  {deriveFriendHabitSummary(displayedGame.rival.brain)}
                 </div>
                 <div className="rival-progress-track">
                   <span style={{ width: `${rivalProgressPct}%` }} />
@@ -2934,7 +3015,11 @@ export function EchoGrid({
               data: { syncCodeHash, newClientId, newTokenHash },
             });
             if (!res.ok || !res.profile) {
-              return { ok: false, error: res.error ?? "No profile matched that Sync Code." };
+              return {
+                ok: false,
+                ...(res.code ? { code: res.code } : {}),
+                error: res.error ?? "No profile matched that Sync Code.",
+              };
             }
             const restored = applyOnlineProfileToProgress(progress, res.profile, {
               clientId: newClientId,
@@ -2985,8 +3070,51 @@ export function EchoGrid({
           telemetry={telemetry}
           onClearTelemetry={() => setTelemetry(clearPlaytestTelemetry())}
           onToggleAdvanced={() => updatePrefs({ showAdvanced: !prefs.showAdvanced })}
-          onChallengeGhost={startRivalChallenge}
+          onChallengeGhost={(target) => startRivalChallenge(target, "rival")}
+          onChallengeHabit={(target) => startRivalChallenge(target, "habit")}
           onShareGhostLink={(handle) => copyText(buildRivalInviteUrl(handle))}
+          onShareHabitLink={(handle) => copyText(buildHabitChallengeUrl(handle))}
+          onRotateSyncCode={async () => {
+            const newSyncCode = generateSyncCode();
+            const rotated: PlayerProgress = {
+              ...progress,
+              profile: {
+                ...progress.profile,
+                syncCode: newSyncCode,
+              },
+            };
+            if (!rotated.profile.created) {
+              saveProgress(rotated);
+              setProgress(rotated);
+              setInspectedProfile(buildLocalSelfAsOnlineProfile(rotated));
+              showToast("Local Sync Code rotated (offline mode).");
+              return { ok: true, localOnly: true };
+            }
+            const res = await syncProfileToSupabase(
+              rotated,
+              {
+                handle: rotated.profile.handle,
+                avatarGlyph: rotated.profile.avatarGlyph,
+                avatarHue: rotated.profile.avatarHue,
+                bio: rotated.profile.bio,
+              },
+              { requireLiveSync: true },
+            );
+            if (!res.ok || !res.updatedProgress) {
+              const errMsg =
+                res.error ??
+                "Offline: couldn't reach server to rotate Sync Code. Your previous code remains active.";
+              showToast(errMsg);
+              return { ok: false, error: errMsg };
+            }
+            setInspectedProfile(buildLocalSelfAsOnlineProfile(res.updatedProgress));
+            if (res.status === "live") {
+              showToast("Sync Code rotated — old code is no longer valid.");
+              return { ok: true, localOnly: false };
+            }
+            showToast("Local Sync Code rotated (offline mode).");
+            return { ok: true, localOnly: true };
+          }}
           onEditProfile={() => {
             setInspectedProfile(null);
             setProfileSetupMode("edit");
@@ -3035,7 +3163,9 @@ export function EchoGrid({
             setOnlineHubTab(null);
             setInspectedProfile(player);
           }}
-          onChallengePlayer={startRivalChallenge}
+          onChallengePlayer={(target) => startRivalChallenge(target, "rival")}
+          onChallengeHabit={(target) => startRivalChallenge(target, "habit")}
+          onShareHabitLink={(handle) => copyText(buildHabitChallengeUrl(handle))}
           onWatchAdaptiveRun={watchAdaptiveEntry}
           onWatchDailyEntry={watchDailyEntry}
           onRaceDailyEntry={raceDailyEntry}
@@ -3131,6 +3261,7 @@ export function EchoGrid({
           secretNotices={summaryMeta.secretNotices ?? []}
           insight={summaryMeta.insight ?? null}
           isAdvancedUnlocked={advancedUnlocked}
+          challengeMode={activeChallengeMode}
           isDailyCounted={summaryMeta.dailyCounted ?? true}
           {...(game.mode === "daily"
             ? {

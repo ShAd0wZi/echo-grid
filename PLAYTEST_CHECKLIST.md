@@ -14,7 +14,7 @@
 | **Fun and balance** | Testers start another run without being asked | `PENDING` |
 | **Learning ghost** | It guesses people's moves well above chance, and they notice | `PENDING` |
 | **Look and clarity** | Nobody has to ask what something on screen means | `PENDING` |
-| **Code and tests** | All builds pass and balance checks run on every change | `IN PROGRESS` |
+| **Code and tests** | All builds pass and balance checks run on every change | `TECH PASS` *(Phases 0–5 automated)* |
 | **Online** | No score is saved unless a server has replayed it | `PENDING` |
 
 ---
@@ -84,10 +84,11 @@
 ---
 
 ## Phase 5 — Online Security & Launch Readiness
-- **Engineering Gate:** `UNLOCKED (In Progress)`
+- **Engineering Gate:** `TECH PASS` (`RULES_VERSION = 4`)
 - **Human Gate:** `PENDING`
 - **Done When (Roadmap):** *A faked score is rejected in a test, and a stranger can install and play.*
 - **Human Playtest & Launch Checks:**
+  - [ ] Live mobile browser visual check (`390x844` & `360x800`): verify Habit Duel cards, Sync Code rotation/restore UI, and offline `sw.js` reload cleanly *(deferred from automated browser check per user directive)*.
   - [ ] Apply Phase 5 SQL migrations and deploy the Deno replay-verifier Supabase Edge Function to production Supabase (see manual deploy steps in `ROADMAP_STATUS.md`).
   - [ ] Smoke-test live production submission (legitimate run accepted; tampered score rejected; rate-limited sync code restore works).
   - [ ] Test friend habit-ghost challenge end-to-end between two separate devices/accounts.

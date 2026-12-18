@@ -91,13 +91,14 @@ if (fs.existsSync(stylesPath)) {
   fs.writeFileSync(stylesPath, styles);
 }
 
-// 2. Patch android/app/build.gradle with monotonic versionCode/versionName + release signing config
+// 2. Patch android/app/build.gradle with monotonic versionCode/versionName + release signing & AAB config
 const buildGradlePath = path.join(appDir, "build.gradle");
 let gradle = fs.readFileSync(buildGradlePath, "utf8");
 
-const runNumber = Number.parseInt(process.env.GITHUB_RUN_NUMBER ?? "1", 10);
-const versionCode = Number.isFinite(runNumber) && runNumber > 0 ? runNumber : 1;
-const versionName = `2.0.${versionCode}`;
+const rawCode = process.env.ANDROID_VERSION_CODE ?? process.env.GITHUB_RUN_NUMBER ?? "1";
+const parsedCode = Number.parseInt(rawCode, 10);
+const versionCode = Number.isFinite(parsedCode) && parsedCode > 0 ? parsedCode : 1;
+const versionName = process.env.ANDROID_VERSION_NAME?.trim() || `2.0.${versionCode}`;
 
 gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${versionCode}`);
 gradle = gradle.replace(/versionName\s+"[^"]*"/, `versionName "${versionName}"`);
@@ -107,7 +108,7 @@ const signingBlock = `    signingConfigs {
             def storePath = System.getenv("RELEASE_STORE_FILE")
             if (storePath) {
                 storeFile file(storePath)
-                storeType "PKCS12"
+                storeType System.getenv("RELEASE_STORE_TYPE") ?: "PKCS12"
                 storePassword System.getenv("RELEASE_STORE_PASSWORD")
                 keyAlias System.getenv("RELEASE_KEY_ALIAS")
                 keyPassword System.getenv("RELEASE_KEY_PASSWORD")
@@ -115,6 +116,17 @@ const signingBlock = `    signingConfigs {
                 enableV2Signing true
                 enableV3Signing true
             }
+        }
+    }
+    bundle {
+        language {
+            enableSplit = false
+        }
+        density {
+            enableSplit = true
+        }
+        abi {
+            enableSplit = true
         }
     }
     buildTypes {`;

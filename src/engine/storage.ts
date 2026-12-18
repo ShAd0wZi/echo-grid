@@ -338,54 +338,89 @@ const DEFAULT_PREFS: Preferences = {
   handle: "",
 };
 
+const SYNC_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+function cryptoRandomBytes(bytesLen: number): Uint8Array {
+  const cryptoApi = globalThis.crypto;
+  if (!cryptoApi || typeof cryptoApi.getRandomValues !== "function") {
+    throw new Error(
+      "Cryptographically secure random generator (crypto.getRandomValues) is unavailable.",
+    );
+  }
+  const buf = new Uint8Array(bytesLen);
+  cryptoApi.getRandomValues(buf);
+  return buf;
+}
+
 function randomHex(bytesLen: number): string {
-  try {
-    if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
-      const buf = new Uint8Array(bytesLen);
-      crypto.getRandomValues(buf);
-      return Array.from(buf)
-        .map((b) => b.toString(16).padStart(2, "0"))
-        .join("");
-    }
-  } catch {
-    // fallback below
-  }
-  let out = "";
-  for (let i = 0; i < bytesLen * 2; i++) {
-    out += Math.floor(Math.random() * 16).toString(16);
-  }
-  return out;
+  const buf = cryptoRandomBytes(bytesLen);
+  return Array.from(buf)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
 }
 
 export function createClientId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID().replace(/-/g, "").slice(0, 20);
+  const cryptoApi = globalThis.crypto;
+  if (cryptoApi && typeof cryptoApi.randomUUID === "function") {
+    return cryptoApi.randomUUID().replace(/-/g, "").slice(0, 20);
   }
-  return `echo${Date.now().toString(36)}${randomHex(6)}`;
+  return `echo${randomHex(8)}`;
 }
 
 export function createAuthToken(): string {
   return randomHex(24);
 }
 
-export function generateSyncCode(): string {
-  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  let part = "";
-  for (let i = 0; i < 6; i++) {
-    part += alphabet[Math.floor(Math.random() * alphabet.length)] ?? "X";
+function randomAlphabetChar(alphabet: string): string {
+  const limit = 256 - (256 % alphabet.length);
+  while (true) {
+    const byte = cryptoRandomBytes(1)[0] ?? 255;
+    if (byte < limit) {
+      return alphabet[byte % alphabet.length]!;
+    }
   }
-  return `ECHO-${part}`;
+}
+
+export function generateSyncCode(): string {
+  const groups: string[] = [];
+  for (let g = 0; g < 4; g++) {
+    let chunk = "";
+    for (let i = 0; i < 4; i++) {
+      chunk += randomAlphabetChar(SYNC_CODE_ALPHABET);
+    }
+    groups.push(chunk);
+  }
+  return `ECHO-${groups.join("-")}`;
 }
 
 export function normalizeSyncCode(raw: string): string {
   const cleaned = raw.toUpperCase().replace(/[^A-Z0-9]/g, "");
-  if (cleaned.startsWith("ECHO") && cleaned.length >= 10) {
-    return `ECHO-${cleaned.slice(4, 10)}`;
+  const body = cleaned.startsWith("ECHO") ? cleaned.slice(4) : cleaned;
+  if (body.length === 16) {
+    return `ECHO-${body.slice(0, 4)}-${body.slice(4, 8)}-${body.slice(8, 12)}-${body.slice(12, 16)}`;
   }
-  if (cleaned.length === 6) {
-    return `ECHO-${cleaned}`;
+  if (body.length === 20) {
+    return `ECHO-${body.slice(0, 4)}-${body.slice(4, 8)}-${body.slice(8, 12)}-${body.slice(12, 16)}-${body.slice(16, 20)}`;
+  }
+  if (body.length === 6) {
+    return `ECHO-${body}`;
   }
   return raw.trim().toUpperCase();
+}
+
+export function isLegacySyncCode(code: string): boolean {
+  const normalized = normalizeSyncCode(code);
+  const cleaned = normalized.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const body = cleaned.startsWith("ECHO") ? cleaned.slice(4) : cleaned;
+  return body.length > 0 && body.length < 16;
+}
+
+export function isValidSyncCodeFormat(code: string): boolean {
+  const normalized = normalizeSyncCode(code);
+  return (
+    /^ECHO-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}(?:-[A-Z0-9]{4})?$/.test(normalized) ||
+    /^ECHO-[A-Z0-9]{6}$/.test(normalized)
+  );
 }
 
 function defaultProfile(clientId: string): LocalProfile {
@@ -533,12 +568,16 @@ export function loadProgress(): PlayerProgress {
 
   const clientId = stored.clientId || base.clientId;
   const storedProfile = stored.profile;
+  const storedSyncCode = storedProfile?.syncCode;
+  const upgradedUnsyncedCode =
+    !storedSyncCode ||
+    (!storedProfile?.created && !storedProfile?.onlineSynced && isLegacySyncCode(storedSyncCode));
   const rawProfile: LocalProfile = {
     ...defaultProfile(clientId),
     ...storedProfile,
     clientId,
     authToken: storedProfile?.authToken || createAuthToken(),
-    syncCode: storedProfile?.syncCode || generateSyncCode(),
+    syncCode: upgradedUnsyncedCode ? generateSyncCode() : storedSyncCode,
   };
 
   const validThemes = new Set(THEMES.map((t) => t.id));

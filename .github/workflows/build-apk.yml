@@ -1,4 +1,4 @@
-name: Build Signed Android APK
+name: Build Google Play Android App Bundle (.aab) & Signed APK
 
 on:
   push:
@@ -16,8 +16,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-apk:
-    name: Build & Sign Echo Grid APK
+  build-android:
+    name: Build & Sign Echo Grid AAB + APK
     runs-on: ubuntu-latest
 
     steps:
@@ -94,46 +94,75 @@ jobs:
             echo "RELEASE_KEY_PASSWORD=$EPHEMERAL_PASS" >> "$GITHUB_ENV"
           fi
 
-      - name: Build signed release APK
+      - name: Build signed Google Play App Bundle (.aab) and release APK
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+          ./gradlew bundleRelease assembleRelease --no-daemon
 
-      - name: Verify APK signature and collect checksums
+      - name: Verify AAB & APK signatures and collect checksums
         id: verify
         run: |
           VERSION_NAME="2.0.${GITHUB_RUN_NUMBER}"
+          AAB_SOURCE="android/app/build/outputs/bundle/release/app-release.aab"
           APK_SOURCE="android/app/build/outputs/apk/release/app-release.apk"
-          mkdir -p apk-out
-          APK_VERSIONED="apk-out/echo-grid-v${VERSION_NAME}.apk"
-          APK_LATEST="apk-out/echo-grid-latest.apk"
+          test -f "$AAB_SOURCE"
+          test -f "$APK_SOURCE"
+
+          mkdir -p android-out
+          AAB_VERSIONED="android-out/echo-grid-v${VERSION_NAME}.aab"
+          AAB_LATEST="android-out/echo-grid-latest.aab"
+          APK_VERSIONED="android-out/echo-grid-v${VERSION_NAME}.apk"
+          APK_LATEST="android-out/echo-grid-latest.apk"
+
+          cp "$AAB_SOURCE" "$AAB_VERSIONED"
+          cp "$AAB_SOURCE" "$AAB_LATEST"
           cp "$APK_SOURCE" "$APK_VERSIONED"
           cp "$APK_SOURCE" "$APK_LATEST"
+
+          jarsigner -verify -verbose -certs "$AAB_VERSIONED"
 
           BUILD_TOOLS_DIR=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/"* | sort -V | tail -n 1)
           echo "Using build-tools: $BUILD_TOOLS_DIR"
           "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$APK_VERSIONED"
 
           CERT_SHA256=$("$BUILD_TOOLS_DIR/apksigner" verify --print-certs "$APK_VERSIONED" | grep -i "SHA-256 digest" | head -n 1 | awk '{print $NF}')
+          AAB_SHA256=$(sha256sum "$AAB_VERSIONED" | awk '{print $1}')
           APK_SHA256=$(sha256sum "$APK_VERSIONED" | awk '{print $1}')
-          echo "$APK_SHA256  echo-grid-v${VERSION_NAME}.apk" > apk-out/echo-grid-latest.apk.sha256
+          echo "$AAB_SHA256  echo-grid-v${VERSION_NAME}.aab" > android-out/echo-grid-latest.aab.sha256
+          echo "$APK_SHA256  echo-grid-v${VERSION_NAME}.apk" > android-out/echo-grid-latest.apk.sha256
 
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "aab_versioned=${AAB_VERSIONED}" >> "$GITHUB_OUTPUT"
+          echo "aab_latest=${AAB_LATEST}" >> "$GITHUB_OUTPUT"
+          echo "aab_sha256=${AAB_SHA256}" >> "$GITHUB_OUTPUT"
           echo "apk_versioned=${APK_VERSIONED}" >> "$GITHUB_OUTPUT"
           echo "apk_latest=${APK_LATEST}" >> "$GITHUB_OUTPUT"
           echo "apk_sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
           echo "cert_sha256=${CERT_SHA256}" >> "$GITHUB_OUTPUT"
 
           {
-            echo "## Echo Grid v${VERSION_NAME} — Signed Android APK"
+            echo "## Echo Grid v${VERSION_NAME} — Google Play AAB & Signed APK"
             echo ""
             echo "- **Signing mode:** \`${SIGNING_MODE}\`"
             echo "- **Package ID:** \`app.echogrid.game\`"
             echo "- **Signing Cert SHA-256:** \`${CERT_SHA256}\`"
-            echo "- **APK SHA-256:** \`${APK_SHA256}\`"
+            echo "- **Play Store AAB SHA-256:** \`${AAB_SHA256}\`"
+            echo "- **Sideload APK SHA-256:** \`${APK_SHA256}\`"
             echo "- **Commit:** \`${GITHUB_SHA}\`"
+            if [ "${SIGNING_MODE}" != "permanent" ]; then
+              echo "- **Play Console Warning:** Ephemeral signing key used. Set \`ANDROID_KEYSTORE_BASE64\`, \`ANDROID_KEYSTORE_PASSWORD\`, \`ANDROID_KEY_ALIAS\`, and \`ANDROID_KEY_PASSWORD\` before uploading \`.aab\` to Google Play Console."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Google Play AAB as primary GitHub Actions artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: echo-grid-play-aab-v${{ steps.verify.outputs.version_name }}
+          path: |
+            ${{ steps.verify.outputs.aab_versioned }}
+            android-out/echo-grid-latest.aab.sha256
+          retention-days: 30
 
       - name: Upload signed APK as GitHub Actions artifact
         uses: actions/upload-artifact@v4
@@ -141,39 +170,45 @@ jobs:
           name: echo-grid-apk-v${{ steps.verify.outputs.version_name }}
           path: |
             ${{ steps.verify.outputs.apk_versioned }}
-            apk-out/echo-grid-latest.apk.sha256
+            android-out/echo-grid-latest.apk.sha256
           retention-days: 30
 
-      - name: Publish rolling Latest APK GitHub Release
+      - name: Publish rolling Latest Android GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VERSION_NAME="${{ steps.verify.outputs.version_name }}"
           {
-            echo "Signed standalone offline Android APK for **Echo Grid v${VERSION_NAME}** (built automatically from \`${GITHUB_SHA:0:7}\`)."
+            echo "Signed Google Play App Bundle (\`.aab\`) and standalone Android APK for **Echo Grid v${VERSION_NAME}** (built automatically from \`${GITHUB_SHA:0:7}\`)."
             echo ""
             echo "- **Package ID:** \`app.echogrid.game\`"
-            echo "- **Signature:** Verified APK Signature Scheme v1/v2/v3 (\`${SIGNING_MODE}\`)"
+            echo "- **Signature:** Verified JAR/APK Signature (\`${SIGNING_MODE}\`)"
             echo "- **Signing Certificate SHA-256:** \`${{ steps.verify.outputs.cert_sha256 }}\`"
+            echo "- **Play Store AAB SHA-256:** \`${{ steps.verify.outputs.aab_sha256 }}\`"
             echo "- **APK SHA-256:** \`${{ steps.verify.outputs.apk_sha256 }}\`"
             echo ""
-            echo "Download **\`echo-grid-latest.apk\`** below and install directly on Android."
-          } > apk-out/release-notes.md
+            echo "- Use **\`echo-grid-latest.aab\`** for Google Play Console uploads."
+            echo "- Use **\`echo-grid-latest.apk\`** for direct Android sideloading."
+          } > android-out/release-notes.md
 
           if gh release view latest-apk >/dev/null 2>&1; then
             gh release edit latest-apk \
-              --title "Echo Grid — Latest Signed APK (v${VERSION_NAME})" \
-              --notes-file apk-out/release-notes.md \
+              --title "Echo Grid — Latest Android AAB & APK (v${VERSION_NAME})" \
+              --notes-file android-out/release-notes.md \
               --target "${GITHUB_SHA}"
             gh release upload latest-apk \
+              "${{ steps.verify.outputs.aab_latest }}" \
+              android-out/echo-grid-latest.aab.sha256 \
               "${{ steps.verify.outputs.apk_latest }}" \
-              apk-out/echo-grid-latest.apk.sha256 \
+              android-out/echo-grid-latest.apk.sha256 \
               --clobber
           else
             gh release create latest-apk \
+              "${{ steps.verify.outputs.aab_latest }}" \
+              android-out/echo-grid-latest.aab.sha256 \
               "${{ steps.verify.outputs.apk_latest }}" \
-              apk-out/echo-grid-latest.apk.sha256 \
-              --title "Echo Grid — Latest Signed APK (v${VERSION_NAME})" \
-              --notes-file apk-out/release-notes.md \
+              android-out/echo-grid-latest.apk.sha256 \
+              --title "Echo Grid — Latest Android AAB & APK (v${VERSION_NAME})" \
+              --notes-file android-out/release-notes.md \
               --target "${GITHUB_SHA}"
           fi

@@ -1,0 +1,65 @@
+name: Build & Deploy itch.io HTML5 Web Bundle
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: itch-deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-itch:
+    name: Build & Package Echo Grid HTML5 (itch.io)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Run unit, UI, and security verification tests
+        run: bun --bun run test
+
+      - name: Build relative-path itch.io HTML5 zip bundle
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          bun --bun run build:itch
+          test -f dist-itch/index.html
+          test -f dist-itch/echo-grid-itch-web.zip
+          unzip -t dist-itch/echo-grid-itch-web.zip
+
+      - name: Upload itch.io HTML5 bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: echo-grid-itch-web
+          path: dist-itch/echo-grid-itch-web.zip
+          retention-days: 30
+
+      - name: Push HTML5 bundle to itch.io via Butler (optional)
+        if: ${{ secrets.ITCHIO_API_KEY != '' && secrets.ITCHIO_TARGET != '' }}
+        env:
+          BUTLER_API_KEY: ${{ secrets.ITCHIO_API_KEY }}
+          ITCHIO_TARGET: ${{ secrets.ITCHIO_TARGET }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/butler.zip" "https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default"
+          unzip -q "$RUNNER_TEMP/butler.zip" -d "$RUNNER_TEMP/butler"
+          chmod +x "$RUNNER_TEMP/butler/butler"
+          "$RUNNER_TEMP/butler/butler" push dist-itch/echo-grid-itch-web.zip "${ITCHIO_TARGET}:html5" --userversion "${GITHUB_REF_NAME:-dev}-${GITHUB_RUN_NUMBER}"

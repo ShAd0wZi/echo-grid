@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createGame, RULES_VERSION, step } from "./echoGrid";
 import { createDefaultBrain } from "./playerModel";
@@ -5,13 +7,17 @@ import {
   applyOnlineProfileToProgress,
   buildPlaytestTelemetryExport,
   clearPlaytestTelemetry,
+  generateSyncCode,
   getCosmeticCatalog,
   hasCompletedDailyToday,
   incrementPlaytestReplayClicks,
   isAdvancedUnlocked,
+  isLegacySyncCode,
+  isValidSyncCodeFormat,
   loadPlaytestTelemetry,
   loadPreferences,
   loadProgress,
+  normalizeSyncCode,
   recordPlaytestRun,
   recordRunProgress,
   sanitizeUnlockedTheme,
@@ -449,5 +455,32 @@ describe("Storage Versioning (Rules v4 Reset), Phase 4 Unlocks, Daily Lock & Tel
     const cleared = clearPlaytestTelemetry();
     expect(cleared).toEqual({ rulesVersion: RULES_VERSION, replayClicks: 0, runs: [] });
     expect(loadPlaytestTelemetry().runs).toEqual([]);
+  });
+
+  it("generates cryptographically random 16-char sync codes (zero Math.random) and normalizes legacy/modern codes", () => {
+    const storageSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/engine/storage.ts"),
+      "utf8",
+    );
+    expect(storageSrc).not.toMatch(/\bMath\.random\b/);
+    expect(storageSrc).toContain("cryptoApi.getRandomValues");
+
+    const samples = new Set<string>();
+    for (let i = 0; i < 20; i++) {
+      const code = generateSyncCode();
+      expect(code).toMatch(
+        /^ECHO-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/,
+      );
+      expect(isLegacySyncCode(code)).toBe(false);
+      expect(isValidSyncCodeFormat(code)).toBe(true);
+      samples.add(code);
+    }
+    expect(samples.size).toBe(20);
+
+    expect(normalizeSyncCode("echo abcd efgh jklm npqr")).toBe("ECHO-ABCD-EFGH-JKLM-NPQR");
+    expect(normalizeSyncCode("echo7k9m2p")).toBe("ECHO-7K9M2P");
+    expect(isLegacySyncCode("ECHO-7K9M2P")).toBe(true);
+    expect(isValidSyncCodeFormat("ECHO-7K9M2P")).toBe(true);
+    expect(isValidSyncCodeFormat("ECHO-12")).toBe(false);
   });
 });

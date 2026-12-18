@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createGame, dailySeed, RULES_VERSION, step, type Action } from "../engine/echoGrid";
+import {
+  createGame,
+  dailySeed,
+  DEFAULT_MUTATORS,
+  RULES_VERSION,
+  step,
+  type Action,
+} from "../engine/echoGrid";
 import { createDefaultBrain } from "../engine/playerModel";
 import {
   escapePostgrestLikePattern,
@@ -8,9 +15,58 @@ import {
   fetchOnlinePlayers,
   normalizeLookupHandle,
   queryOnlineDailyLeaderboard,
+  restoreOnlineProfile,
   submitVerifiedAdaptiveRun,
+  submitVerifiedRivalChallenge,
   verifyAndSubmitOnlineDailyRun,
 } from "./onlineService";
+
+function playFatalRun(
+  seed: string,
+  mode: "daily" | "flow" | "rival",
+  difficulty: "easy" | "medium" | "hard" = "medium",
+  options?: Parameters<typeof createGame>[4],
+) {
+  let state = createGame(seed, mode, DEFAULT_MUTATORS, difficulty, options);
+  for (const act of ["U", "R", "D", "L"] as Action[]) {
+    if (state.status !== "playing") break;
+    const next = step(state, act);
+    if (next !== state) state = next;
+  }
+  for (let i = 0; i < 200 && state.status === "playing"; i++) {
+    if (state.echoes.length > 0) {
+      let chosen = step(state, "P");
+      const target = state.echoes[0]!.position;
+      let bestDist = Math.abs(chosen.player.x - target.x) + Math.abs(chosen.player.y - target.y);
+      if (chosen.status !== "dead") {
+        for (const act of ["U", "D", "L", "R"] as Action[]) {
+          const cand = step(state, act);
+          if (cand === state) continue;
+          if (cand.status === "dead") {
+            chosen = cand;
+            break;
+          }
+          if (cand.shields < state.shields) {
+            chosen = cand;
+            bestDist = -1;
+            continue;
+          }
+          const candTarget = cand.echoes[0]?.position ?? target;
+          const d = Math.abs(cand.player.x - candTarget.x) + Math.abs(cand.player.y - candTarget.y);
+          if (d < bestDist) {
+            chosen = cand;
+            bestDist = d;
+          }
+        }
+      }
+      state = chosen;
+    } else {
+      state = step(state, "P");
+    }
+  }
+  expect(state.status).toBe("dead");
+  return state;
+}
 
 function makePlayerRow(handle: string, id = `player-${handle.toLowerCase()}`) {
   return {
@@ -426,9 +482,9 @@ describe("Leaderboard Rules v3 Version Isolation & Legacy DB Compatibility", () 
     expect(daily.topRuns.map((r) => r.handle)).toEqual(["ValidV3Daily"]);
   });
 
-  it("zeros best scores on player profiles from older best_rules_version and falls back on legacy RPCs", async () => {
-    const rpcCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
-    let rpcCallCount = 0;
+  it("zeros best scores on player profiles from older best_rules_version and routes submissions through /functions/v1/verify-run", async () => {
+    const edgeCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const directRpcCalls: string[] = [];
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -445,20 +501,23 @@ describe("Leaderboard Rules v3 Version Isolation & Legacy DB Compatibility", () 
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
-      if (url.includes("/rest/v1/rpc/")) {
+      if (url.includes("/functions/v1/verify-run")) {
         const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
-        rpcCalls.push({ url, body });
-        rpcCallCount += 1;
-        if (rpcCallCount === 1) {
-          return new Response(
-            JSON.stringify({
-              code: "PGRST202",
-              message:
-                "Could not find the function public.submit_adaptive_run_rpc(..., p_rules_version)",
-            }),
-            { status: 404 },
-          );
-        }
+        edgeCalls.push({ url, body });
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            accepted: true,
+            rulesVersion: RULES_VERSION,
+            verifiedScore: body["claimedScore"] ?? 0,
+            verifiedSignals: body["claimedSignals"] ?? 0,
+            verifiedTurns: body["claimedTurns"] ?? 1,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/rest/v1/rpc/")) {
+        directRpcCalls.push(url);
         return new Response("true", { status: 200 });
       }
       return new Response("[]", { status: 200 });
@@ -471,36 +530,190 @@ describe("Leaderboard Rules v3 Version Isolation & Legacy DB Compatibility", () 
     expect(oldP?.bestDailyScore).toBe(0);
     expect(newP?.bestAdaptiveScore).toBe(900);
 
-    let flow = createGame("flow-medium-r2-test", "flow", undefined, "medium", {
+    const flow = playFatalRun("flow-medium-r4-test", "flow", "medium", {
       playerBrain: createDefaultBrain(),
     });
-    flow = step(flow, "U");
     const submitRes = await submitVerifiedAdaptiveRun({
       clientId: "client-123456",
-      tokenHash: "0123456789abcdef0123456789abcdef",
+      tokenHash: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       seed: flow.seed,
       moves: flow.moves,
       difficulty: "medium",
       brainSnapshot: flow.playerBrainSnapshot,
     });
     expect(submitRes.accepted).toBe(true);
-    expect(rpcCalls).toHaveLength(2);
-    expect(rpcCalls[0]?.body["p_rules_version"]).toBe(RULES_VERSION);
-    expect(rpcCalls[1]?.body["p_rules_version"]).toBeUndefined();
+    expect(edgeCalls).toHaveLength(1);
+    expect(edgeCalls[0]?.body["action"]).toBe("adaptive");
+    expect(edgeCalls[0]?.body["rulesVersion"]).toBe(RULES_VERSION);
 
-    // Daily RPC also sends p_rules_version and rejects duplicate same-day submissions
-    const dailyGame = step(createGame(dailySeed(), "daily"), "U");
-    await verifyAndSubmitOnlineDailyRun({
+    // Daily submission also routes through /functions/v1/verify-run
+    const dailyGame = playFatalRun(dailySeed(), "daily", "medium");
+    const dailyRes = await verifyAndSubmitOnlineDailyRun({
       seed: dailyGame.seed,
       moves: dailyGame.moves,
       clientId: "client-123456",
-      tokenHash: "0123456789abcdef0123456789abcdef",
+      tokenHash: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
     });
-    expect(rpcCalls.at(-1)?.body["p_rules_version"]).toBe(RULES_VERSION);
+    expect(dailyRes.accepted).toBe(true);
+    expect(edgeCalls).toHaveLength(2);
+    expect(edgeCalls[1]?.body["action"]).toBe("daily");
+    expect(edgeCalls[1]?.body["rulesVersion"]).toBe(RULES_VERSION);
+    expect(directRpcCalls).toEqual([]);
+  });
+
+  it("never bypasses explicit Edge Function rejections (400/401/403/422/429) on runs or sync restore", async () => {
+    const directRpcCalls: string[] = [];
+    let nextStatus = 422;
+    let nextCode = "SCORE_MISMATCH";
+    let nextError = "Score mismatch";
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/rest/v1/rpc/")) {
+        directRpcCalls.push(url);
+        return new Response("true", { status: 200 });
+      }
+      if (url.includes("/functions/v1/verify-run")) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            accepted: false,
+            code: nextCode,
+            error: nextError,
+            reason: nextError,
+          }),
+          { status: nextStatus, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("[]", { status: 200 });
+    }) as typeof fetch;
+
+    const flow = playFatalRun("flow-medium-r4-reject", "flow", "medium", {
+      playerBrain: createDefaultBrain(),
+    });
+    const rejectedAdaptive = await submitVerifiedAdaptiveRun({
+      clientId: "client-123456",
+      tokenHash: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      seed: flow.seed,
+      moves: flow.moves,
+      difficulty: "medium",
+      brainSnapshot: flow.playerBrainSnapshot,
+      claimedScore: 999999,
+    });
+    expect(rejectedAdaptive.accepted).toBe(false);
+    expect(rejectedAdaptive.code).toBe("SCORE_MISMATCH");
+
+    nextStatus = 403;
+    nextCode = "UNAUTHORIZED_PROFILE";
+    nextError = "Invalid token";
+    const rival = playFatalRun("rival-reject-1", "rival", "medium", {
+      playerBrain: createDefaultBrain(),
+      rival: {
+        playerId: "def-1",
+        handle: "Maya",
+        avatarGlyph: "prism",
+        avatarHue: 346,
+        bio: "",
+        archetype: "dancer",
+        ghostLevel: 6,
+        bestScore: 300,
+        targetScore: 300,
+        ghostWins: 1,
+        ghostLosses: 0,
+        brain: createDefaultBrain(),
+      },
+    });
+    const rejectedRival = await submitVerifiedRivalChallenge({
+      clientId: "client-123456",
+      tokenHash: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      defenderId: "def-1",
+      seed: rival.seed,
+      moves: rival.moves,
+      playerBrainSnapshot: rival.playerBrainSnapshot,
+      rival: rival.rival!,
+      challengeMode: "habit",
+    });
+    expect(rejectedRival.accepted).toBe(false);
+    expect(rejectedRival.code).toBe("UNAUTHORIZED_PROFILE");
+
+    nextStatus = 429;
+    nextCode = "RATE_LIMITED";
+    nextError = "Rate limited";
+    const rateLimited = await restoreOnlineProfile({
+      syncCodeHash: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      newClientId: "new-client-123",
+      newTokenHash: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+    });
+    expect(rateLimited.ok).toBe(false);
+    expect(rateLimited.code).toBe("RATE_LIMITED");
+    expect(rateLimited.error).toMatch(/wait 15 minutes/i);
+
+    expect(directRpcCalls).toEqual([]);
+  });
+
+  it("rejects unfinished / 1-move live runs (status !== dead) for Daily, Adaptive, and Rival before calling Edge Function", async () => {
+    const edgeCalls: string[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/functions/v1/verify-run")) {
+        edgeCalls.push(url);
+      }
+      return new Response("[]", { status: 200 });
+    }) as typeof fetch;
+
+    const unfinishedDaily = await verifyAndSubmitOnlineDailyRun({
+      seed: dailySeed(),
+      moves: "U",
+      clientId: "client-123456",
+      tokenHash: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    });
+    expect(unfinishedDaily.accepted).toBe(false);
+    expect(unfinishedDaily.code).toBe("RUN_NOT_FINISHED");
+    expect(unfinishedDaily.reason).toMatch(/RUN_NOT_FINISHED/);
+
+    const unfinishedAdaptive = await submitVerifiedAdaptiveRun({
+      clientId: "client-123456",
+      tokenHash: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      seed: "flow-medium-r4-unfinished",
+      moves: "U",
+      difficulty: "medium",
+      brainSnapshot: createDefaultBrain(),
+    });
+    expect(unfinishedAdaptive.accepted).toBe(false);
+    expect(unfinishedAdaptive.code).toBe("RUN_NOT_FINISHED");
+    expect(unfinishedAdaptive.reason).toMatch(/RUN_NOT_FINISHED/);
+
+    const unfinishedRival = await submitVerifiedRivalChallenge({
+      clientId: "client-123456",
+      tokenHash: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      defenderId: "def-1",
+      seed: "rival-unfinished-1",
+      moves: "U",
+      playerBrainSnapshot: createDefaultBrain(),
+      rival: {
+        playerId: "def-1",
+        handle: "Maya",
+        avatarGlyph: "prism",
+        avatarHue: 346,
+        bio: "",
+        archetype: "dancer",
+        ghostLevel: 6,
+        bestScore: 300,
+        targetScore: 300,
+        ghostWins: 1,
+        ghostLosses: 0,
+        brain: createDefaultBrain(),
+      },
+    });
+    expect(unfinishedRival.accepted).toBe(false);
+    expect(unfinishedRival.code).toBe("RUN_NOT_FINISHED");
+    expect(unfinishedRival.reason).toMatch(/RUN_NOT_FINISHED/);
+
+    expect(edgeCalls).toEqual([]);
   });
 
   it("rejects duplicate same-day Daily submissions when player already has a counted run for that seed", async () => {
-    const g = step(createGame(dailySeed(), "daily"), "U");
+    const g = playFatalRun(dailySeed(), "daily", "medium");
     let rpcSubmitted = false;
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {

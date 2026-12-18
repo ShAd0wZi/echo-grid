@@ -23,8 +23,20 @@ export function resolveServiceWorkerPaths(href: string): {
   };
 }
 
+export function isEmbeddedIframe(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    // Sandboxed or cross-origin iframes (such as itch.io embeds) may block top access.
+    return true;
+  }
+}
+
 export async function registerOfflineApp(): Promise<void> {
-  if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
+  if (typeof window === "undefined") return;
+  const inIframe = isEmbeddedIframe();
+  if (inIframe || !("serviceWorker" in navigator)) return;
   const protocol = window.location.protocol;
   if ((protocol !== "http:" && protocol !== "https:") || isNativeCapacitorRuntime()) return;
 
@@ -41,7 +53,6 @@ export async function registerOfflineApp(): Promise<void> {
   );
   const blocked =
     !import.meta.env.PROD ||
-    window.self !== window.top ||
     preview ||
     blockedDomain ||
     new URLSearchParams(window.location.search).get("sw") === "off";

@@ -72,4 +72,19 @@ describe("App routing", () => {
     );
     expect(descEntry?.content).toContain(`${verifiedWithOpts.turns} turns`);
   });
+
+  it("generates Habit Duel metadata for ?rival=<handle>&challenge=habit links", async () => {
+    const headFn = IndexRoute.options.head;
+    expect(headFn).toBeDefined();
+    const headRes = await headFn!({
+      match: {
+        search: { rival: "Maya", challenge: "habit" },
+      } as Parameters<NonNullable<typeof headFn>>[0]["match"],
+    } as Parameters<NonNullable<typeof headFn>>[0]);
+
+    const titleEntry = headRes?.meta?.find(
+      (m): m is { title: string } => typeof m === "object" && m !== null && "title" in m,
+    );
+    expect(titleEntry?.title).toContain("Habit Duel vs @Maya's Ghost");
+  });
 });

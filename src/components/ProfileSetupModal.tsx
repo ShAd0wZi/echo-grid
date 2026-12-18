@@ -3,6 +3,7 @@ import { Check, Dices, KeyRound, Lock, Sparkles, UserCheck, X } from "lucide-rea
 import { AVATAR_GLYPHS, AVATAR_HUES, type AvatarGlyph } from "../engine/playerModel";
 import {
   COLOR_DEFINITIONS,
+  isValidSyncCodeFormat,
   normalizeSyncCode,
   SIGIL_DEFINITIONS,
   STARTER_COLORS,
@@ -42,7 +43,7 @@ type ProfileSetupModalProps = {
     avatarHue: number;
     bio: string;
   }) => Promise<{ ok: boolean; error?: string }>;
-  onRestoreSyncCode: (syncCode: string) => Promise<{ ok: boolean; error?: string }>;
+  onRestoreSyncCode: (syncCode: string) => Promise<{ ok: boolean; error?: string; code?: string }>;
   onSkipGuest?: () => void;
   onClose?: () => void;
 };
@@ -154,8 +155,8 @@ export function ProfileSetupModal({
   const handleSubmitRestore = async (e: React.FormEvent) => {
     e.preventDefault();
     const normalized = normalizeSyncCode(syncInput);
-    if (normalized.length < 8) {
-      setErrorMsg("Enter your full Sync Code (e.g. ECHO-7K9M2P).");
+    if (!isValidSyncCodeFormat(normalized)) {
+      setErrorMsg("Enter your full Sync Code (e.g. ECHO-XXXX-XXXX-XXXX-XXXX).");
       return;
     }
     setSubmitting(true);
@@ -163,7 +164,11 @@ export function ProfileSetupModal({
     try {
       const result = await onRestoreSyncCode(normalized);
       if (!result.ok) {
-        setErrorMsg(result.error ?? "No profile matched that Sync Code.");
+        if (result.code === "RATE_LIMITED" || result.error?.includes("RATE_LIMITED")) {
+          setErrorMsg("Too many sync restore attempts — please wait 15 minutes and try again.");
+        } else {
+          setErrorMsg(result.error ?? "No profile matched that Sync Code.");
+        }
       }
     } finally {
       setSubmitting(false);
@@ -464,8 +469,8 @@ export function ProfileSetupModal({
                 type="text"
                 autoComplete="off"
                 autoFocus
-                maxLength={14}
-                placeholder="ECHO-7K9M2P"
+                maxLength={28}
+                placeholder="ECHO-XXXX-XXXX-XXXX-XXXX"
                 className="handle-input mono-input"
                 value={syncInput}
                 onChange={(e) => setSyncInput(e.target.value.toUpperCase())}

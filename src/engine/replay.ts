@@ -113,20 +113,70 @@ const CODE_TO_MODE: Record<string, Mode> = {
   e: "echo",
 };
 
-function bytesToBase64Url(bytes: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i] ?? 0);
+const BASE64URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+function bytesToBase64UrlFallback(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i] ?? 0;
+    const b1 = i + 1 < bytes.length ? (bytes[i + 1] ?? 0) : 0;
+    const b2 = i + 2 < bytes.length ? (bytes[i + 2] ?? 0) : 0;
+    const triplet = (b0 << 16) | (b1 << 8) | b2;
+    out += BASE64URL_ALPHABET[(triplet >> 18) & 63] ?? "";
+    out += BASE64URL_ALPHABET[(triplet >> 12) & 63] ?? "";
+    if (i + 1 < bytes.length) out += BASE64URL_ALPHABET[(triplet >> 6) & 63] ?? "";
+    if (i + 2 < bytes.length) out += BASE64URL_ALPHABET[triplet & 63] ?? "";
   }
-  const b64 = typeof btoa === "function" ? btoa(binary) : Buffer.from(bytes).toString("base64");
-  return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return out;
+}
+
+function base64UrlToBytesFallback(input: string): Uint8Array | null {
+  const clean = input.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  if (clean.length % 4 === 1) return null;
+
+  const outLen = Math.floor((clean.length * 3) / 4);
+  const bytes = new Uint8Array(outLen);
+  let outIdx = 0;
+
+  for (let i = 0; i < clean.length; i += 4) {
+    const c0 = BASE64URL_ALPHABET.indexOf(clean[i] ?? "");
+    const c1 = BASE64URL_ALPHABET.indexOf(clean[i + 1] ?? "");
+    if (c0 < 0 || c1 < 0) return null;
+
+    const hasC2 = i + 2 < clean.length;
+    const hasC3 = i + 3 < clean.length;
+    const c2 = hasC2 ? BASE64URL_ALPHABET.indexOf(clean[i + 2] ?? "") : 0;
+    const c3 = hasC3 ? BASE64URL_ALPHABET.indexOf(clean[i + 3] ?? "") : 0;
+    if ((hasC2 && c2 < 0) || (hasC3 && c3 < 0)) return null;
+
+    bytes[outIdx++] = (c0 << 2) | (c1 >> 4);
+    if (hasC2 && outIdx < outLen) {
+      bytes[outIdx++] = ((c1 & 15) << 4) | (c2 >> 2);
+    }
+    if (hasC3 && outIdx < outLen) {
+      bytes[outIdx++] = ((c2 & 3) << 6) | c3;
+    }
+  }
+
+  return bytes;
+}
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  if (typeof btoa === "function") {
+    let binary = "";
+    for (let i = 0; i < bytes.length; i++) {
+      binary += String.fromCharCode(bytes[i] ?? 0);
+    }
+    return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  return bytesToBase64UrlFallback(bytes);
 }
 
 function base64UrlToBytes(input: string): Uint8Array | null {
   try {
-    const padded =
-      input.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (input.length % 4)) % 4);
     if (typeof atob === "function") {
+      const padded =
+        input.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (input.length % 4)) % 4);
       const binary = atob(padded);
       const bytes = new Uint8Array(binary.length);
       for (let i = 0; i < binary.length; i++) {
@@ -134,7 +184,7 @@ function base64UrlToBytes(input: string): Uint8Array | null {
       }
       return bytes;
     }
-    return new Uint8Array(Buffer.from(padded, "base64"));
+    return base64UrlToBytesFallback(input);
   } catch {
     return null;
   }

@@ -1515,6 +1515,64 @@ export function deriveLearnedHabitInsight(learner: LiveRunLearner): string {
   return "You open cautiously by Pulsing in place";
 }
 
+/**
+ * Derives a concise, human-readable habit summary from a player's long-term
+ * PlayerBrain for friend challenges and Online Arena cards.
+ */
+export function deriveFriendHabitSummary(brain: PlayerBrain): string {
+  const safe = sanitizeBrain(brain);
+  if (safe.runsAnalyzed <= 0) {
+    return "Fresh Ghost — calibrating opening habits";
+  }
+
+  if (safe.orbitBias >= 0.25) {
+    const pct = Math.round((0.5 + safe.orbitBias / 2) * 100);
+    return `Orbits clockwise around ghosts (${pct}%)`;
+  }
+  if (safe.orbitBias <= -0.25) {
+    const pct = Math.round((0.5 + Math.abs(safe.orbitBias) / 2) * 100);
+    return `Orbits counter-clockwise around ghosts (${pct}%)`;
+  }
+
+  if (safe.traits.patience >= 0.56 || safe.pulseRate >= 0.2) {
+    return "Stalls with Pulse to bait ghost overshoots";
+  }
+  if (safe.traits.risk >= 0.58 || safe.grazePer10 >= 2.6) {
+    return "Weaves razor-thin grazes inside danger zones";
+  }
+  if (safe.traits.centerBias <= 0.36) {
+    return "Hugs perimeter highways and corner lanes";
+  }
+  if (safe.traits.centerBias >= 0.68) {
+    return "Controls center lanes and cuts sharp diagonals";
+  }
+  if (safe.traits.aggression >= 0.65 && safe.parRate >= 0.6) {
+    return "Rushes straight toward gems under par";
+  }
+  if (safe.traits.unpredictability >= 0.65) {
+    return "Breaks rhythm and flips lanes unpredictably";
+  }
+
+  const dirLabels = [
+    "upward lanes",
+    "downward lanes",
+    "left-side cuts",
+    "right-side cuts",
+  ] as const;
+  let maxDirIdx = 0;
+  for (let i = 1; i < 4; i++) {
+    if ((safe.dirBias[i] ?? 0) > (safe.dirBias[maxDirIdx] ?? 0)) {
+      maxDirIdx = i;
+    }
+  }
+  if ((safe.dirBias[maxDirIdx] ?? 0.25) >= 0.34) {
+    const pct = Math.round((safe.dirBias[maxDirIdx] ?? 0.25) * 100);
+    return `Favors ${dirLabels[maxDirIdx]} (${pct}% of moves)`;
+  }
+
+  return ARCHETYPE_META[safe.archetype]?.tagline ?? "Adaptive grid movement across lanes";
+}
+
 export function generateRunInsight(run: RunTelemetry, brainAfter: PlayerBrain): RunInsight {
   const { learner } = run;
   const learnedHabit = deriveLearnedHabitInsight(learner);

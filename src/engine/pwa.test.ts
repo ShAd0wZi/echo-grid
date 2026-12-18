@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveServiceWorkerPaths } from "./pwa";
+import { isEmbeddedIframe, resolveServiceWorkerPaths } from "./pwa";
 
 describe("Offline PWA Service Worker Paths", () => {
   it("resolves relative ./sw.js registration and directory page URL on root and subpath deployments", () => {
@@ -32,5 +32,23 @@ describe("Offline PWA Service Worker Paths", () => {
       scope: "./",
       pageUrl: "https://shad0wzi.github.io/echo-grid/",
     });
+  });
+
+  it("treats blocked cross-origin/sandboxed window.top checks as embedded iframes safely", () => {
+    expect(isEmbeddedIframe()).toBe(false);
+    const originalTopDescriptor = Object.getOwnPropertyDescriptor(window, "top");
+    Object.defineProperty(window, "top", {
+      configurable: true,
+      get() {
+        throw new DOMException("Blocked a frame with origin", "SecurityError");
+      },
+    });
+    try {
+      expect(isEmbeddedIframe()).toBe(true);
+    } finally {
+      if (originalTopDescriptor) {
+        Object.defineProperty(window, "top", originalTopDescriptor);
+      }
+    }
   });
 });

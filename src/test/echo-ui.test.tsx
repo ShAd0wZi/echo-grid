@@ -143,7 +143,10 @@ vi.mock("../functions/online", async () => {
   };
 });
 
-function renderApp(gcTime?: number, props?: { initialRivalHandle?: string }) {
+function renderApp(
+  gcTime?: number,
+  props?: { initialRivalHandle?: string; initialChallengeMode?: string },
+) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: {
@@ -1326,5 +1329,219 @@ describe("EchoGrid v3 — Phase 3 First Minute, Game Feel, Adaptive Hunter UI & 
     const statusToast = screen.queryByRole("status");
     expect(statusToast?.textContent ?? "").not.toMatch(/Phosphor Vector|Eclipse Gold|Secret/i);
     expect(container.querySelector(".fx-float.secret")).toBeNull();
+  }, 15_000);
+
+  it("displays Friend Habit summaries, launches Habit Duels from Online Arena and ?rival=&challenge=habit, and handles Sync Code rotation + 429 RATE_LIMITED", async () => {
+    const { createDefaultBrain, deriveFriendHabitSummary } = await import("../engine/playerModel");
+    const mayaBrain = {
+      ...createDefaultBrain(),
+      runsAnalyzed: 9,
+      archetype: "dancer" as const,
+      orbitBias: 0.72,
+    };
+    const expectedHabit = deriveFriendHabitSummary(mayaBrain);
+
+    vi.mocked(onlineFns.getOnlinePlayers).mockResolvedValueOnce({
+      status: "live",
+      players: [
+        {
+          id: "player-maya",
+          handle: "Maya",
+          avatarGlyph: "prism",
+          avatarHue: 346,
+          bio: "Try catching my weaves",
+          archetype: "dancer",
+          ghostLevel: 6,
+          brain: mayaBrain,
+          runsCount: 9,
+          bestAdaptiveScore: 340,
+          bestDailyScore: 210,
+          ghostWins: 4,
+          ghostLosses: 1,
+          rivalWins: 2,
+          createdAt: "2026-12-13T00:00:00.000Z",
+          updatedAt: "2026-12-13T00:00:00.000Z",
+        },
+      ],
+    });
+
+    const p0 = loadProgress();
+    p0.stats.tutorialCompleted = true;
+    p0.profile.created = true;
+    p0.profile.onlineSynced = true;
+    p0.profile.playerId = "player-self-1";
+    p0.profile.handle = "Hero";
+    p0.profile.syncCode = "ECHO-7K9M2P";
+    saveProgress(p0);
+
+    const view1 = renderApp();
+    fireEvent.click(
+      screen.getByRole("button", { name: /Online Arena, Rivals, and Daily Leaderboard/i }),
+    );
+    await waitFor(() => expect(screen.getByText("@Maya")).toBeInTheDocument());
+    expect(screen.getByTestId("friend-habit-summary")).toHaveTextContent(expectedHabit);
+
+    // Launch Habit Duel directly from Maya's card
+    fireEvent.click(screen.getByTestId("habit-duel-btn-Maya"));
+    expect(screen.getByTestId("hud-habit-duel-badge")).toHaveTextContent("HABIT DUEL");
+    expect(screen.getByTestId("rival-bar-habit")).toHaveTextContent(expectedHabit);
+
+    // Open own profile -> sees legacy sync code upgrade button -> rotating upgrades to 16-char code
+    fireEvent.click(screen.getByRole("button", { name: /Open @Hero's profile/i }));
+    expect(screen.getByTestId("legacy-sync-badge")).toBeInTheDocument();
+    const rotateBtn = screen.getByTestId("rotate-sync-code-btn");
+    expect(rotateBtn).toHaveTextContent(/Upgrade Legacy Code/i);
+    fireEvent.click(rotateBtn);
+    await waitFor(() => {
+      expect(screen.getByTestId("sync-code-display").textContent).toMatch(
+        /^ECHO-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/,
+      );
+    });
+    expect(onlineFns.saveOnlineProfile).toHaveBeenCalled();
+    view1.unmount();
+
+    // Verify ?rival=Maya&challenge=habit deep-link looks up server profile & starts Habit Duel
+    vi.mocked(onlineFns.getPlayerByHandle).mockResolvedValueOnce({
+      status: "live",
+      player: {
+        id: "player-maya",
+        handle: "Maya",
+        avatarGlyph: "prism",
+        avatarHue: 346,
+        bio: "Try catching my weaves",
+        archetype: "dancer",
+        ghostLevel: 6,
+        brain: mayaBrain,
+        runsCount: 9,
+        bestAdaptiveScore: 340,
+        bestDailyScore: 210,
+        ghostWins: 4,
+        ghostLosses: 1,
+        rivalWins: 2,
+        createdAt: "2026-12-13T00:00:00.000Z",
+        updatedAt: "2026-12-13T00:00:00.000Z",
+      },
+    });
+    const view2 = renderApp(undefined, {
+      initialRivalHandle: "Maya",
+      initialChallengeMode: "habit",
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("hud-habit-duel-badge")).toHaveTextContent("HABIT DUEL");
+    });
+    view2.unmount();
+
+    // Verify ProfileSetupModal Restore surfaces 429 RATE_LIMITED cleanly
+    render(
+      <ProfileSetupModal
+        mode="onboarding"
+        initialProfile={loadProgress().profile}
+        onSaveProfile={async () => ({ ok: true })}
+        onRestoreSyncCode={async () => ({
+          ok: false,
+          code: "RATE_LIMITED",
+          error: "Too many sync restore attempts. Please wait 15 minutes and try again.",
+        })}
+      />,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: /Restore Device/i }));
+    fireEvent.change(screen.getByLabelText(/SYNC CODE/i), {
+      target: { value: "ECHO-ABCD-EFGH-JKLM-NPQR" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Restore My Profile/i }));
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(/wait 15 minutes/i);
+    });
+  }, 15_000);
+
+  it("preserves original Sync Code and rejects invalidation claims when rotating offline, while permitting honest local-only rotation when unconfigured", async () => {
+    const originalCode = "ECHO-ABCD-EFGH-JKLM-NPQR";
+    const p0 = loadProgress();
+    p0.stats.tutorialCompleted = true;
+    p0.profile.created = true;
+    p0.profile.onlineSynced = true;
+    p0.profile.playerId = "player-self-1";
+    p0.profile.handle = "Hero";
+    p0.profile.syncCode = originalCode;
+    saveProgress(p0);
+
+    vi.mocked(onlineFns.saveOnlineProfile).mockResolvedValueOnce({
+      ok: false,
+      status: "offline",
+      error: "Network error",
+    });
+
+    const view1 = renderApp();
+    fireEvent.click(screen.getByRole("button", { name: /Open @Hero's profile/i }));
+    fireEvent.click(screen.getByTestId("rotate-sync-code-btn"));
+
+    await waitFor(() => {
+      expect(
+        screen
+          .getAllByRole("status")
+          .some((el) => /Offline: couldn't reach server/i.test(el.textContent ?? "")),
+      ).toBe(true);
+    });
+
+    expect(
+      screen
+        .getAllByRole("status")
+        .some((el) => /invalidated|no longer valid|Upgraded/i.test(el.textContent ?? "")),
+    ).toBe(false);
+    expect(loadProgress().profile.syncCode).toBe(originalCode);
+    expect(loadProgress().profile.onlineSynced).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: /Reveal sync code/i }));
+    expect(screen.getByTestId("sync-code-display")).toHaveTextContent(originalCode);
+    view1.unmount();
+
+    // Unconfigured local-only profile rotates locally with honest wording
+    localStorage.clear();
+    const localOnly = loadProgress();
+    localOnly.stats.tutorialCompleted = true;
+    localOnly.profile.created = true;
+    localOnly.profile.onlineSynced = false;
+    localOnly.profile.playerId = null;
+    localOnly.profile.handle = "LocalHero";
+    localOnly.profile.syncCode = originalCode;
+    saveProgress(localOnly);
+
+    const saveMock = vi.mocked(onlineFns.saveOnlineProfile);
+    const prevSaveImpl = saveMock.getMockImplementation();
+    try {
+      vi.stubEnv("VITE_SUPABASE_URL", "");
+      vi.stubEnv("VITE_SUPABASE_ANON_KEY", "");
+      vi.stubEnv("SUPABASE_URL", "");
+      vi.stubEnv("SUPABASE_ANON_KEY", "");
+      saveMock.mockImplementation(async () => ({
+        ok: false,
+        status: "unconfigured",
+        error: "Supabase not connected.",
+      }));
+
+      const view2 = renderApp();
+      fireEvent.click(screen.getByRole("button", { name: /Open @LocalHero's profile/i }));
+      fireEvent.click(screen.getByTestId("rotate-sync-code-btn"));
+
+      await waitFor(() => {
+        expect(
+          screen
+            .getAllByRole("status")
+            .some((el) => /Local Sync Code rotated \(offline mode\)\./i.test(el.textContent ?? "")),
+        ).toBe(true);
+      });
+      expect(loadProgress().profile.syncCode).not.toBe(originalCode);
+      expect(
+        screen
+          .getAllByRole("status")
+          .some((el) => /invalidated|no longer valid/i.test(el.textContent ?? "")),
+      ).toBe(false);
+      view2.unmount();
+    } finally {
+      vi.unstubAllEnvs();
+      if (prevSaveImpl) {
+        saveMock.mockImplementation(prevSaveImpl);
+      }
+    }
   }, 15_000);
 });
