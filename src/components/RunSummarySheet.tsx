@@ -9,6 +9,7 @@ import {
   Sparkles,
   Swords,
   Trophy,
+  UserPlus,
   X,
 } from "lucide-react";
 import { DIFFICULTY_CONFIGS, phaseName, type GameState } from "../engine/echoGrid";
@@ -20,10 +21,16 @@ type RunSummarySheetProps = {
   bestForMode: number;
   isNewBest: boolean;
   newlyUnlocked: ThemeId[];
+  secretNotices?: string[];
   insight?: RunInsight | null;
   dailyPercentile?: number;
   dailyRank?: number;
   dailyTotal?: number;
+  showProfilePrompt?: boolean;
+  savedProfileHandle?: string | null;
+  onQuickSaveHandle?: (handle: string) => Promise<{ ok: boolean; error?: string }>;
+  onOpenFullProfileSetup?: () => void;
+  onSkipProfilePrompt?: () => void;
   onRestart: () => void;
   onWatchReplay: () => void;
   onShareCard: () => Promise<boolean>;
@@ -38,10 +45,16 @@ export function RunSummarySheet({
   bestForMode,
   isNewBest,
   newlyUnlocked,
+  secretNotices = [],
   insight,
   dailyPercentile,
   dailyRank,
   dailyTotal,
+  showProfilePrompt = false,
+  savedProfileHandle = null,
+  onQuickSaveHandle,
+  onOpenFullProfileSetup,
+  onSkipProfilePrompt,
   onRestart,
   onWatchReplay,
   onShareCard,
@@ -53,6 +66,9 @@ export function RunSummarySheet({
   const [armed, setArmed] = useState(false);
   const [copiedCard, setCopiedCard] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [handleInput, setHandleInput] = useState("");
+  const [savingHandle, setSavingHandle] = useState(false);
+  const [handleError, setHandleError] = useState<string | null>(null);
 
   useEffect(() => {
     const id = window.setTimeout(() => setArmed(true), 400);
@@ -189,20 +205,16 @@ export function RunSummarySheet({
           </div>
         )}
 
-        {game.secretsTriggered.length > 0 && (
-          <div
-            style={{
-              padding: "9px 13px",
-              borderRadius: 12,
-              background: "color-mix(in oklab, var(--signal) 12%, var(--surface))",
-              border: "1px solid color-mix(in oklab, var(--signal) 42%, var(--line))",
-              fontSize: 12,
-              fontWeight: 600,
-              color: "var(--fg)",
-            }}
-          >
-            ★ {game.secretsTriggered.length} secret
-            {game.secretsTriggered.length === 1 ? "" : "s"} triggered this run
+        {(game.secretsTriggered.length > 0 || secretNotices.length > 0) && (
+          <div className="summary-secret-banner" data-testid="summary-secret-banner">
+            {secretNotices.length > 0 ? (
+              secretNotices.map((msg, idx) => <div key={idx}>{msg}</div>)
+            ) : (
+              <div>
+                ★ {game.secretsTriggered.length} secret
+                {game.secretsTriggered.length === 1 ? "" : "s"} triggered this run
+              </div>
+            )}
           </div>
         )}
 
@@ -276,6 +288,99 @@ export function RunSummarySheet({
             </div>
           )}
         </div>
+
+        {savedProfileHandle && (
+          <div className="post-run-profile-saved" data-testid="post-run-profile-saved">
+            <Check size={15} color="var(--signal)" />
+            <span>
+              Saved profile as <strong>@{savedProfileHandle}</strong> — your Ghost is ready for Run
+              2!
+            </span>
+          </div>
+        )}
+
+        {showProfilePrompt && onQuickSaveHandle && !savedProfileHandle && (
+          <div className="post-run-profile-card" data-testid="post-run-profile-prompt">
+            <div className="post-run-profile-head">
+              <div className="post-run-profile-title">
+                <UserPlus size={15} color="var(--player)" />
+                <span>Name your Ghost (optional)</span>
+              </div>
+              {onSkipProfilePrompt && (
+                <button
+                  type="button"
+                  className="ghost-link-btn"
+                  style={{ padding: "2px 6px", fontSize: 11.5 }}
+                  onClick={onSkipProfilePrompt}
+                >
+                  Not now
+                </button>
+              )}
+            </div>
+            <p className="post-run-profile-sub">
+              Save your Run 1 Ghost Brain &amp; score, or hit Play Again immediately.
+            </p>
+            <form
+              className="post-run-profile-form"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const cleaned = handleInput.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 14);
+                if (cleaned.length < 2) {
+                  setHandleError("Pick a handle with at least 2 letters or numbers.");
+                  return;
+                }
+                setSavingHandle(true);
+                setHandleError(null);
+                try {
+                  const res = await onQuickSaveHandle(cleaned);
+                  if (!res.ok) {
+                    setHandleError(res.error ?? "Could not save handle.");
+                  }
+                } finally {
+                  setSavingHandle(false);
+                }
+              }}
+            >
+              <div className="handle-input-row" style={{ flex: 1, minWidth: 0 }}>
+                <span className="handle-at-prefix">@</span>
+                <input
+                  type="text"
+                  aria-label="Profile name"
+                  placeholder="Pick a handle"
+                  maxLength={14}
+                  className="handle-input with-prefix"
+                  value={handleInput}
+                  onChange={(e) => {
+                    setHandleError(null);
+                    setHandleInput(e.target.value.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 14));
+                  }}
+                />
+              </div>
+              <button
+                type="submit"
+                className="mini-pill-btn accent"
+                disabled={savingHandle || handleInput.trim().length < 2}
+              >
+                {savingHandle ? "Saving…" : "Save"}
+              </button>
+            </form>
+            {handleError && (
+              <div className="form-error-banner" role="alert" style={{ padding: "6px 10px" }}>
+                {handleError}
+              </div>
+            )}
+            {onOpenFullProfileSetup && (
+              <button
+                type="button"
+                className="ghost-link-btn"
+                style={{ alignSelf: "flex-start", padding: "2px 0", fontSize: 11.5 }}
+                onClick={onOpenFullProfileSetup}
+              >
+                Customize sigil &amp; color or restore Sync Code →
+              </button>
+            )}
+          </div>
+        )}
 
         <button type="button" className="primary-cta" disabled={!armed} onClick={onRestart}>
           <RotateCcw size={16} />

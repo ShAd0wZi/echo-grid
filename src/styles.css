@@ -787,18 +787,58 @@ input:focus-visible {
   pointer-events: none;
 }
 
+.tile-cell[data-danger]::after {
+  display: none;
+}
+
 .tile-cell.interactive:hover {
   border-color: color-mix(in oklab, var(--player) 55%, var(--tile-edge));
 }
 
 .tile-cell.danger-lethal {
-  border-color: color-mix(in oklab, var(--danger) 80%, var(--tile-edge));
-  box-shadow: inset 0 0 12px color-mix(in oklab, var(--danger) 24%, transparent);
+  border-color: color-mix(in oklab, var(--danger) 92%, #ffffff 8%);
+  border-width: 1.5px;
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      color-mix(in oklab, var(--danger) 28%, transparent) 0 5px,
+      transparent 5px 10px
+    ),
+    color-mix(in oklab, var(--danger) 17%, var(--tile));
+  box-shadow: inset 0 0 14px color-mix(in oklab, var(--danger) 30%, transparent);
+  color: color-mix(in oklab, var(--danger) 90%, #ffffff 10%);
 }
 
 .tile-cell.danger-shield {
-  border-color: color-mix(in oklab, var(--echo) 58%, var(--tile-edge));
-  box-shadow: inset 0 0 10px color-mix(in oklab, var(--echo) 16%, transparent);
+  border-color: color-mix(in oklab, var(--prism) 82%, var(--tile-edge));
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      color-mix(in oklab, var(--prism) 20%, transparent) 0 5px,
+      transparent 5px 10px
+    ),
+    color-mix(in oklab, var(--prism) 10%, var(--tile));
+  box-shadow: inset 0 0 10px color-mix(in oklab, var(--prism) 22%, transparent);
+  color: var(--prism);
+}
+
+.tile-danger-badge {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.tile-danger-icon {
+  width: 44%;
+  height: 44%;
+  max-width: 22px;
+  max-height: 22px;
+  opacity: 0.92;
+  filter: drop-shadow(0 1px 3px oklch(0 0 0 / 42%));
 }
 
 .tile-cell.fatal-tile {
@@ -3129,11 +3169,173 @@ input:focus-visible {
   }
 }
 
+/* ==========================================================================
+   Phase 3 — First Minute Tutorial, HUD Labels, Hit-Stop & Post-Run Prompt
+   ========================================================================== */
+
+.hud-center-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.hud-micro-label {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  min-width: 44px;
+  text-align: right;
+}
+
+.board-shell.hit-stop {
+  transform: scale(1.012);
+  border-color: var(--prism);
+  box-shadow:
+    0 0 0 2px color-mix(in oklab, var(--prism) 55%, transparent),
+    0 0 28px color-mix(in oklab, var(--prism) 34%, transparent),
+    var(--shadow-board);
+  transition: none;
+}
+
+.board-shell.hit-stop .signal-halo,
+.board-shell.hit-stop .rift-ring,
+.board-shell.hit-stop .echo-entity .echo-body,
+.board-shell.hit-stop .fx-ring {
+  animation-play-state: paused;
+}
+
+.tutorial-banner {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 11px;
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--player) 10%, var(--surface));
+  border: 1px solid color-mix(in oklab, var(--player) 44%, var(--line));
+}
+
+.tutorial-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.tutorial-pill {
+  align-self: flex-start;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--player);
+}
+
+.tutorial-prompt {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--fg);
+}
+
+.tutorial-prompt.feedback {
+  color: var(--prism);
+}
+
+.tutorial-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.summary-secret-banner {
+  padding: 9px 13px;
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--signal) 12%, var(--surface));
+  border: 1px solid color-mix(in oklab, var(--signal) 42%, var(--line));
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.post-run-profile-card {
+  padding: 11px 13px;
+  border-radius: 14px;
+  background: color-mix(in oklab, var(--player) 8%, var(--surface));
+  border: 1px solid color-mix(in oklab, var(--player) 38%, var(--line));
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.post-run-profile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.post-run-profile-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--fg);
+}
+
+.post-run-profile-sub {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.post-run-profile-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.post-run-profile-saved {
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--signal) 13%, var(--surface));
+  border: 1px solid color-mix(in oklab, var(--signal) 46%, var(--line));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--fg);
+}
+
 @media (max-width: 560px) {
+  .echo-shell {
+    padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+      max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  }
+
+  .arena {
+    gap: 8px;
+    padding: 4px 0;
+  }
+
   .topbar {
     flex-wrap: wrap;
-    row-gap: 8px;
+    row-gap: 6px;
     column-gap: 8px;
+    min-height: 40px;
   }
 
   .brand-mark {
@@ -3181,9 +3383,21 @@ input:focus-visible {
   }
 
   .board-shell {
-    width: min(100%, calc(100dvh - 326px));
-    padding: 8px;
-    border-radius: 15px;
+    width: min(100%, calc(100dvh - 276px));
+    padding: 6px;
+    border-radius: 14px;
+  }
+
+  .arena.with-dpad .board-shell {
+    width: min(100%, calc(100dvh - 418px));
+  }
+
+  .game-board {
+    --gap: 4px;
+  }
+
+  .hud-strip {
+    gap: 7px;
   }
 
   .brain-grid {
@@ -3216,12 +3430,21 @@ input:focus-visible {
     font-size: 10px;
     padding: 2px 7px;
   }
+
+  .tutorial-banner {
+    padding: 7px 9px;
+    gap: 8px;
+  }
+
+  .tutorial-prompt {
+    font-size: 11.5px;
+  }
 }
 
 @media (max-width: 400px) {
   .echo-shell {
-    padding-left: max(12px, env(safe-area-inset-left));
-    padding-right: max(12px, env(safe-area-inset-right));
+    padding-left: max(6px, env(safe-area-inset-left));
+    padding-right: max(6px, env(safe-area-inset-right));
   }
 
   .topbar {
@@ -3254,56 +3477,74 @@ input:focus-visible {
   }
 
   .hud-strip {
-    gap: 6px;
+    gap: 5px;
+  }
+
+  .hud-micro-label {
+    font-size: 8.5px;
+    min-width: 36px;
+  }
+
+  .hud-center-row {
+    gap: 4px;
+  }
+
+  .shield-pip {
+    width: 12px;
+    height: 12px;
+  }
+
+  .res-dot {
+    width: 11px;
   }
 
   .hud-score {
-    font-size: 22px;
+    font-size: 21px;
   }
 
   .hud-pot {
-    padding: 2px 6px;
-    font-size: 10.5px;
+    padding: 2px 5px;
+    font-size: 10px;
     gap: 3px;
   }
 
   .hud-pot-label {
-    font-size: 9px;
+    font-size: 8.5px;
   }
 
   .flow-pill {
-    padding: 2px 6px;
-    font-size: 11px;
+    padding: 2px 5px;
+    font-size: 10.5px;
   }
 
   .hud-right {
-    gap: 5px;
+    gap: 4px;
   }
 
   .hud-right .icon-btn {
-    width: 36px;
-    height: 36px;
-  }
-
-  .cadence-wrap {
-    gap: 5px;
-  }
-
-  .cadence-meta .hud-label {
-    font-size: 10px;
-  }
-
-  .cadence-count {
-    font-size: 11px;
-  }
-
-  .echo-ring {
     width: 34px;
     height: 34px;
   }
 
+  .cadence-wrap {
+    gap: 4px;
+  }
+
+  .cadence-meta .hud-label {
+    font-size: 9px;
+  }
+
+  .cadence-count {
+    font-size: 10px;
+  }
+
+  .echo-ring {
+    width: 32px;
+    height: 32px;
+  }
+
   .echo-ring > span {
-    font-size: 12px;
+    font-size: 11px;
   }
 
   .tab-btn {
@@ -3317,6 +3558,9 @@ input:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .board-shell.hit-stop {
+    transform: none !important;
+  }
   *,
   *::before,
   *::after {

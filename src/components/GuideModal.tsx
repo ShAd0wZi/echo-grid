@@ -1,10 +1,11 @@
-import { Brain, Shield, Sparkles, Swords, Waves, X } from "lucide-react";
+import { Brain, Play, Shield, Sparkles, Swords, Waves, X } from "lucide-react";
 
 type GuideModalProps = {
   onClose: () => void;
+  onReplayTutorial?: () => void;
 };
 
-export function GuideModal({ onClose }: GuideModalProps) {
+export function GuideModal({ onClose, onReplayTutorial }: GuideModalProps) {
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <section
@@ -102,9 +103,30 @@ export function GuideModal({ onClose }: GuideModalProps) {
           </div>
         </div>
 
-        <button type="button" className="primary-cta" onClick={onClose}>
-          Back to Board
-        </button>
+        <div className="cta-grid">
+          {onReplayTutorial && (
+            <button
+              type="button"
+              className="secondary-cta"
+              data-testid="replay-tutorial-btn"
+              onClick={() => {
+                onClose();
+                onReplayTutorial();
+              }}
+            >
+              <Play size={15} />
+              Replay Tutorial
+            </button>
+          )}
+          <button
+            type="button"
+            className="primary-cta"
+            style={onReplayTutorial ? undefined : { gridColumn: "1 / -1" }}
+            onClick={onClose}
+          >
+            Back to Board
+          </button>
+        </div>
       </section>
     </div>
   );

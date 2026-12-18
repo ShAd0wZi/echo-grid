@@ -76,6 +76,7 @@ import {
   playSecretFanfare,
   playStepAudio,
   playWallBump,
+  resetAudioChain,
   setAmbientPad,
   unlockAudio,
 } from "../engine/sound";
@@ -91,6 +92,7 @@ import {
   loadPlaytestTelemetry,
   loadPreferences,
   loadProgress,
+  markTutorialCompleted,
   recordPlaytestRun,
   recordRunProgress,
   recordSecretDiscovery,
@@ -103,6 +105,12 @@ import {
   type Preferences,
   type ThemeId,
 } from "../engine/storage";
+import {
+  createTutorialSession,
+  getTutorialDangerMap,
+  stepTutorial,
+  type TutorialSession,
+} from "../engine/tutorial";
 import {
   normalizeLookupHandle,
   playerToRivalProfile,
@@ -145,10 +153,12 @@ const KEY_ACTION: Record<string, Action> = {
   a: "L",
   s: "D",
   d: "R",
+  p: "P",
   W: "U",
   A: "L",
   S: "D",
   D: "R",
+  P: "P",
   " ": "P",
 };
 
@@ -231,7 +241,7 @@ function EchoCadenceRing({ turnsUntil, interval }: { turnsUntil: number; interva
   return (
     <div
       className={`echo-ring ${turnsUntil <= 2 ? "imminent" : ""}`}
-      aria-label={`${turnsUntil} turns until next echo`}
+      aria-label={`${turnsUntil} turns until next ghost`}
     >
       <svg viewBox="0 0 40 40" aria-hidden="true">
         <circle className="ring-track" cx="20" cy="20" r="16" />
@@ -244,9 +254,14 @@ function EchoCadenceRing({ turnsUntil, interval }: { turnsUntil: number; interva
           strokeDashoffset={circumference * (1 - fraction)}
         />
       </svg>
-      <span>{turnsUntil}</span>
+      <span>{turnsUntil}t</span>
     </div>
   );
+}
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 function clearTimeoutRef(ref: { current: number | null }) {
@@ -294,6 +309,7 @@ export function EchoGrid({
   const [bumpDir, setBumpDir] = useState<Direction | null>(null);
   const [bumpSeq, setBumpSeq] = useState(0);
   const [shaking, setShaking] = useState(false);
+  const [hitStop, setHitStop] = useState(false);
   const [scorePop, setScorePop] = useState(false);
   const [potGainPop, setPotGainPop] = useState(false);
   const [potBankAnim, setPotBankAnim] = useState<{ key: number; amount: number } | null>(null);
@@ -301,6 +317,8 @@ export function EchoGrid({
   const [logoPulse, setLogoPulse] = useState(false);
   const [bursts, setBursts] = useState<VisualBurst[]>([]);
   const [toast, setToast] = useState<string | null>(null);
+  const [tutorial, setTutorial] = useState<TutorialSession | null>(null);
+  const [postRunSavedHandle, setPostRunSavedHandle] = useState<string | null>(null);
   const [telemetry, setTelemetry] = useState<PlaytestTelemetryStore>(() => ({
     rulesVersion: RULES_VERSION,
     replayClicks: 0,
@@ -321,6 +339,7 @@ export function EchoGrid({
   const [summaryMeta, setSummaryMeta] = useState<{
     isNewBest: boolean;
     newlyUnlocked: ThemeId[];
+    secretNotices?: string[];
     insight?: RunInsight | null;
     dailyResult?: SubmitDailyResult;
   }>({ isNewBest: false, newlyUnlocked: [] });
@@ -330,6 +349,7 @@ export function EchoGrid({
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
 
   const gameRef = useRef<GameState>(game);
+  const tutorialRef = useRef<TutorialSession | null>(tutorial);
   const undoStackRef = useRef<GameState[]>([]);
   const progressRef = useRef<PlayerProgress | null>(progress);
   const prefsRef = useRef<Preferences>(prefs);
@@ -340,6 +360,7 @@ export function EchoGrid({
   const potTimerRef = useRef<number | null>(null);
   const summaryTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const hitStopTimerRef = useRef<number | null>(null);
   const burstTimersRef = useRef<Set<number>>(new Set());
   const shakeRafRef = useRef<number | null>(null);
   const shakeTimerRef = useRef<number | null>(null);
@@ -374,6 +395,9 @@ export function EchoGrid({
   useEffect(() => {
     gameRef.current = game;
   }, [game]);
+  useEffect(() => {
+    tutorialRef.current = tutorial;
+  }, [tutorial]);
   useEffect(() => {
     progressRef.current = progress;
   }, [progress]);
@@ -521,6 +545,17 @@ export function EchoGrid({
     });
   }, []);
 
+  const triggerHitStop = useCallback(() => {
+    if (prefersReducedMotion()) return;
+    clearTimeoutRef(hitStopTimerRef);
+    setHitStop(true);
+    hitStopTimerRef.current = window.setTimeout(() => {
+      hitStopTimerRef.current = null;
+      if (!mountedRef.current) return;
+      setHitStop(false);
+    }, 75);
+  }, []);
+
   const myPlayerId = progress?.profile.playerId ?? undefined;
 
   // Live Supabase Queries (zero mock data)
@@ -590,9 +625,15 @@ export function EchoGrid({
       },
     ) => {
       clearTimeoutRef(summaryTimerRef);
+      clearTimeoutRef(hitStopTimerRef);
       clearPotFeedback();
+      tutorialRef.current = null;
+      setTutorial(null);
+      setHitStop(false);
+      setPostRunSavedHandle(null);
       setShowSummary(false);
       setReplay(null);
+      resetAudioChain();
       if (!options?.keepGhost) setGhostRace(null);
 
       runCounter.current += 1;
@@ -634,6 +675,41 @@ export function EchoGrid({
     },
     [clearPotFeedback, replaceUndoStack],
   );
+
+  const startTutorial = useCallback(() => {
+    clearTimeoutRef(summaryTimerRef);
+    clearTimeoutRef(hitStopTimerRef);
+    clearPotFeedback();
+    setHitStop(false);
+    setShowSummary(false);
+    setReplay(null);
+    setGhostRace(null);
+    setProfileSetupMode(null);
+    setShowGuide(false);
+    setStudioTab(null);
+    setOnlineHubTab(null);
+    setInspectedProfile(null);
+    replaceUndoStack([]);
+    resetAudioChain();
+    for (const timerId of burstTimersRef.current) {
+      window.clearTimeout(timerId);
+    }
+    burstTimersRef.current.clear();
+    setBursts([]);
+    const tut = createTutorialSession(0);
+    tutorialRef.current = tut;
+    setTutorial(tut);
+    setMode("flow");
+  }, [clearPotFeedback, replaceUndoStack]);
+
+  const skipTutorial = useCallback(() => {
+    if (progressRef.current) {
+      const updated = markTutorialCompleted(progressRef.current);
+      progressRef.current = updated;
+      setProgress(updated);
+    }
+    startFreshRun("flow", { difficulty: prefsRef.current.difficulty });
+  }, [startFreshRun]);
 
   const startRivalChallenge = useCallback(
     (target: OnlinePlayerProfile) => {
@@ -789,6 +865,8 @@ export function EchoGrid({
       );
       const finalFrame = timeline.at(-1);
       if (finalFrame) {
+        tutorialRef.current = null;
+        setTutorial(null);
         setMode(decoded.mode);
         setDifficulty(decoded.difficulty);
         setGame(createGame(decoded.seed, decoded.mode, decoded.mutators, decoded.difficulty));
@@ -809,11 +887,22 @@ export function EchoGrid({
           sourcePayload: decoded,
         });
       }
+    } else if (validRivalHandle && !rivalDeepLinkHandledRef.current) {
+      rivalDeepLinkHandledRef.current = true;
+      void launchPendingRivalIfAny(validRivalHandle, loadedProgress);
     } else {
       const resumed = loadActiveRun("flow", loadedPrefs.difficulty);
       if (resumed) {
+        tutorialRef.current = null;
+        setTutorial(null);
         setGame(resumed);
+      } else if (!loadedProgress.stats.tutorialCompleted && loadedProgress.stats.runsPlayed === 0) {
+        const tut = createTutorialSession(0);
+        tutorialRef.current = tut;
+        setTutorial(tut);
       } else {
+        tutorialRef.current = null;
+        setTutorial(null);
         setGame(
           createGame(
             `flow-${loadedPrefs.difficulty}-r${RULES_VERSION}-${Date.now()}`,
@@ -826,18 +915,6 @@ export function EchoGrid({
           ),
         );
       }
-    }
-
-    // Show first-launch Profile Creator for brand-new users (unless watching a replay link)
-    if (
-      !loadedProgress.profile.created &&
-      !loadedProgress.profile.guestSkipped &&
-      !(decoded && decoded.rulesVersion === RULES_VERSION)
-    ) {
-      setProfileSetupMode("onboarding");
-    } else if (validRivalHandle && !rivalDeepLinkHandledRef.current) {
-      rivalDeepLinkHandledRef.current = true;
-      void launchPendingRivalIfAny(validRivalHandle, loadedProgress);
     }
 
     // Background sync if user created a profile locally earlier and Supabase is now available
@@ -879,6 +956,7 @@ export function EchoGrid({
       clearTimeoutRef(potTimerRef);
       clearTimeoutRef(summaryTimerRef);
       clearTimeoutRef(toastTimerRef);
+      clearTimeoutRef(hitStopTimerRef);
       for (const timerId of burstTimers) {
         window.clearTimeout(timerId);
       }
@@ -990,12 +1068,21 @@ export function EchoGrid({
 
   const switchMode = useCallback(
     (nextMode: Exclude<Mode, "rival">) => {
-      if (nextMode === mode && !replay) {
+      if (nextMode === mode && !replay && !tutorialRef.current) {
         if (nextMode === "lab") setStudioTab("lab");
         return;
       }
+      if (tutorialRef.current && progressRef.current) {
+        const updated = markTutorialCompleted(progressRef.current);
+        progressRef.current = updated;
+        setProgress(updated);
+      }
       clearTimeoutRef(summaryTimerRef);
+      clearTimeoutRef(hitStopTimerRef);
       clearPotFeedback();
+      tutorialRef.current = null;
+      setTutorial(null);
+      setHitStop(false);
       setShowSummary(false);
       setReplay(null);
       setGhostRace(null);
@@ -1019,10 +1106,19 @@ export function EchoGrid({
     (nextDiff: Difficulty) => {
       updatePrefs({ difficulty: nextDiff });
       setDifficulty(nextDiff);
-      if (mode !== "flow") return;
+      if (mode !== "flow" && !tutorialRef.current) return;
 
+      if (tutorialRef.current && progressRef.current) {
+        const updated = markTutorialCompleted(progressRef.current);
+        progressRef.current = updated;
+        setProgress(updated);
+      }
       clearTimeoutRef(summaryTimerRef);
+      clearTimeoutRef(hitStopTimerRef);
       clearPotFeedback();
+      tutorialRef.current = null;
+      setTutorial(null);
+      setHitStop(false);
       setShowSummary(false);
       setReplay(null);
       setGhostRace(null);
@@ -1148,6 +1244,62 @@ export function EchoGrid({
       if (anyModalOpen) return;
       unlockAudio();
 
+      const activeTutorial = tutorialRef.current;
+      if (activeTutorial) {
+        const nextTutorial = stepTutorial(activeTutorial, action);
+        if (nextTutorial === activeTutorial) {
+          if (action !== "P") {
+            setBumpDir(action);
+            setBumpSeq((n) => n + 1);
+            playWallBump(
+              {
+                enabled: prefsRef.current.sfxEnabled,
+                hapticsEnabled: prefsRef.current.hapticsEnabled,
+                soundscape: prefsRef.current.soundscape,
+                gridSize: activeTutorial.game.mutators.gridSize,
+              },
+              activeTutorial.game.player,
+            );
+          }
+          return;
+        }
+
+        playStepAudio(nextTutorial.lastEvents, {
+          enabled: prefsRef.current.sfxEnabled,
+          hapticsEnabled: prefsRef.current.hapticsEnabled,
+          soundscape: prefsRef.current.soundscape,
+          gridSize: nextTutorial.game.mutators.gridSize,
+        });
+        pushBurstsFromEvents(nextTutorial.lastEvents);
+
+        if (nextTutorial.lastEvents.some((e) => e.type === "graze")) {
+          triggerHitStop();
+        }
+        if (nextTutorial.lastEvents.some((e) => e.type === "death" || e.type === "shield_break")) {
+          triggerShake();
+        }
+
+        if (nextTutorial.finished) {
+          if (progressRef.current) {
+            const updated = markTutorialCompleted(progressRef.current);
+            progressRef.current = updated;
+            setProgress(updated);
+          }
+          startFreshRun("flow", { difficulty: prefsRef.current.difficulty });
+          showToast("Tutorial complete — Run 1 live!");
+          return;
+        }
+
+        if (nextTutorial.stepIndex > activeTutorial.stepIndex) {
+          showToast(
+            `Lesson ${activeTutorial.definition.stepNumber}/3 clear — ${nextTutorial.definition.title}!`,
+          );
+        }
+        tutorialRef.current = nextTutorial;
+        setTutorial(nextTutorial);
+        return;
+      }
+
       const current = gameRef.current;
       if (current.status !== "playing") return;
 
@@ -1191,6 +1343,10 @@ export function EchoGrid({
         gridSize: next.mutators.gridSize,
       });
       pushBurstsFromEvents(next.lastEvents);
+
+      if (next.lastEvents.some((e) => e.type === "graze")) {
+        triggerHitStop();
+      }
 
       if (next.score > current.score) {
         clearRafRef(scorePopRafRef);
@@ -1276,15 +1432,18 @@ export function EchoGrid({
         } = recordRunProgress(progressRef.current, next, finished);
         setProgress(updated);
 
+        const secretNotices: string[] = [];
         if (secretEvt && secretEvt.type === "secret") {
           const unlockedSecretTheme = newlyUnlocked[0]
             ? THEMES.find((t) => t.id === newlyUnlocked[0])?.name
             : null;
-          showToast(
-            unlockedSecretTheme
-              ? `★ ${secretEvt.title}! Unlocked ${unlockedSecretTheme} theme!`
-              : `★ Secret found: ${secretEvt.title} (+${secretEvt.points})`,
-          );
+          const secretMsg = unlockedSecretTheme
+            ? `★ ${secretEvt.title}! Unlocked ${unlockedSecretTheme} theme!`
+            : `★ Secret found: ${secretEvt.title} (+${secretEvt.points})`;
+          secretNotices.push(secretMsg);
+          if (!finished) {
+            showToast(secretMsg);
+          }
         } else if (newlyUnlocked.length > 0 && !finished) {
           const themeName = THEMES.find((t) => t.id === newlyUnlocked[0])?.name ?? "New Theme";
           showToast(`Unlocked ${themeName} theme in Studio!`);
@@ -1300,12 +1459,14 @@ export function EchoGrid({
 
         if (finished) {
           clearActiveRun(next.mode, next.difficulty);
-          setSummaryMeta({ isNewBest, newlyUnlocked, insight });
+          setSummaryMeta({ isNewBest, newlyUnlocked, secretNotices, insight });
           void syncFinishedRunOnline(next, updated);
           clearTimeoutRef(summaryTimerRef);
           summaryTimerRef.current = window.setTimeout(() => {
             summaryTimerRef.current = null;
             if (!mountedRef.current) return;
+            clearTimeoutRef(toastTimerRef);
+            setToast(null);
             setShowSummary(true);
           }, 450);
         }
@@ -1315,6 +1476,8 @@ export function EchoGrid({
       anyModalOpen,
       pushBurstsFromEvents,
       replaceUndoStack,
+      startFreshRun,
+      triggerHitStop,
       triggerShake,
       showToast,
       syncFinishedRunOnline,
@@ -1359,7 +1522,7 @@ export function EchoGrid({
         setShowGuide(false);
         setOnlineHubTab(null);
         setInspectedProfile(null);
-        if (profileSetupMode === "edit") setProfileSetupMode(null);
+        setProfileSetupMode(null);
         setShowSummary(false);
         setReplay(null);
         return;
@@ -1387,6 +1550,12 @@ export function EchoGrid({
       }
       if (event.key === "r" || event.key === "R") {
         event.preventDefault();
+        if (tutorialRef.current) {
+          const resetTut = createTutorialSession(tutorialRef.current.stepIndex);
+          tutorialRef.current = resetTut;
+          setTutorial(resetTut);
+          return;
+        }
         trackReplayClick();
         startFreshRun(mode, { difficulty, rival: gameRef.current.rival });
         return;
@@ -1636,7 +1805,15 @@ export function EchoGrid({
     return buildLocalSelfAsOnlineProfile(progress);
   }, [progress]);
 
-  const displayedGame = replay ? (replay.frames[replay.index] ?? game) : game;
+  const displayedGame = replay
+    ? (replay.frames[replay.index] ?? game)
+    : tutorial
+      ? tutorial.game
+      : game;
+  const tutorialDangerMap = useMemo(
+    () => (tutorial && !replay ? getTutorialDangerMap(tutorial) : undefined),
+    [tutorial, replay],
+  );
   const upcoming = upcomingEchoSpawn(displayedGame);
   const maxEchoes = currentMaxEchoes(
     displayedGame.difficulty,
@@ -1662,7 +1839,7 @@ export function EchoGrid({
   }, [progress, mode, today, difficulty, displayedGame.rival]);
 
   const whisper = useMemo(() => {
-    if (replay) return null;
+    if (replay || tutorial) return null;
     if (displayedGame.status === "dead") {
       return "Inspect the final board — tap Summary or Again anytime.";
     }
@@ -1685,7 +1862,7 @@ export function EchoGrid({
       return "Ghosts learn your patterns & telegraph their next tile. Break your loop to juke them!";
     }
     return null;
-  }, [replay, displayedGame, progress, upcoming.turnsUntil]);
+  }, [replay, tutorial, displayedGame, progress, upcoming.turnsUntil]);
 
   const visibleResDots = Math.min(7, displayedGame.resonanceGoal);
   const filledResDots = Math.min(
@@ -1705,7 +1882,7 @@ export function EchoGrid({
 
   return (
     <div className="echo-shell" style={shellStyle}>
-      {toast && (
+      {toast && !showSummary && (
         <div className="toast-banner" role="status" aria-live="polite">
           <Sparkles size={15} color="var(--prism)" />
           {toast}
@@ -1836,7 +2013,7 @@ export function EchoGrid({
 
       {/* Main Single-Viewport Play Arena */}
       <main
-        className="arena"
+        className={`arena${prefs.showDpad && !replay && displayedGame.status === "playing" ? " with-dpad" : ""}`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerEnd}
@@ -1949,6 +2126,7 @@ export function EchoGrid({
 
         {/* Inline Difficulty Switcher (Flow) & Phase Badge */}
         {!replay &&
+          !tutorial &&
           displayedGame.mode !== "rival" &&
           (mode === "flow" || displayedGame.phase >= 2) && (
             <div className="sub-strip">
@@ -2056,36 +2234,53 @@ export function EchoGrid({
             )}
           </div>
 
-          <div className="hud-center" aria-label="Phase shields and resonance">
-            <div className="shield-row">
-              {displayedGame.mode === "zen" ? (
-                <span className="status-chip" style={{ padding: "3px 8px" }}>
-                  ∞ Calm
-                </span>
-              ) : displayedGame.maxShields === 0 ? (
-                <span className="status-chip" style={{ padding: "3px 8px" }}>
-                  Purist
-                </span>
-              ) : (
-                Array.from({ length: displayedGame.maxShields }, (_, idx) => (
-                  <span
-                    key={idx}
-                    className={`shield-pip ${idx < displayedGame.shields ? "filled" : ""}`}
-                  />
-                ))
-              )}
+          <div className="hud-center" aria-label="Shields and charge bar">
+            <div className="hud-center-row">
+              <span className="hud-micro-label" data-testid="hud-shields-label">
+                Shields
+              </span>
+              <div className="shield-row">
+                {displayedGame.mode === "zen" ? (
+                  <span className="status-chip" style={{ padding: "2px 7px" }}>
+                    ∞ Calm
+                  </span>
+                ) : displayedGame.maxShields === 0 ? (
+                  <span className="status-chip" style={{ padding: "2px 7px" }}>
+                    Purist
+                  </span>
+                ) : (
+                  Array.from({ length: displayedGame.maxShields }, (_, idx) => (
+                    <span
+                      key={idx}
+                      className={`shield-pip ${idx < displayedGame.shields ? "filled" : ""}`}
+                    />
+                  ))
+                )}
+              </div>
             </div>
             <div
-              className="resonance-row"
-              title={`Graze echoes (${displayedGame.resonance}/${displayedGame.resonanceGoal})`}
+              className="hud-center-row"
+              title={`Shield charge (${displayedGame.resonance}/${displayedGame.resonanceGoal} grazes)`}
             >
-              {Array.from({ length: visibleResDots }, (_, idx) => (
-                <span
-                  key={idx}
-                  className={`res-dot ${idx < filledResDots ? "lit" : ""}`}
-                  style={visibleResDots > 5 ? { width: 9 } : undefined}
-                />
-              ))}
+              <span className="hud-micro-label" data-testid="hud-charge-label">
+                Charge
+              </span>
+              <div
+                className="resonance-row"
+                role="progressbar"
+                aria-label="Shield charge bar"
+                aria-valuemin={0}
+                aria-valuemax={displayedGame.resonanceGoal}
+                aria-valuenow={displayedGame.resonance}
+              >
+                {Array.from({ length: visibleResDots }, (_, idx) => (
+                  <span
+                    key={idx}
+                    className={`res-dot ${idx < filledResDots ? "lit" : ""}`}
+                    style={visibleResDots > 5 ? { width: 8 } : undefined}
+                  />
+                ))}
+              </div>
             </div>
           </div>
 
@@ -2100,6 +2295,7 @@ export function EchoGrid({
                   title="Rewind 1 turn (Z)"
                   disabled={
                     Boolean(replay) ||
+                    Boolean(tutorial) ||
                     displayedGame.rewindsLeft <= 0 ||
                     undoStack.length === 0 ||
                     displayedGame.status !== "playing"
@@ -2117,7 +2313,10 @@ export function EchoGrid({
                 aria-label="Rewind one turn"
                 title="Rewind 1 turn (Z)"
                 disabled={
-                  Boolean(replay) || undoStack.length === 0 || displayedGame.status !== "playing"
+                  Boolean(replay) ||
+                  Boolean(tutorial) ||
+                  undoStack.length === 0 ||
+                  displayedGame.status !== "playing"
                 }
                 onClick={handleRewind}
               >
@@ -2126,15 +2325,55 @@ export function EchoGrid({
             )}
             <div className="cadence-wrap">
               <div className="cadence-meta">
-                <span className="hud-label">Ghost</span>
-                <span className="cadence-count">
-                  {displayedGame.echoes.length}/{maxEchoes}
+                <span className="hud-label" data-testid="hud-ghost-label">
+                  Ghosts {displayedGame.echoes.length}/{maxEchoes}
+                </span>
+                <span className="cadence-count" data-testid="hud-ghost-countdown">
+                  Next in {upcoming.turnsUntil}t
                 </span>
               </div>
               <EchoCadenceRing turnsUntil={upcoming.turnsUntil} interval={upcoming.interval} />
             </div>
           </div>
         </div>
+
+        {/* Interactive 3-Step Micro-Tutorial Banner */}
+        {!replay && tutorial && (
+          <div
+            className="tutorial-banner"
+            data-testid="tutorial-banner"
+            role="region"
+            aria-label="Interactive tutorial"
+          >
+            <div className="tutorial-copy">
+              <span className="tutorial-pill">
+                Step {tutorial.definition.stepNumber}/3 · {tutorial.definition.title}
+              </span>
+              <p className={`tutorial-prompt ${tutorial.feedback ? "feedback" : ""}`}>
+                {tutorial.feedback ?? tutorial.definition.prompt}
+              </p>
+            </div>
+            <div className="tutorial-actions">
+              <button
+                type="button"
+                className="mini-pill-btn accent"
+                data-testid="tutorial-wait-btn"
+                aria-label="Wait / Pulse in place"
+                onClick={() => performAction("P")}
+              >
+                Wait
+              </button>
+              <button
+                type="button"
+                className="mini-pill-btn"
+                data-testid="tutorial-skip-btn"
+                onClick={skipTutorial}
+              >
+                Skip
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Predictor "The Read" Live Tally & Status Strip */}
         {displayedGame.hunterActive && (
@@ -2180,6 +2419,8 @@ export function EchoGrid({
         {/* The Museum-Grade Board Stage */}
         <BoardStage
           game={displayedGame}
+          {...(tutorialDangerMap ? { dangerMap: tutorialDangerMap } : {})}
+          hitStop={hitStop}
           bumpDir={bumpDir}
           bumpSeq={bumpSeq}
           shaking={shaking}
@@ -2245,6 +2486,12 @@ export function EchoGrid({
                   className="quick-action-btn"
                   title="Restart run (R)"
                   onClick={() => {
+                    if (tutorialRef.current) {
+                      const resetTut = createTutorialSession(tutorialRef.current.stepIndex);
+                      tutorialRef.current = resetTut;
+                      setTutorial(resetTut);
+                      return;
+                    }
                     trackReplayClick();
                     startFreshRun(mode, { difficulty, rival: game.rival });
                   }}
@@ -2483,7 +2730,9 @@ export function EchoGrid({
         />
       )}
 
-      {showGuide && <GuideModal onClose={() => setShowGuide(false)} />}
+      {showGuide && (
+        <GuideModal onClose={() => setShowGuide(false)} onReplayTutorial={startTutorial} />
+      )}
 
       {/* Run Summary Sheet with Rival Verdict & AI Coach Insight */}
       {showSummary && game.status === "dead" && (
@@ -2492,7 +2741,44 @@ export function EchoGrid({
           bestForMode={bestForMode}
           isNewBest={summaryMeta.isNewBest}
           newlyUnlocked={summaryMeta.newlyUnlocked}
+          secretNotices={summaryMeta.secretNotices ?? []}
           insight={summaryMeta.insight ?? null}
+          showProfilePrompt={Boolean(
+            progress && !progress.profile.created && !progress.profile.guestSkipped,
+          )}
+          savedProfileHandle={postRunSavedHandle}
+          onQuickSaveHandle={async (handle) => {
+            if (!progress) return { ok: false, error: "Profile not loaded." };
+            const res = await syncProfileToSupabase(progress, {
+              handle,
+              avatarGlyph: progress.profile.avatarGlyph,
+              avatarHue: progress.profile.avatarHue,
+              bio: progress.profile.bio,
+            });
+            if (!res.ok) {
+              return res.error ? { ok: false, error: res.error } : { ok: false };
+            }
+            setPostRunSavedHandle(handle);
+            if (res.updatedProgress && game.turn > 0) {
+              void syncFinishedRunOnline(game, res.updatedProgress);
+            }
+            const reaction = SECRET_HANDLE_REACTIONS[handle.toLowerCase()];
+            showToast(reaction ? `★ ${reaction}` : `Welcome @${handle} — your Ghost is awake!`);
+            return { ok: true };
+          }}
+          onOpenFullProfileSetup={() => {
+            setShowSummary(false);
+            setProfileSetupMode("onboarding");
+          }}
+          onSkipProfilePrompt={() => {
+            if (!progress) return;
+            const skipped: PlayerProgress = {
+              ...progress,
+              profile: { ...progress.profile, guestSkipped: true },
+            };
+            saveProgress(skipped);
+            setProgress(skipped);
+          }}
           {...(summaryMeta.dailyResult?.percentile !== undefined
             ? { dailyPercentile: summaryMeta.dailyResult.percentile }
             : {})}

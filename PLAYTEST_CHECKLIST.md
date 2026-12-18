@@ -57,10 +57,11 @@
 ---
 
 ## Phase 3 — First Minute & Game Feel
-- **Engineering Gate:** `UNLOCKED (In Progress)`
+- **Engineering Gate:** `TECH PASS` (`RULES_VERSION = 3`)
 - **Human Gate:** `PENDING`
 - **Done When (Roadmap):** *Five first-time players reach their second run without help.*
 - **Human Playtest Checks:**
+  - [ ] Live mobile browser visual check (`390x844` & `360x800`): verify enlarged board sizing, hatched/icon danger tile legibility vs. pink ghost, HUD labels (`Shields`, `Charge`, `Ghosts`), and non-overlapping end-of-run secret banner *(deferred from automated browser check per user directive)*.
   - [ ] Give fresh-install mobile & desktop devices to 5 first-time players with zero coaching.
   - [ ] Verify all 5 boot straight onto the playable board, complete the 3 micro-tutorials (red danger tiles -> waiting/Pulse -> gems & near misses), play Run 1, enter a profile name afterward, and start Run 2 unassisted.
   - [ ] Confirm nobody asks what shields, charge bars, ghost countdowns, or red danger tiles vs. the pink ghost mean.
@@ -69,7 +70,7 @@
 ---
 
 ## Phase 4 — Reasons to Come Back
-- **Engineering Gate:** `LOCKED`
+- **Engineering Gate:** `UNLOCKED (In Progress)`
 - **Human Gate:** `PENDING`
 - **Done When (Roadmap):** *At least 3 of 10 testers are still playing a week later, without reminders.*
 - **Human Playtest Checks:**

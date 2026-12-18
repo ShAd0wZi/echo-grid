@@ -1,9 +1,13 @@
+import fs from "node:fs";
+import path from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EchoGrid } from "../components/EchoGrid";
+import { RunSummarySheet } from "../components/RunSummarySheet";
 import { createGame, DEFAULT_MUTATORS, step, type Action } from "../engine/echoGrid";
 import { loadPlaytestTelemetry, loadProgress, saveActiveRun } from "../engine/storage";
+import * as onlineFns from "../functions/online";
 
 vi.mock("../functions/daily", () => ({
   getDailyLeaderboard: vi.fn().mockResolvedValue({
@@ -120,7 +124,7 @@ vi.mock("../functions/online", async () => {
   };
 });
 
-function renderApp(gcTime?: number) {
+function renderApp(gcTime?: number, props?: { initialRivalHandle?: string }) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: {
@@ -131,24 +135,33 @@ function renderApp(gcTime?: number) {
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <EchoGrid />
+      <EchoGrid {...props} />
     </QueryClientProvider>,
   );
 }
 
-async function skipOnboarding() {
-  const skipBtn = await screen.findByRole("button", { name: /Skip for now/i });
-  fireEvent.click(skipBtn);
+async function skipTutorialIfActive() {
+  const skipBtn = screen.queryByTestId("tutorial-skip-btn");
+  if (skipBtn) {
+    fireEvent.click(skipBtn);
+  }
 }
 
-describe("EchoGrid v3 — Profile Onboarding, Adaptive Hunter UI, The Read & Online Rivals", () => {
+describe("EchoGrid v3 — Phase 3 First Minute, Game Feel, Adaptive Hunter UI & Online Rivals", () => {
   beforeEach(() => {
     localStorage.clear();
   });
 
-  it("shows first-launch Profile Creator, registers player handle, and opens Profile Brain viewer", async () => {
+  it("boots straight onto the playable board without blocking ProfileSetupModal and still supports manual Profile creation", async () => {
     renderApp();
 
+    expect(
+      screen.queryByRole("dialog", { name: /Create Your Echo Profile/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("grid")).toBeInTheDocument();
+    expect(screen.getByTestId("tutorial-banner")).toHaveTextContent(/Step 1\/3/i);
+
+    fireEvent.click(screen.getByRole("button", { name: /Create player profile/i }));
     expect(screen.getByRole("dialog", { name: /Create Your Echo Profile/i })).toBeInTheDocument();
 
     const input = screen.getByLabelText(/PLAYER HANDLE/i);
@@ -173,7 +186,7 @@ describe("EchoGrid v3 — Profile Onboarding, Adaptive Hunter UI, The Read & Onl
 
   it("opens on Medium with no separate Adaptive mode or meter, switches Easy/Medium/Hard, and rewinds cleanly", async () => {
     renderApp();
-    await skipOnboarding();
+    await skipTutorialIfActive();
 
     expect(screen.getByRole("grid")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Medium" })).toHaveAttribute("aria-pressed", "true");
@@ -195,7 +208,7 @@ describe("EchoGrid v3 — Profile Onboarding, Adaptive Hunter UI, The Read & Onl
 
   it("unlocks the hidden Phosphor Vector theme via Konami sequence and 7-tap brand emblem secret", async () => {
     renderApp();
-    await skipOnboarding();
+    await skipTutorialIfActive();
 
     fireEvent.click(screen.getByRole("button", { name: "Easy" }));
 
@@ -226,7 +239,7 @@ describe("EchoGrid v3 — Profile Onboarding, Adaptive Hunter UI, The Read & Onl
 
   it("loads real Online Arena rivals and launches a live Rival Ghost Challenge against a friend", async () => {
     renderApp();
-    await skipOnboarding();
+    await skipTutorialIfActive();
 
     fireEvent.click(
       screen.getByRole("button", { name: /Online Arena, Rivals, and Daily Leaderboard/i }),
@@ -243,7 +256,7 @@ describe("EchoGrid v3 — Profile Onboarding, Adaptive Hunter UI, The Read & Onl
 
   it("displays the live Near-Miss Pot beside the score, Rules v3 fresh leaderboard notice, and Playtest Telemetry controls", async () => {
     renderApp();
-    await skipOnboarding();
+    await skipTutorialIfActive();
 
     const potBadge = screen.getByTestId("game-pot");
     expect(potBadge).toHaveTextContent("POT0");
@@ -296,7 +309,6 @@ describe("EchoGrid v3 — Profile Onboarding, Adaptive Hunter UI, The Read & Onl
     saveActiveRun(med);
 
     const view = renderApp();
-    await skipOnboarding();
 
     expect(screen.getByTestId("game-score")).toHaveTextContent("171");
     expect(screen.getByTestId("game-pot")).toHaveTextContent("POT0");
@@ -336,7 +348,6 @@ describe("EchoGrid v3 — Profile Onboarding, Adaptive Hunter UI, The Read & Onl
     );
 
     renderApp();
-    await skipOnboarding();
     fireEvent.click(screen.getByRole("button", { name: "Easy" }));
 
     expect(screen.getByTestId("game-pot")).toHaveTextContent("POT5");
@@ -354,7 +365,6 @@ describe("EchoGrid v3 — Profile Onboarding, Adaptive Hunter UI, The Read & Onl
     saveActiveRun(med);
 
     renderApp();
-    await skipOnboarding();
 
     expect(screen.getByRole("button", { name: /Rewind one turn \(1 left\)/i })).toBeDisabled();
     expect(screen.getByRole("button", { name: /Reset/i })).toBeInTheDocument();
@@ -431,7 +441,6 @@ describe("EchoGrid v3 — Profile Onboarding, Adaptive Hunter UI, The Read & Onl
     saveActiveRun(med);
 
     renderApp();
-    await skipOnboarding();
 
     expect(screen.getByTestId("read-tally")).toHaveTextContent("Read you 0 of 0");
     expect(screen.queryByTestId("read-reveal-marker")).not.toBeInTheDocument();
@@ -465,7 +474,6 @@ describe("EchoGrid v3 — Profile Onboarding, Adaptive Hunter UI, The Read & Onl
     saveActiveRun(med);
 
     const medView = renderApp();
-    await skipOnboarding();
 
     fireEvent.keyDown(window, { key: "ArrowRight" });
     expect(screen.getByTestId("read-status")).toHaveTextContent("READ NEXT TURN");
@@ -527,7 +535,6 @@ describe("EchoGrid v3 — Profile Onboarding, Adaptive Hunter UI, The Read & Onl
     );
 
     renderApp();
-    await skipOnboarding();
 
     fireEvent.keyDown(window, { key: "ArrowUp" });
     expect(screen.getByTestId("read-status")).toHaveTextContent("READ ACTIVE · LOCKED");
@@ -578,7 +585,6 @@ describe("EchoGrid v3 — Profile Onboarding, Adaptive Hunter UI, The Read & Onl
     );
 
     const { container } = renderApp();
-    await skipOnboarding();
 
     expect(screen.getByTestId("read-status")).toHaveTextContent("READ ACTIVE · LOCKED");
 
@@ -607,7 +613,6 @@ describe("EchoGrid v3 — Profile Onboarding, Adaptive Hunter UI, The Read & Onl
       // Phase 1: Unmount immediately while burst timeouts, potBankAnim, and rAF handles are pending
       saveActiveRun(med);
       const view1 = renderApp(Infinity);
-      await skipOnboarding();
 
       vi.useFakeTimers();
       const setTimeoutSpy = vi.spyOn(window, "setTimeout");
@@ -652,7 +657,6 @@ describe("EchoGrid v3 — Profile Onboarding, Adaptive Hunter UI, The Read & Onl
       localStorage.clear();
       saveActiveRun(med);
       const view2 = renderApp(Infinity);
-      await skipOnboarding();
 
       vi.useFakeTimers();
       const setTimeoutSpy2 = vi.spyOn(window, "setTimeout");
@@ -688,5 +692,192 @@ describe("EchoGrid v3 — Profile Onboarding, Adaptive Hunter UI, The Read & Onl
     } finally {
       vi.useRealTimers();
     }
+  }, 15_000);
+
+  it("plays through all 3 interactive tutorial levels (red tiles -> Wait/Pulse -> graze & gem bank) and replays from Guide", async () => {
+    const { container } = renderApp();
+
+    // Boots straight onto playable board in Tutorial Step 1 with visible red danger tiles & warning icons
+    expect(screen.getByTestId("tutorial-banner")).toHaveTextContent(
+      /Step 1\/3 · Red Danger Tiles/i,
+    );
+    const moveUpTile = screen.getByRole("button", { name: "Move U" });
+    expect(moveUpTile).toHaveClass("danger-lethal");
+    expect(moveUpTile.querySelector('[data-testid="tile-danger-icon"]')).not.toBeNull();
+
+    // Step 1: Dodge red tiles (L -> U)
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    fireEvent.keyDown(window, { key: "ArrowUp" });
+    expect(screen.getByTestId("tutorial-banner")).toHaveTextContent(/Step 2\/3 · Wait with Pulse/i);
+
+    // Step 2: Wait / Pulse via Wait button or P/Space, then move R onto gem
+    fireEvent.click(screen.getByTestId("tutorial-wait-btn"));
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(screen.getByTestId("tutorial-banner")).toHaveTextContent(
+      /Step 3\/3 · Gems & Near Misses/i,
+    );
+
+    // Step 3: Graze beside ghost (R) -> triggers hit-stop without dropping buffered next move (R)
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(container.querySelector(".board-shell")).toHaveAttribute("data-hit-stop", "true");
+    expect(screen.getByTestId("game-pot")).toHaveTextContent("POT5");
+
+    // Immediately press R while hit-stop is active -> buffered input executes cleanly & finishes tutorial into Run 1
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(screen.queryByTestId("tutorial-banner")).not.toBeInTheDocument();
+    expect(loadProgress().stats.tutorialCompleted).toBe(true);
+
+    // Replay Tutorial trigger in Guide Modal re-opens Step 1 cleanly
+    fireEvent.click(screen.getByRole("button", { name: /How to play/i }));
+    fireEvent.click(screen.getByTestId("replay-tutorial-btn"));
+    expect(screen.getByTestId("tutorial-banner")).toHaveTextContent(
+      /Step 1\/3 · Red Danger Tiles/i,
+    );
+
+    // Skip button jumps directly to Run 1
+    fireEvent.click(screen.getByTestId("tutorial-skip-btn"));
+    expect(screen.queryByTestId("tutorial-banner")).not.toBeInTheDocument();
+  }, 15_000);
+
+  it("displays unmistakable HUD labels (Shields, Charge, Ghosts, Next countdown) and post-run Profile prompt after Run 1", async () => {
+    let med = createGame("golden-flow-medium-r3", "flow", DEFAULT_MUTATORS, "medium");
+    for (const actMove of "UUURDDRRDPULDLUULLDDDDUUUDLUUURDDDDDRUURRUURDDDD".split(
+      "",
+    ) as Action[]) {
+      med = step(med, actMove);
+    }
+    saveActiveRun(med);
+
+    renderApp();
+
+    expect(screen.getByTestId("hud-shields-label")).toHaveTextContent("Shields");
+    expect(screen.getByTestId("hud-charge-label")).toHaveTextContent("Charge");
+    expect(screen.getByTestId("hud-ghost-label")).toHaveTextContent(/Ghosts \d+\/\d+/i);
+    expect(screen.getByTestId("hud-ghost-countdown")).toHaveTextContent(/Next in \d+t/i);
+
+    // Finish Run 1 -> RunSummarySheet opens with Run 1 stats, learned habit, Watch Replay, Play Again, and optional name prompt
+    fireEvent.keyDown(window, { key: "ArrowUp" });
+    await screen.findByRole("dialog");
+
+    expect(screen.getByTestId("learned-habit-insight")).toHaveTextContent(/Learned habit:/i);
+    expect(screen.getByTestId("post-run-profile-prompt")).toBeInTheDocument();
+
+    // Play Again is NOT blocked by profile naming (becomes enabled after 400ms safety arm)
+    const playAgainBtn = screen.getByRole("button", { name: /Play Again/i });
+    await waitFor(() => expect(playAgainBtn).not.toBeDisabled());
+
+    // Saving handle inside post-run prompt keeps summary visible and saves profile cleanly
+    const handleInput = screen.getByLabelText("Profile name");
+    fireEvent.change(handleInput, { target: { value: "Nova" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Save$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("post-run-profile-saved")).toHaveTextContent(
+        /Saved profile as @Nova/i,
+      );
+    });
+    expect(loadProgress().profile.handle).toBe("Nova");
+  }, 15_000);
+
+  it("suppresses floating secret/phase toast banners when RunSummarySheet opens and docks secret notices inside summary", async () => {
+    let med = createGame("golden-flow-medium-r3", "flow", DEFAULT_MUTATORS, "medium");
+    for (const actMove of "UUURDDRRDPULDLUULLDDDDUUUDLUUURDDDDDRUURRUURDDD".split("") as Action[]) {
+      med = step(med, actMove);
+    }
+    saveActiveRun(med);
+
+    const { unmount } = renderApp();
+
+    // Trigger 7-tap brand secret toast right before fatal move (toast is active on screen)
+    const brand = screen.getByRole("button", { name: "Echo Grid" });
+    for (let i = 0; i < 7; i++) {
+      fireEvent.click(brand);
+    }
+    expect(screen.getByRole("status")).toHaveTextContent(/Echoes remember everything/i);
+
+    // Fatal move ends run -> 450ms later RunSummarySheet opens and floating toast is dismissed/hidden
+    fireEvent.keyDown(window, { key: "ArrowDown" });
+    fireEvent.keyDown(window, { key: "ArrowUp" });
+    await screen.findByRole("dialog");
+
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2 })).toBeVisible();
+    unmount();
+
+    // Also verify RunSummarySheet docks in-run secret banners cleanly below #summary-title
+    const deadWithSecret = {
+      ...createGame("secret-summary-check", "flow", DEFAULT_MUTATORS, "medium"),
+      status: "dead" as const,
+      turn: 12,
+      score: 180,
+      secretsTriggered: ["konami" as const],
+    };
+    render(
+      <RunSummarySheet
+        game={deadWithSecret}
+        bestForMode={180}
+        isNewBest={true}
+        newlyUnlocked={["matrix"]}
+        secretNotices={["★ SECRET HARMONY! Unlocked Phosphor Vector theme!"]}
+        onRestart={() => {}}
+        onWatchReplay={() => {}}
+        onShareCard={async () => true}
+        onCopyChallenge={async () => true}
+        onOpenOnlineHub={() => {}}
+        onOpenProfile={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    const titleEl = screen.getByRole("heading", { level: 2, name: /180/ });
+    const secretBanner = screen.getByTestId("summary-secret-banner");
+    expect(secretBanner).toHaveTextContent(/SECRET HARMONY/i);
+    expect(
+      Boolean(titleEl.compareDocumentPosition(secretBanner) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true);
+  }, 15_000);
+
+  it("launches ?rival= deep-link directly onto Rival duel without blocking ProfileSetupModal and keeps Phase 3 CSS before mobile @media", async () => {
+    const { createDefaultBrain } = await import("../engine/playerModel");
+    vi.mocked(onlineFns.getPlayerByHandle).mockResolvedValueOnce({
+      status: "live",
+      player: {
+        id: "player-maya",
+        handle: "Maya",
+        avatarGlyph: "prism",
+        avatarHue: 346,
+        bio: "Try catching my weaves",
+        archetype: "dancer",
+        ghostLevel: 6,
+        brain: createDefaultBrain(),
+        runsCount: 7,
+        bestAdaptiveScore: 340,
+        bestDailyScore: 210,
+        ghostWins: 4,
+        ghostLosses: 1,
+        rivalWins: 2,
+        createdAt: "2026-12-13T00:00:00.000Z",
+        updatedAt: "2026-12-13T00:00:00.000Z",
+      },
+    });
+
+    renderApp(undefined, { initialRivalHandle: "Maya" });
+    expect(
+      screen.queryByRole("dialog", { name: /Create Your Echo Profile/i }),
+    ).not.toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(screen.getByText(/vs @Maya's Ghost/i)).toBeInTheDocument();
+    });
+
+    // CSS ordering & danger hatching guardrails
+    const css = fs.readFileSync(path.resolve(process.cwd(), "src/styles.css"), "utf8");
+    const phase3Idx = css.indexOf("Phase 3 — First Minute Tutorial");
+    const media560Idx = css.lastIndexOf("@media (max-width: 560px)");
+    const media400Idx = css.lastIndexOf("@media (max-width: 400px)");
+    expect(phase3Idx).toBeGreaterThan(-1);
+    expect(phase3Idx).toBeLessThan(media560Idx);
+    expect(media560Idx).toBeLessThan(media400Idx);
+    expect(css).toMatch(/\.tile-cell\.danger-lethal[\s\S]*repeating-linear-gradient/);
+    expect(css).toMatch(/\.tile-cell\.danger-shield[\s\S]*repeating-linear-gradient/);
   }, 15_000);
 });

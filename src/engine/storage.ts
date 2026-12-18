@@ -166,6 +166,7 @@ export type PlayerProgress = {
     totalEchoesCleared: number;
     bestFlowEver: number;
     onboardingCompleted: boolean;
+    tutorialCompleted: boolean;
   };
   labMutators: Mutators;
   pendingDailySubmissions: Array<{
@@ -338,6 +339,7 @@ function defaultProgress(): PlayerProgress {
       totalEchoesCleared: 0,
       bestFlowEver: 1,
       onboardingCompleted: false,
+      tutorialCompleted: false,
     },
     labMutators: { ...DEFAULT_MUTATORS },
     pendingDailySubmissions: [],
@@ -466,6 +468,9 @@ export function loadProgress(): PlayerProgress {
     stats: {
       ...base.stats,
       ...stored.stats,
+      tutorialCompleted:
+        stored.stats?.tutorialCompleted ??
+        Boolean(stored.stats?.onboardingCompleted || (stored.stats?.runsPlayed ?? 0) > 0),
       ...(rulesChanged ? { bestFlowEver: 1 } : {}),
     },
     labMutators: {
@@ -639,6 +644,19 @@ export function recordSecretDiscovery(
   return { progress: next, isNewSecret, unlockedTheme };
 }
 
+export function markTutorialCompleted(current: PlayerProgress): PlayerProgress {
+  if (current.stats.tutorialCompleted) return current;
+  const next: PlayerProgress = {
+    ...current,
+    stats: {
+      ...current.stats,
+      tutorialCompleted: true,
+    },
+  };
+  saveProgress(next);
+  return next;
+}
+
 export function recordRunProgress(
   current: PlayerProgress,
   state: GameState,
@@ -746,6 +764,7 @@ export function recordRunProgress(
   let insight: RunInsight | null = null;
   if (finished) {
     next.stats.runsPlayed += 1;
+    next.stats.tutorialCompleted = true;
     next.stats.totalSignals += state.signalsCollected;
     next.stats.totalEchoesCleared += state.echoesCleared;
 

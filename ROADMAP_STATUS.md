@@ -9,10 +9,10 @@
 
 | Field | Value |
 | --- | --- |
-| **Current Phase** | **Phase 2 — A Ghost That Really Reads You ("The Read")** |
-| **Phase Gate Status** | `TECH PASS` *(Round 2 Adversarial QA re-audit passed; 0 open bugs — Phase 2 human playtest pending in `PLAYTEST_CHECKLIST.md`)* |
-| **Rules Version** | `RULES_VERSION = 3` (`src/engine/echoGrid.ts`) |
-| **Determinism Status** | **PASS (Core Engine Pure)** — 0 `Math.random()` / 0 DOM globals in core simulation; 3 pinned `v3` golden replays + `v1`/`v2` rejection checks + deep-freeze immutability tests passing *(4 documented Edge/replay caveats below)* |
+| **Current Phase** | **Phase 3 — First Minute & Game Feel** |
+| **Phase Gate Status** | `TECH PASS` *(Phase 3 automated engineering gate passed with 0 open bugs; ready for Parent Orchestrator commit & Phase 4 unlock; Human Playtest `PENDING` in `PLAYTEST_CHECKLIST.md`)* |
+| **Rules Version** | `RULES_VERSION = 3` (`src/engine/echoGrid.ts` — untouched in Phase 3; Flow/Daily/Rival simulation unchanged) |
+| **Determinism Status** | **PASS (Core Engine + Tutorial Pure)** — 0 `Math.random()` / 0 DOM globals in all 5 core simulation modules + `src/engine/tutorial.ts`; 3 pinned `v3` golden replays + `v1`/`v2` rejection checks + deep-freeze immutability tests passing *(4 documented Edge/replay caveats below)* |
 | **Last Updated** | 2026-12-18 |
 
 ---
@@ -24,8 +24,8 @@
 | **Phase 0** | Fix the Base + Determinism Audit + Agent Infra | `v1` | `TECH PASS` *(Human Playtest: `PENDING` in `PLAYTEST_CHECKLIST.md`)* |
 | **Phase 1** | Make Gems Matter (Near-Miss Pot + Playtest Telemetry) | `v2` | `TECH PASS` *(Human Playtest: `PENDING` in `PLAYTEST_CHECKLIST.md`)* |
 | **Phase 2** | A Ghost That Really Reads You (The Read) | `v3` | `TECH PASS` *(Human Playtest: `PENDING` in `PLAYTEST_CHECKLIST.md`)* |
-| **Phase 3** | First Minute & Game Feel | — | `UNLOCKED` (Phase 2 `TECH PASS`) |
-| **Phase 4** | Reasons to Come Back | — | `LOCKED` (gated on Phase 3 `TECH PASS`) |
+| **Phase 3** | First Minute & Game Feel | `v3` | `TECH PASS` *(Human Playtest: `PENDING` in `PLAYTEST_CHECKLIST.md`)* |
+| **Phase 4** | Reasons to Come Back | — | `UNLOCKED` (Phase 3 `TECH PASS`) |
 | **Phase 5** | Online Server Verification & Launch | — | `LOCKED` (gated on Phase 4 `TECH PASS`) |
 
 ---
@@ -57,7 +57,7 @@ Audited core simulation modules: `src/engine/echoGrid.ts`, `src/engine/ghostAI.t
 
 ## Latest Bot Benchmark Table
 
-**Command:** `node scripts/run-bot-benchmark.mjs --runs=200 --max-turns=300 --difficulties=easy,medium,hard` *(154.84s)*
+**Command:** `node scripts/run-bot-benchmark.mjs --runs=200 --max-turns=300 --difficulties=easy,medium,hard` *(90.11s QA run — verified 100% identical to Phase 2 `v3` baseline)*
 **Rules Version:** `v3` · **Runs/Bot:** `200` · **Turn Cap:** `300` · **Seeds:** deterministic (`bench-r3-<difficulty>-0000..0199`)
 
 ### Bot Benchmark — Rules v3 (200 runs/bot, 300-turn cap)
@@ -122,52 +122,33 @@ Audited core simulation modules: `src/engine/echoGrid.ts`, `src/engine/ghostAI.t
 
 ## Last Builder Changes
 
-**Phase:** Phase 2 — A Ghost That Really Reads You ("The Read")
-**Gameplay Rule Changed (`RULES_VERSION` `2` → `3`):** Added **The Read** cycle (`idle` → 1-turn `warning` → `active` hidden guess committed before player move → post-move `resolved` reveal), Context Predictor (`last 3 moves + gem direction + nearest ghost/corner + baseline prior + recency decay`), exit-closing squad coordination for non-Predictor ghosts, and post-run learned habit insights.
+**Phase:** Phase 3 — First Minute & Game Feel
+**Gameplay Rules:** `RULES_VERSION` remains `3` (`src/engine/echoGrid.ts`, `ghostAI.ts`, `director.ts`, `playerModel.ts`, `replay.ts` untouched — zero diff on Flow/Daily/Rival simulation).
 
-### Modified Files (22 total — zero edits to `supabase/migrations/`, `drizzle/`, `src/routeTree.gen.ts`, or `LOVABLE` block)
-1. **Deterministic Context Predictor & Learned Habit Insights (`src/engine/playerModel.ts`):**
-   - Extended `LiveRunLearner` with recency-decayed (`0.92` global, `0.78` local) n-gram tables (`ngram3`, `ngram2`, `ngram1`), 8-way `gemDirCounts`, diagonal `axisPref`, `threatActionCounts`, relative `dodgeRelCounts`, `cornerCounts`, and composite `contextCounts`.
-   - Upgraded `predictNextActions` with baseline cold-start priors, last-3-moves ladder, gem direction + axis tie-break preference, nearest-ghost & cornered dodge reflex, visible-danger avoidance (without reading hidden Read state), and deterministic scoring/tie-breaking.
-   - Added `deriveLearnedHabitInsight(learner)` and `learnedHabit` on `RunInsight` (e.g. `"You go left when cornered"`, `"You rush straight toward gems"`, `"You clear horizontal lanes first toward gems"`).
-2. **Exit-Closing Ghost Squad & Read Predictor Bridge (`src/engine/ghostAI.ts`):**
-   - Updated `selectNextHunterRole` to bring `"predictor"` in on Spawn 1 (and restore if cleared by Prism) while preserving Rival squad DNA on Spawn 2+.
-   - Upgraded `planHunterSquadMoves` so `interceptor`, `herder`, and `stalker` coordinate across distinct uncovered escape exits around the player without stacking, while keeping every non-Read ghost move visibly telegraphed.
-   - Added `computeReadPrediction` and enriched `getTopPredictedAction` with full context.
-3. **Core Engine "The Read" Lifecycle (`src/engine/echoGrid.ts`, `src/engine/replay.ts`):**
-   - Bumped `RULES_VERSION = 3`.
-   - Added `ReadPhase`, `ReadGuess`, `ReadReveal`, `read_warning` & `read_resolved` `StepEvent`s, and `readState` / `readCooldown` / `pendingReadGuess` / `lastReadReveal` / `readHits` / `readAttempts` / `readOutsmartStreak` to `GameState`.
-   - Implemented Read resolution: right guess costs `1` shield (preserving pot), or empties `nearMissPot` when unshielded, or resets Flow + `-15` scaled score if both are `0`; wrong guess pays an outsmart bonus (`score` once a gem is banked, `nearMissPot` before first gem).
-   - Verified `getDangerMap(state)` remains strictly invariant to `pendingReadGuess`.
-   - Extended `VerifiedRun` in `src/engine/replay.ts` with `readHits`, `readAttempts`, and `readAccuracy`.
-4. **Storage Versioning, Telemetry & Schema (`src/engine/storage.ts`, `docs/supabase-schema.sql`):**
-   - Updated `loadPlaytestTelemetry` to isolate stale `r2` telemetry and updated `recordPlaytestRun` to record real `readHits`, `readAttempts`, and `readAccuracy`.
-   - Updated `recordRunProgress` so finished runs (`turns >= 1`) always emit `RunInsight` with concrete `learnedHabit` (while keeping `updateBrainFromRun` gated on `mode !== "zen" && turns >= 4`).
-   - Updated default `p_rules_version integer default 3` in `docs/supabase-schema.sql`.
-5. **HUD Read Tally, Warning/Reveal UI, Summary & Mobile CSS (`src/components/EchoGrid.tsx`, `src/components/BoardStage.tsx`, `src/components/RunSummarySheet.tsx`, `src/components/PlaytestTelemetryPanel.tsx`, `src/components/OnlineHubModal.tsx`, `src/components/GuideModal.tsx`, `src/styles.css`):**
-   - Added `.read-strip` with `data-testid="read-tally"` (`Read you X of Y`) and `data-testid="read-status"` (`READ NEXT TURN`, `READ ACTIVE · LOCKED`, post-move `Guessed <X> · READ!/OUTSMARTED!`).
-   - Added subtle Predictor lock-on visual state on `predictor` entities (without leaking `pendingReadGuess`) and brief post-move `data-testid="read-reveal-marker"` on `BoardStage.tsx` + floating Read bursts in `EchoGrid.tsx`.
-   - Rendered concrete `data-testid="learned-habit-insight"` and `data-testid="summary-read-tally"` in `RunSummarySheet.tsx`, added `Read Acc` & `Replay %` to `PlaytestTelemetryPanel.tsx`, and updated `OnlineHubModal.tsx` & `GuideModal.tsx` for Rules v3.
-   - Placed all Phase 2 base CSS rules before `@media (max-width: 560px)` and `@media (max-width: 400px)` for clean responsive layout on `360x800` and `390x844`.
-6. **Benchmark & Test Coverage (`scripts/bot-benchmark.ts`, `src/engine/determinism.test.ts`, `src/engine/echoGrid.test.ts`, `src/engine/playerModel.test.ts`, `src/engine/ghostAI.test.ts`, `src/engine/storage.test.ts`, `src/server/onlineService.test.ts`, `src/test/echo-ui.test.tsx`):**
-   - Added `fixed-habit` and `anti-habit` bots and Read accuracy reporting to `scripts/bot-benchmark.ts`.
-   - Pinned `v3` golden vectors + `v1`/`v2` rejection tests in `determinism.test.ts`, and added unit + jsdom UI tests covering Read lifecycle, zero `getDangerMap` leakage, shield/pot/bonus resolution, Context Predictor `>= 60%` accuracy & recency decay, squad exit coordination, real telemetry Read accuracy, and post-run learned habit UI (**10/10 test files, 59/59 tests passing**).
+### Modified & Added Files (12 total — zero Phase 4–5 leakage; zero edits to `supabase/migrations/`, `drizzle/`, `src/routeTree.gen.ts`, or `LOVABLE` block)
+1. **Pure Deterministic 3-Step Interactive Tutorial (`src/engine/tutorial.ts`, `src/engine/storage.ts`, `src/components/GuideModal.tsx`, `src/components/EchoGrid.tsx`):**
+   - Added pure deterministic `src/engine/tutorial.ts` (0 `Math.random()`, 0 `Date.now()`, 0 DOM globals) implementing 3 bite-sized interactive grid lessons:
+     - **Step 1 — Red Danger Tiles:** Dodge telegraphed red hatched `!` danger tiles to grab the green gem.
+     - **Step 2 — Wait with Pulse:** Use Wait / Pulse (`Space`, `P`, Wait button, or tap player piece) so the patrolling ghost overshoots past the gem.
+     - **Step 3 — Gems & Near Misses:** Graze 1 tile beside the ghost to charge `POT`, then grab the green gem to bank `POT` into Score (re-issuing a gem if grabbed before grazing so players can never softlock).
+   - Added `stats.tutorialCompleted` + `markTutorialCompleted` in `src/engine/storage.ts` (fresh storage starts directly on Step 1; returning/migrated players retain `tutorialCompleted: true`), plus `Skip` button (`data-testid="tutorial-skip-btn"`) and `Replay Tutorial` trigger in `GuideModal.tsx` (`data-testid="replay-tutorial-btn"`).
+2. **Boot Straight Onto Playable Board + Post-Run Profile Prompt (`src/components/EchoGrid.tsx`, `src/components/RunSummarySheet.tsx`):**
+   - Removed blocking `ProfileSetupModal` on initial page load so new users boot straight onto the playable board and can start playing within seconds; preserved `/?rival=` deep-link immediate launch and manual Profile creation/editing.
+   - Added lightweight optional **Name your Ghost** inline prompt inside `RunSummarySheet` (`data-testid="post-run-profile-prompt"`) after Run 1 completes without obscuring `#summary-title` or disabling `Play Again`, plus preserved coaching tip, learned habit insight, and `Watch Replay`.
+3. **Unmistakable HUD Labels & Danger Tile Visual Distinction (`src/components/EchoGrid.tsx`, `src/components/BoardStage.tsx`, `src/styles.css`):**
+   - Explicitly labeled **Shields** (`data-testid="hud-shields-label"`), **Charge** (`data-testid="hud-charge-label"` with `role="progressbar"`), and **Ghosts X/Y · Next in Nt** (`data-testid="hud-ghost-label"`, `data-testid="hud-ghost-countdown"`, `{turnsUntil}t` inside `EchoCadenceRing`).
+   - Separated danger tiles visually from pink/magenta ghosts (`danger-lethal` vivid crimson/red-orange & `danger-shield` amber-gold instead of `--echo` pink) with explicit diagonal `repeating-linear-gradient` hatching AND inline SVG hazard triangle `!` warning icons (`data-testid="tile-danger-icon"`).
+4. **Juice & Sensory Feedback (`src/engine/sound.ts`, `src/components/EchoGrid.tsx`, `src/components/BoardStage.tsx`, `src/styles.css`):**
+   - Added non-blocking `75ms` near-miss visual hit-stop freeze (`hitStop` / `.board-shell.hit-stop` / `data-hit-stop="true"`) on `graze` events (respecting `prefers-reduced-motion`, cleaned up on unmount, never dropping buffered inputs) + `[14, 16, 22]` haptic buzz.
+   - Upgraded `playStepAudio` in `src/engine/sound.ts` (`PENTATONIC_HZ` D4→A6, `signalChainStreak`, `resetAudioChain`) so consecutive `inPar` gem pickups and rising `flow` chains play strictly ascending musical notes even past `×8` Flow.
+   - Added signature sharp tritone-and-bass audio sting (`932.33 -> 659.25 Hz` + `185 -> 138.59 Hz` + `[24, 16, 36]` haptic) in `sound.ts` whenever `read_resolved` fires with `hit === true`.
+5. **Larger Mobile Board & Secret Pop-up End-of-Run Fix (`src/styles.css`, `src/components/EchoGrid.tsx`, `src/components/RunSummarySheet.tsx`):**
+   - Reclaimed horizontal/vertical padding in `@media (max-width: 560px)` / `@media (max-width: 400px)` (`width: min(100%, calc(100dvh - 276px))`, `--gap: 4px`, `6px–8px` shell padding) so `.board-shell` and tiles render noticeably larger on `390x844` and `360x800` phones with zero horizontal overflow; placed all Phase 3 base rules cleanly before `@media` blocks.
+   - Fixed floating `.toast-banner` overlapping `#summary-title` by hiding/clearing floating toasts whenever `showSummary` opens (`{toast && !showSummary && ...}`) and docking triggered secret notices inside `RunSummarySheet` (`data-testid="summary-secret-banner"`) below the header.
+6. **Tests (`src/engine/tutorial.test.ts`, `src/engine/sound.test.ts`, `src/engine/storage.test.ts`, `src/test/echo-ui.test.tsx`):**
+   - Added unit tests for all 3 tutorial steps + purity check, `sound.ts` rising gem chains / Read hit sting / near-miss haptics via mocked `AudioContext` + `navigator.vibrate`, `storage.ts` `tutorialCompleted` checks, and jsdom UI tests for straight-to-board boot, 3-step tutorial + Guide replay, post-run profile prompt, HUD labels & danger tile attributes, non-blocking near-miss hit-stop, secret banner non-overlap, `/?rival=` deep-link, and CSS cascade ordering (**12/12 test files, 73/73 tests passing**).
 
-- **Pre-Handoff Verification:** `npx tsc --noEmit` (exit 0), `npm run lint` (exit 0), `npm run test` (exit 0, 10/10 files, 62/62 tests), `npm run build` (exit 0, `.output/public/sw.js` generated), `npm run build:mobile` (exit 0, `dist-mobile/sw.js` generated with `./workbox-dcde9eb3` and relative precache entries), static hygiene checks clean, and full 200-run/300-turn bot benchmark completed (`154.84s`).
-
-### Phase 2 QA Remediation (Round 1 — 3/3 Bugs Fixed)
-Zero core gameplay rule changes (`RULES_VERSION` remains `3`, `src/engine/` untouched during remediation, golden replays and bot benchmark unchanged). Fixed all 3 Round 1 QA bugs across `src/components/EchoGrid.tsx` and added regression tests in `src/test/echo-ui.test.tsx`:
-1. **[HIGH — Fixed] Rewind locked across Read reveal boundary (`src/components/EchoGrid.tsx`, `src/test/echo-ui.test.tsx`):**
-   - Updated `performAction` to clear `undoStack` (and synchronized `undoStackRef`) whenever `next.readState === "resolved"`, `current.readState === "active"`, or `next.lastEvents.some((e) => e.type === "read_resolved")`, naturally disabling the Rewind button (`undoStack.length === 0`) until the next non-Read move.
-   - Added defensive guards in `handleRewind` rejecting `current.readState === "resolved"` and `prevSnapshot.readState === "active"`, reading `undoStackRef.current` synchronously so rapid keystrokes cannot bypass state flush, while confirming `saveActiveRun` never persists `undoStack`.
-   - Added deterministic Medium + Easy regression test in `src/test/echo-ui.test.tsx` verifying both Rewind button and `Z`/`Backspace` cannot rewind onto an `active` Read turn once revealed (including across `idle -> resolved -> active` on Easy).
-2. **[LOW — Fixed] Omit `+0` on simultaneous death + outsmart (`src/components/EchoGrid.tsx`, `src/test/echo-ui.test.tsx`):**
-   - Updated `[data-testid="read-status"]` to omit `+0` when `lastReadReveal.bonusPoints <= 0` (`Guessed ${predictedAction} · OUTSMARTED!`), and updated `pushBurstsFromEvents` to emit `"OUTSMARTED"` (without `+0`) when `!evt.hit && evt.bonusPoints <= 0`.
-   - Added deterministic regression test in `src/test/echo-ui.test.tsx` (`dead-outsmart-0`) verifying both the status badge and floating burst omit `+0`.
-3. **[LOW — Fixed] Unmount cleanup for transient timers & `requestAnimationFrame` handles (`src/components/EchoGrid.tsx`, `src/test/echo-ui.test.tsx`):**
-   - Tracked burst timeout IDs (`burstTimersRef`), `scorePop` (`scorePopRafRef` / `scorePopTimerRef`), `potGainPop` (`potGainRafRef` / `potGainTimerRef`), `triggerShake` (`shakeRafRef` / `shakeTimerRef`), and `logoPulse` (`logoPulseRafRef` / `logoPulseTimerRef`) alongside `potTimerRef`, `summaryTimerRef`, and `toastTimerRef`, clearing all active timers & canceling pending `rAF` handles in the component unmount cleanup `useEffect` (with `mountedRef` guard).
-   - Added deterministic regression test in `src/test/echo-ui.test.tsx` verifying unmount clears every transient timeout and `rAF` handle both pre-rAF and post-rAF mid-animation.
-- **Post-Remediation Verification:** `npx tsc --noEmit` (exit 0), `npm run lint` (exit 0, 0 warnings/errors), `npm run test` (exit 0, `10/10` files, `62/62` tests), `npm run build` (exit 0, `.output/public/sw.js` generated), `npm run build:mobile` (exit 0, `dist-mobile/sw.js` generated with `./workbox-dcde9eb3` and relative precache entries), and static hygiene checks clean.
+- **Pre-Handoff Verification:** `npx tsc --noEmit` (exit 0), `npm run lint` (exit 0, 0 errors/warnings), `npm run test` (exit 0, `12/12` files, `73/73` tests), `npm run build` (exit 0, `.output/public/sw.js` generated, `2250` B), `npm run build:mobile` (exit 0, `dist-mobile/sw.js` generated, `1715` B, relative `./workbox-dcde9eb3` & relative precache entries), static hygiene checks clean (`0` legacy slug / `0` `server/` client imports), `git diff` on core v3 engine files empty, and full 200-run/300-turn bot benchmark verified (`122.63s`).
 
 ---
 
@@ -175,22 +156,21 @@ Zero core gameplay rule changes (`RULES_VERSION` remains `3`, `src/engine/` unto
 
 | Field | Value |
 | --- | --- |
-| **Verdict** | **`TECH PASS`** *(Round 2 Adversarial QA re-audit — 3/3 Round 1 bugs verified resolved; 0 open bugs)* |
-| **Phase Audited** | Phase 2 — A Ghost That Really Reads You ("The Read") (Round 2) |
-| **Auditor** | Adversarial QA Tester (`qa-tester`) |
-| **Audit Date / Commit** | `2026-12-18` · Base `db53189` + uncommitted Phase 2 working tree |
+| **Verdict** | `TECH PASS` |
+| **Phase Audited** | Phase 3 — First Minute & Game Feel *(Automated Engineering Gate; live browser/device checks deferred to `PLAYTEST_CHECKLIST.md` per no-browser directive)* |
+| **Auditor** | `qa-tester` (Independent Adversarial QA Tester Subagent) |
+| **Audit Date / Commit** | 2026-12-18 · Uncommitted Phase 3 working tree atop `c900d38` |
 | **Open Bugs** | None |
 
-### Independent 6-Area Audit Evidence
+### Phase 3 QA Audit Evidence Table (All 6 Non-Browser Areas)
 
-| Area | Status | Verified Evidence |
+| Audit Area | Result | Verified Evidence |
 | --- | --- | --- |
-| **1. Phase Gating, Git Hygiene, Lovable & Server Decoupling** | **PASS** | `git diff db53189 --stat`: 22 Phase 2 files only; zero Phase 3–5 scope leaks (`ProfileSetupModal` intact, no 3 tutorials, no hit-stop/haptics/Read audio sting, no chapters/echo-race/Edge Functions). `LOVABLE:BEGIN..END` intact in `AGENTS.md`; zero edits to `supabase/migrations/`, `drizzle/`, `src/routeTree.gen.ts`. `grep -rn "echo-grid-neon-survival" README.md .github/workflows src mobile scripts` -> 0 matches; `grep -rn "server/" src/components src/routes src/engine mobile` -> 0 matches. |
-| **2. Typecheck, Lint, Web SSR + Mobile Builds & `sw.js`** | **PASS** | `npx tsc --noEmit` (exit 0), `npm run lint` (exit 0, 0 errors/warnings), `npm run build` (exit 0, `.output/public/sw.js` `2250` B with `./workbox-9e56adfa` & 16 precache entries), `npm run build:mobile` (exit 0, `dist-mobile/sw.js` `1715` B with `./workbox-dcde9eb3` & 10 precache entries). |
-| **3. Adversarial Code Audit, Bug Remediation & Full Test Suite** | **PASS** | `npm run test` passed cleanly (`10/10` files, `62/62` tests, zero uncaught errors). Verified all 3 Round 1 fixes: (1) Rewind locked across Read reveal (`EchoGrid.tsx:1174-1182, 1324-1353, 2101-2122`): `performAction` clears `undoStack`/`undoStackRef` on `active -> resolved`, `handleRewind` synchronously checks `undoStackRef`, `current.readState === "resolved"`, and `prevSnapshot.readState === "active"`, and `saveActiveRun` never persists `undoStack`, making peeking/rewinding across `active -> resolved` or `idle -> resolved -> active` (Easy 3 rewinds) impossible via Rewind button, `Z`, `Backspace`, or active-run reload; (2) `OUTSMARTED!` omits `+0` in both `[data-testid="read-status"]` (`EchoGrid.tsx:2172`) and `.fx-float` bursts (`EchoGrid.tsx:474-479`); (3) all transient timeouts and `rAF` handles in `EchoGrid.tsx` (`burstTimersRef`, `potTimerRef`, `summaryTimerRef`, `toastTimerRef`, `shake`/`logoPulse`/`scorePop`/`potGain` refs + `mountedRef`) are tracked and cleaned up on unmount. Read secrecy (`getDangerMap`, `BoardStage.tsx`), Read penalties/bonuses, `playerModel.ts` Context Predictor, `ghostAI.ts` exit-closing squad, Daily neutral brain, `RULES_VERSION = 3` isolation, telemetry Read Acc, and wildcard escaping verified clean. |
-| **4. Offline `sw.js` & Static PWA Manifest *(No Live Browser)*** | **PASS** | `dist-mobile/sw.js` uses relative `define(["./workbox-dcde9eb3"],...)`, relative precache URLs (`index.html`, `app.webmanifest`, `assets/index-*.css`, `assets/index-*.js`, icons), and `NavigationRoute(createHandlerBoundToURL("index.html"))`. `dist-mobile/index.html` uses `./` relative script/CSS/manifest/icon paths. `public/app.webmanifest` uses `"start_url": "./"` and `"scope": "./"`. `src/engine/pwa.ts` uses `./sw.js` / `./` (live browser reload deferred to `PLAYTEST_CHECKLIST.md`). |
-| **5. Responsive CSS Cascade & jsdom UI Audit *(No Live Browser)*** | **PASS** | `src/styles.css` places all Phase 2 rules (lines `2962–3130`) before `@media (max-width: 560px)` (`3132–3219`) and `@media (max-width: 400px)` (`3221–3317`), reserving board viewport height (`calc(100dvh - 326px)`) and wrapping `.pot-summary-strip` into 2 columns at `<= 400px`. All 11 jsdom UI tests in `src/test/echo-ui.test.tsx` pass cleanly including Read Rewind lock, `+0` omission, and unmount timer/rAF cleanup regressions (live `390x844` / `360x800` inspection deferred to `PLAYTEST_CHECKLIST.md`). |
-| **6. Bot Benchmark Reproducibility & `>= 60%` Read Accuracy Gate** | **PASS** | `node scripts/run-bot-benchmark.mjs --runs=200 --max-turns=300 --difficulties=easy,medium,hard` (`89.57s`) matched `ROADMAP_STATUS.md` identically across all tables: `Fixed-habit bot` Read Acc **79.9%** Easy (`1953/2445`), **78.8%** Medium (`1381/1753`), **80.0%** Hard (`1153/1441`), **79.6%** combined (`4487/5639`); `Anti-habit` dropped accuracy to **52.9%** (`3498/6617`) and outscored `Fixed-habit` on all tiers (`1,511` vs `1,063`, `673` vs `548`, `526` vs `498`); `Ignores gems` remained crushed at **60** (`3.4%`/`6.7%`/`10.6%`). `.github/workflows/{ci,deploy-web,build-apk}.yml` wired properly (Phase 0–2 commits remain local ahead of `origin/main`). |
+| 1. Phase Gating, Git Hygiene, Lovable Boundaries & Server Decoupling | `PASS` | `git diff c900d38 --stat` touches Phase 3 files only; `RULES_VERSION = 3` and core `v3` simulation files (`echoGrid.ts`, `ghostAI.ts`, `director.ts`, `playerModel.ts`, `replay.ts`) have zero diff; zero Phase 4–5 features leaked; `LOVABLE` block in `AGENTS.md`, `src/routeTree.gen.ts`, `supabase/migrations/`, and `drizzle/` untouched; `grep` confirms 0 `echo-grid-neon-survival` refs in repo source/CI and 0 `server/` client imports. |
+| 2. Typecheck, Lint, Web SSR + Mobile Builds & `sw.js` Artifacts | `PASS` | `npx tsc --noEmit` (exit 0), `npm run lint` (exit 0, 0 errors/warnings), `npm run build` (exit 0, `.output/public/sw.js` 2250 B, 16 precache entries), `npm run build:mobile` (exit 0, `dist-mobile/sw.js` 1715 B). |
+| 3. Full Unit, UI, Wildcard Fuzzing, Determinism & Adversarial Code Audit | `PASS` | `npm run test` passed `12/12` files (`73/73` tests), including `tutorial.test.ts` (4 tests + 0 `Math.random`/DOM globals check), `sound.test.ts` (3 tests), `storage.test.ts` (3 tests), `determinism.test.ts` (6 tests), `onlineService.test.ts` (10 wildcard/versioning tests), and `echo-ui.test.tsx` (15 tests). Direct-to-board boot, 3-step tutorial isolation (no `activeRun`/`PlayerBrain`/`PlaytestTelemetry`/leaderboard pollution), Skip/Replay Tutorial, post-run handle prompt, `/?rival=` deep-link, HUD labels, danger tile hatching+icon, non-blocking 75ms `hitStop` + unmount cleanup, and secret-banner non-overlap verified. |
+| 4. Offline `sw.js` & Static PWA Manifest Audit *(No Live Browser)* | `PASS` | `dist-mobile/sw.js` imports relative `./workbox-dcde9eb3`, precaches 10 relative URLs (`index.html`, `app.webmanifest`, icons, `assets/*`), and binds `NavigationRoute` to `index.html`; `public/app.webmanifest` & `dist-mobile/app.webmanifest` use `./` `start_url`/`scope`/icons; `src/engine/pwa.ts` + `pwa.test.ts` resolve `./sw.js` & `./`. |
+| 5. Responsive CSS Cascade & jsdom UI Audit *(No Live Browser)* | `PASS` | `src/styles.css` places all Phase 3 base rules (lines 3172–3321) before `@media (max-width: 560px)` (3323–3442) and `@media (max-width: 400px)` (3444–3558); mobile board sizing (`width: min(100%, calc(100dvh - 276px))`, `6px` padding, `4px` gap) yields larger tiles on `390x844` and `360x800` with zero horizontal overflow; `{toast && !showSummary}` + `summary-secret-banner` prevents `#summary-title` overlap; `echo-ui.test.tsx` verifies all flows. |
+| 6. Bot Benchmark Consistency & CI Status | `PASS` | `node scripts/run-bot-benchmark.mjs --runs=200 --max-turns=300 --difficulties=easy,medium,hard` (`90.11s`) reproduces exact `v3` table (`79.6%` fixed-habit Read Acc, `1,783`/`892`/`568` top gem+graze medians, `60` gem-ignorer). `.github/workflows/{ci,deploy-web,build-apk}.yml` wire tests, builds, `sw.js`, and bot benchmarks cleanly. *(Live device/browser checks remain deferred in `PLAYTEST_CHECKLIST.md`.)* |
 
-### Open Bugs
-None
+*(Previous Phase 2 Round 2 Audit passed with `TECH PASS` and 0 open bugs prior to Phase 3 unlock.)*

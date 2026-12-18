@@ -106,6 +106,7 @@ describe("Storage Versioning (Rules v3 Reset) & Playtest Telemetry", () => {
     expect(migrated.unlockedThemes).toContain("matrix");
     expect(migrated.discoveredSecrets).toContain("konami");
     expect(migrated.stats.onboardingCompleted).toBe(true);
+    expect(migrated.stats.tutorialCompleted).toBe(true);
 
     // Subsequent loads keep v2 scores intact
     migrated.bests.flow = 777;
@@ -117,6 +118,7 @@ describe("Storage Versioning (Rules v3 Reset) & Playtest Telemetry", () => {
 
   it("ignores legacy v1 online scores during applyOnlineProfileToProgress", () => {
     const progress = loadProgress();
+    expect(progress.stats.tutorialCompleted).toBe(false);
     const baseOnline = {
       id: "player-1",
       handle: "Tester",

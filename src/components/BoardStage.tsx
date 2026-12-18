@@ -7,6 +7,7 @@ import {
   sameTile,
   upcomingEchoSpawn,
   type Action,
+  type DangerInfo,
   type Direction,
   type Echo,
   type GameState,
@@ -23,6 +24,8 @@ export type VisualBurst = {
 
 type BoardStageProps = {
   game: GameState;
+  dangerMap?: Record<Action, DangerInfo>;
+  hitStop?: boolean;
   bumpDir: Direction | null;
   bumpSeq: number;
   shaking: boolean;
@@ -92,6 +95,8 @@ function riftBorderColor(kind: Echo["kind"]): string | undefined {
 
 export function BoardStage({
   game,
+  dangerMap,
+  hitStop = false,
   bumpDir,
   bumpSeq,
   shaking,
@@ -103,7 +108,8 @@ export function BoardStage({
   const size = game.mutators.gridSize;
   const wrap = game.mutators.wrapGrid;
   const upcoming = upcomingEchoSpawn(game);
-  const dangers = interactive && game.status === "playing" ? getDangerMap(game) : null;
+  const dangers =
+    interactive && game.status === "playing" ? (dangerMap ?? getDangerMap(game)) : null;
 
   const tileActionMap = new Map<string, Action>();
   const tileDangerMap = new Map<string, "lethal" | "shield">();
@@ -133,12 +139,14 @@ export function BoardStage({
 
   return (
     <div
+      data-hit-stop={hitStop ? "true" : undefined}
       className={[
         "board-shell",
         isOverdrive ? "overdrive-glow" : game.flow >= 3 ? "flow-glow" : "",
         hasPrism ? "prism-glow" : "",
         game.mode === "rival" ? "rival-glow" : "",
         wrap ? "wrap-active" : "",
+        hitStop ? "hit-stop" : "",
         shaking ? "shake" : "",
       ]
         .filter(Boolean)
@@ -172,6 +180,7 @@ export function BoardStage({
                 key={key}
                 type="button"
                 tabIndex={-1}
+                data-danger={danger ?? undefined}
                 aria-label={
                   isMonolith
                     ? `Blocked monolith ${x + 1}, ${y + 1}`
@@ -196,7 +205,33 @@ export function BoardStage({
                   e.stopPropagation();
                   onTileAction(action);
                 }}
-              />
+              >
+                {danger && (
+                  <span className="tile-danger-badge" aria-hidden="true">
+                    <svg
+                      className="tile-danger-icon"
+                      data-testid="tile-danger-icon"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="M12 3.2L21.2 19.4a1 1 0 0 1-.87 1.5H3.67a1 1 0 0 1-.87-1.5L12 3.2z"
+                        stroke="currentColor"
+                        strokeWidth="2.2"
+                        strokeLinejoin="round"
+                      />
+                      <path
+                        d="M12 9.4v4.7"
+                        stroke="currentColor"
+                        strokeWidth="2.4"
+                        strokeLinecap="round"
+                      />
+                      <circle cx="12" cy="17.2" r="1.35" fill="currentColor" />
+                    </svg>
+                  </span>
+                )}
+              </button>
             );
           })}
         </div>

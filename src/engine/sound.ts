@@ -6,9 +6,10 @@ export type SoundOptions = {
   hapticsEnabled: boolean;
   soundscape: SoundscapeId;
   gridSize?: GridSize;
+  gemChain?: number;
 };
 
-// D Major Pentatonic spanning D4 -> D6 (warm, resonant, phone-speaker friendly)
+// D Major Pentatonic spanning D4 -> A6 (warm, resonant, phone-speaker friendly)
 const PENTATONIC_HZ = [
   293.66, // D4
   329.63, // E4
@@ -21,6 +22,9 @@ const PENTATONIC_HZ = [
   880.0, // A5
   987.77, // B5
   1174.66, // D6
+  1318.51, // E6
+  1479.98, // F#6
+  1760.0, // A6
 ];
 
 type AudioEngine = {
@@ -33,6 +37,19 @@ type AudioEngine = {
 
 let engine: AudioEngine | undefined;
 let visibilityBound = false;
+let signalChainStreak = 0;
+let lastSignalFlow = 0;
+
+export function resetAudioChain(): void {
+  signalChainStreak = 0;
+  lastSignalFlow = 0;
+}
+
+export function resetAudioEngine(): void {
+  engine = undefined;
+  visibilityBound = false;
+  resetAudioChain();
+}
 
 function prefersReducedMotion(): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
@@ -328,7 +345,8 @@ export function playStepAudio(events: StepEvent[], options: SoundOptions): void 
       e.type === "death" ||
       e.type === "shield_break" ||
       e.type === "echo_clear" ||
-      e.type === "secret",
+      e.type === "secret" ||
+      (e.type === "read_resolved" && e.hit),
   );
 
   for (const event of events) {
@@ -376,12 +394,23 @@ export function playStepAudio(events: StepEvent[], options: SoundOptions): void 
             echoAmount: 0.45,
           });
         }
-        triggerHaptic(10, options.hapticsEnabled);
+        triggerHaptic([14, 16, 22], options.hapticsEnabled);
         break;
       }
       case "signal": {
+        if (event.inPar) {
+          signalChainStreak =
+            event.flow > lastSignalFlow
+              ? Math.max(signalChainStreak + 1, event.flow)
+              : signalChainStreak + 1;
+        } else {
+          signalChainStreak = Math.max(1, event.flow);
+        }
+        lastSignalFlow = event.flow;
+
         if (audio) {
-          const noteIdx = Math.min(PENTATONIC_HZ.length - 1, Math.max(0, event.flow));
+          const effectiveStep = options.gemChain ?? Math.max(event.flow, signalChainStreak);
+          const noteIdx = Math.min(PENTATONIC_HZ.length - 1, Math.max(0, effectiveStep - 1));
           const root = PENTATONIC_HZ[noteIdx] ?? 440;
           const pan = panForPoint(event.at, size);
           playVoice(audio, options.soundscape, root, {
@@ -516,8 +545,44 @@ export function playStepAudio(events: StepEvent[], options: SoundOptions): void 
         }
         break;
       }
+      case "read_resolved": {
+        if (event.hit) {
+          if (audio) {
+            const pan = panForPoint(event.at, size);
+            playVoice(audio, options.soundscape, 932.33, {
+              duration: 0.14,
+              peakGain: 0.13,
+              pan,
+              echoAmount: 0.45,
+              glideTo: 659.25,
+            });
+            playVoice(audio, options.soundscape, 185.0, {
+              startOffset: 0.04,
+              duration: 0.28,
+              peakGain: 0.125,
+              pan,
+              echoAmount: 0.52,
+              glideTo: 138.59,
+            });
+          }
+          triggerHaptic([24, 16, 36], options.hapticsEnabled);
+        } else if (audio && !hasMajor) {
+          const pan = panForPoint(event.at, size);
+          playVoice(audio, options.soundscape, 587.33, {
+            duration: 0.15,
+            peakGain: 0.065,
+            pan,
+            echoAmount: 0.38,
+            glideTo: 880.0,
+          });
+        }
+        break;
+      }
       case "shield_break":
       case "zen_phase": {
+        if (event.type === "shield_break") {
+          resetAudioChain();
+        }
         if (audio) {
           const pan = panForPoint(event.at, size);
           playVoice(audio, options.soundscape, 369.99, {
@@ -540,6 +605,7 @@ export function playStepAudio(events: StepEvent[], options: SoundOptions): void 
         break;
       }
       case "death": {
+        resetAudioChain();
         if (audio) {
           [293.66, 220.0, 146.83].forEach((hz, idx) => {
             playVoice(audio, options.soundscape, hz, {
