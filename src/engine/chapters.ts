@@ -1,4 +1,4 @@
-import type { HunterRole } from "./ghostAI";
+import type { HunterRole } from "./ghostAI.ts";
 
 export type ChapterId = "ch1" | "ch2" | "ch3" | "ch4" | "ch5";
 export type ChapterGhostFocus = HunterRole | "boss";

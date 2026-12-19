@@ -13,7 +13,7 @@
 | **Phase Gate Status** | `TECH PASS` *(Human Playtest: `PENDING` in `PLAYTEST_CHECKLIST.md`)* |
 | **Rules Version** | `RULES_VERSION = 4` (`src/engine/echoGrid.ts` — unchanged from Phase 4; Phase 5 changes online security, verification, sync codes, Habit Duels, and launch packaging only) |
 | **Determinism Status** | **PASS (Core Engine + Chapters + Tutorial + Edge Function Verifier Pure)** — 0 `Math.random()` / 0 DOM globals / 0 Node `Buffer` in core simulation & `supabase/functions/verify-run/{handler,index}.ts`; 3 pinned `v4` golden replays + Daily divergent-`PlayerBrain` gem isolation + `v1`/`v2`/`v3` rejection checks + RFC 4648 base64url fallback + Echo/Chapter determinism tests passing |
-| **Last Updated** | 2026-12-18 |
+| **Last Updated** | 2026-12-19 |
 
 ---
 
@@ -157,17 +157,22 @@ Audited core simulation modules: `src/engine/echoGrid.ts`, `src/engine/ghostAI.t
    - Updated `syncProfileToSupabase` (`options?: { requireLiveSync?: boolean }`, returning `status: OnlineConnectionStatus`) and `onRotateSyncCode` so rotating/upgrading a Sync Code on any online-capable profile (`isSupabaseConfigured()`, existing `playerId`, `onlineSynced`, or `status === "offline"`) requires confirmed `status === "live"` sync; offline failures preserve the existing `syncCode` and surface `"Offline: couldn't reach server to rotate Sync Code. Your previous code remains active."`.
    - Restricted offline-only local rotation strictly to unconfigured local-only profiles (`!onlineProfile && !isSupabaseConfigured()`), reporting `"Local Sync Code rotated (offline mode)."` without claiming server invalidation, and added regression tests in `src/test/echo-ui.test.tsx`.
 
+### Live Supabase Deployment (`cdwikugcuipljubcnqto` — Applied 2026-12-19)
+- **PostgreSQL Schema & Security Migrations Applied:** `20261218143057_echo_grid_v4_tables_and_indexes`, `20261218143648_echo_grid_v4_upsert_player_profile`, `20261218145151_echo_grid_v4_restore_profile_by_sync_code`, `20261218145250_echo_grid_v4_submit_run_rpcs`, and `20261218145355_echo_grid_v4_privilege_lockdown`.
+  - Added `sync_restore_attempts`, `best_rules_version`, per-version `adaptive_runs` uniqueness, `daily_runs.rules_version`, and `rival_challenges` habit/mode columns.
+  - Revoked all `EXECUTE` privileges on obsolete pre-Phase-5 RPC overloads (`public, anon, authenticated, service_role`) and restricted the 4 sensitive Phase 5 RPCs (`submit_daily_run_rpc`, `submit_adaptive_run_rpc`, `submit_rival_challenge_rpc`, `restore_profile_by_sync_code`) exclusively to `service_role` (verified via live `anon` REST calls returning HTTP `401` `42501 permission denied` / `300 PGRST203` and Supabase Security Advisors showing zero sensitive `SECURITY DEFINER` warnings).
+- **Deno Core Module Compatibility & `verify-run` Edge Function v2 Deployed (`ACTIVE`, `--no-verify-jwt`):**
+  - Added explicit `.ts` relative import extensions inside pure core modules (`src/engine/{chapters,director,echoGrid,ghostAI,replay}.ts`) so Deno Edge Runtime bundles `src/engine/` natively without requiring `sloppy-imports`.
+  - Live HTTP smoke checks against `https://cdwikugcuipljubcnqto.supabase.co/functions/v1/verify-run`: `OPTIONS` -> `204` + CORS, malformed JSON -> `400 INVALID_JSON`, `rulesVersion: 1` -> `400 RULES_VERSION_MISMATCH` (`expected r4`), unauthenticated `rulesVersion: 4` -> `401 UNAUTHORIZED_PROFILE` (verifying `SUPABASE_URL` & `SUPABASE_SERVICE_ROLE_KEY` lookup against `player_secrets`), invalid sync restore -> `400 INVALID_SYNC_CODE`, `public_players` -> `200 []`, `player_secrets` / `sync_restore_attempts` -> `401 42501 permission denied`.
+
 ---
 
-## Manual Production Deployment Instructions (Run Only When Ready to Go Live)
+## Remaining Manual Launch Steps (CI / Storefronts Only — Supabase Already Live)
 
-1. **Supabase SQL Migration:**
-   - Open your Supabase Dashboard -> **SQL Editor** -> run the full contents of `docs/migrations/001_phase5_server_verification_and_security.sql` (or `docs/supabase-schema.sql` on a brand-new project).
-   - Verify in **Database -> Functions** / **API Docs** that `submit_daily_run_rpc`, `submit_adaptive_run_rpc`, `submit_rival_challenge_rpc`, and `restore_profile_by_sync_code` are executable only by `service_role`, and `sync_restore_attempts` has RLS enabled with no public access.
-2. **Deploy Supabase Edge Function (`verify-run`):**
-   - Ensure Supabase CLI is authenticated (`npx supabase login` and `npx supabase link --project-ref <YOUR_PROJECT_REF>`).
-   - Verify Edge Function secrets exist (Supabase sets `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` automatically; confirm via `npx supabase secrets list`).
-   - Deploy: `npx supabase functions deploy verify-run --no-verify-jwt` (the function performs its own strict `(clientId, tokenHash)` authentication against `public.player_secrets` and also accepts the public `anon` `apikey`/`Authorization` header from static PWA / itch.io / Android clients).
+1. **Supabase SQL Migration (DONE on `cdwikugcuipljubcnqto`):**
+   - Already applied on 2026-12-19 (`20261218143057`–`20261218145355`) and verified via REST privilege checks (`401 42501`) and Supabase Security Advisors. Source of truth remains `docs/migrations/001_phase5_server_verification_and_security.sql` and `docs/supabase-schema.sql`.
+2. **Deploy Supabase Edge Function `verify-run` (DONE on `cdwikugcuipljubcnqto`, v2 `ACTIVE`):**
+   - Already deployed (`verify_jwt: false`) and live-tested. If you re-deploy via CLI later, run `npx supabase functions deploy verify-run --no-verify-jwt` (Supabase sets `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` automatically).
 3. **GitHub Actions Secrets & CI Deployment:**
    - Configure repository secrets in GitHub -> **Settings -> Secrets and variables -> Actions**:
      - Web / Mobile / itch.io Supabase client env: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`.

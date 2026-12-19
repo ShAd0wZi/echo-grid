@@ -5,8 +5,8 @@ import {
   type GridPoint,
   type LiveRunLearner,
   type PlayerBrain,
-} from "./playerModel";
-import type { SquadProfile } from "./ghostAI";
+} from "./playerModel.ts";
+import type { SquadProfile } from "./ghostAI.ts";
 
 function manhattan(a: GridPoint, b: GridPoint, gridSize: number, wrapGrid: boolean): number {
   const dx = Math.abs(a.x - b.x);

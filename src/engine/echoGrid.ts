@@ -4,8 +4,8 @@ import {
   selectChapterSpawnRole,
   type ChapterDefinition,
   type ChapterId,
-} from "./chapters";
-import { selectAdaptiveMonolithCandidate, selectAdaptiveSignalCandidate } from "./director";
+} from "./chapters.ts";
+import { selectAdaptiveMonolithCandidate, selectAdaptiveSignalCandidate } from "./director.ts";
 import {
   computeBackgroundPressure,
   computeReadPrediction,
@@ -17,7 +17,7 @@ import {
   type HunterEchoInput,
   type HunterIntent,
   type HunterRole,
-} from "./ghostAI";
+} from "./ghostAI.ts";
 import {
   computeEffectiveBrain,
   createDefaultBrain,
@@ -28,7 +28,7 @@ import {
   type LiveRunLearner,
   type PlayerBrain,
   type RivalProfile,
-} from "./playerModel";
+} from "./playerModel.ts";
 
 export const RULES_VERSION = 4 as const;
 export const DEFAULT_GRID_SIZE = 6 as const;

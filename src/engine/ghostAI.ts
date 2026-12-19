@@ -9,7 +9,7 @@ import {
   type MoveDir,
   type PlayerBrain,
   type PredictContextEcho,
-} from "./playerModel";
+} from "./playerModel.ts";
 
 export type HunterRole = "stalker" | "predictor" | "interceptor" | "herder";
 export type HunterIntent = "trail" | "cut" | "predict" | "guard" | "flank" | "surge";

@@ -89,8 +89,8 @@
 - **Done When (Roadmap):** *A faked score is rejected in a test, and a stranger can install and play.*
 - **Human Playtest & Launch Checks:**
   - [ ] Live mobile browser visual check (`390x844` & `360x800`): verify Habit Duel cards, Sync Code rotation/restore UI, and offline `sw.js` reload cleanly *(deferred from automated browser check per user directive)*.
-  - [ ] Apply Phase 5 SQL migrations and deploy the Deno replay-verifier Supabase Edge Function to production Supabase (see manual deploy steps in `ROADMAP_STATUS.md`).
-  - [ ] Smoke-test live production submission (legitimate run accepted; tampered score rejected; rate-limited sync code restore works).
+  - [x] Apply Phase 5 SQL migrations and deploy the Deno replay-verifier Supabase Edge Function to production Supabase (`cdwikugcuipljubcnqto` updated with all 5 `echo_grid_v4_*` schema/security migrations and `verify-run` v2 `ACTIVE`; verified via read-only live HTTP smoke checks & Supabase security advisors).
+  - [ ] Smoke-test live production submission with a real device profile (legitimate fatal run accepted & persisted; tampered score rejected; rate-limited sync code restore works).
   - [ ] Test friend habit-ghost challenge end-to-end between two separate devices/accounts.
   - [ ] Publish itch.io web bundle and verify a stranger can load and play cleanly in an iframe/tab.
   - [ ] Upload signed Google Play `.aab` to internal/closed test track and verify a stranger can install and play on an Android device.

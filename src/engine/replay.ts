@@ -1,4 +1,4 @@
-import { getChapterById, isChapterId } from "./chapters";
+import { getChapterById, isChapterId } from "./chapters.ts";
 import {
   createGame,
   dailyNumber,
@@ -17,7 +17,7 @@ import {
   type GridSize,
   type Mode,
   type Mutators,
-} from "./echoGrid";
+} from "./echoGrid.ts";
 
 export { RULES_VERSION };
 
