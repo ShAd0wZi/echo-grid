@@ -120,6 +120,12 @@ Audited core simulation modules: `src/engine/echoGrid.ts`, `src/engine/ghostAI.t
 
 ## Last Builder Changes
 
+**Latest UI/UX Update (2026-12-19):** Replaced the game screen presentation with the “Playable Score” direction while preserving gameplay and simulation behavior.
+- Reworked `src/components/EchoGrid.tsx` and `src/styles.css` into a centered, board-led desktop layout with a compact, labeled hunter-intent readout and a board-first portrait layout; refreshed typography, colors, theme presentation, score cadence, and responsive controls.
+- Updated the default theme presentation in `src/engine/storage.ts`, root theme metadata in `src/routes/__root.tsx`, and the accessible cadence/intent assertions in `src/test/echo-ui.test.tsx`; clarified the signal hint so it stays accurate across themes.
+- Added `PRODUCT.md`, `DESIGN.md`, and `.impeccable/design.json`; refreshed final desktop (`1440x900`) and mobile (`390x844`) views under `.impeccable/review/`.
+- Verification: web and mobile builds, lint, TypeScript, and all 25 focused `src/test/echo-ui.test.tsx` tests pass. `RULES_VERSION` remains `4`; no gameplay rules changed, so the existing v4 benchmark table and determinism results are unchanged.
+
 **Phase:** Phase 5 — Online Security & Launch Readiness (Code + Local Verification Only)
 **Gameplay Rules:** `RULES_VERSION` remains `4` (zero gameplay simulation changes; verified identical 200-run/300-turn bot benchmark and golden replay hashes).
 

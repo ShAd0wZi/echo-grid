@@ -1,0 +1,308 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-19T18:34:22+05:30",
+  "title": "Design System: Echo Grid — Playable Score",
+  "extensions": {
+    "colorMeta": {
+      "score-paper": {
+        "role": "neutral",
+        "displayName": "Score Paper",
+        "canonical": "#f1ead8",
+        "tonalRamp": ["#2d291f", "#514a3b", "#756d58", "#999176", "#bdb796", "#cfcaac", "#dfdcc2", "#f1ead8"]
+      },
+      "paper-surface": {
+        "role": "neutral",
+        "displayName": "Paper Surface",
+        "canonical": "#f8f2e3",
+        "tonalRamp": ["#2d2a21", "#514c3e", "#756f5c", "#99927a", "#bdb697", "#cfcab5", "#e4dfcb", "#f8f2e3"]
+      },
+      "paper-elevated": {
+        "role": "neutral",
+        "displayName": "Paper Elevated",
+        "canonical": "#fffaf0",
+        "tonalRamp": ["#302d26", "#555044", "#797565", "#9d9986", "#c1bda7", "#d8d4c2", "#eee8d8", "#fffaf0"]
+      },
+      "arena-cobalt": {
+        "role": "primary",
+        "displayName": "Arena Cobalt",
+        "canonical": "#1d347f",
+        "tonalRamp": ["#10182f", "#18265b", "#203493", "#2b45a5", "#465cae", "#6a7bbc", "#909bcf", "#bbc3e5"]
+      },
+      "tile-cobalt": {
+        "role": "primary",
+        "displayName": "Tile Cobalt",
+        "canonical": "#263d9a",
+        "tonalRamp": ["#10172d", "#192454", "#20327e", "#263d9a", "#465db1", "#687bc1", "#909ed1", "#bcc5e4"]
+      },
+      "tile-edge": {
+        "role": "neutral",
+        "displayName": "Tile Edge",
+        "canonical": "#4960b4",
+        "tonalRamp": ["#15192d", "#252e55", "#33417b", "#4960b4", "#6478be", "#8795cf", "#adb7dc", "#d1d6eb"]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#18244c",
+        "tonalRamp": ["#080b16", "#10172b", "#18244c", "#283963", "#43547d", "#69769a", "#9aa2b7", "#ccd0db"]
+      },
+      "muted-ink": {
+        "role": "neutral",
+        "displayName": "Muted Ink",
+        "canonical": "#4f5c80",
+        "tonalRamp": ["#171b27", "#293149", "#3a4666", "#4f5c80", "#69769a", "#8a94ad", "#adb4c5", "#d0d3de"]
+      },
+      "staff-line": {
+        "role": "neutral",
+        "displayName": "Staff Line",
+        "canonical": "#c7bfae",
+        "tonalRamp": ["#28261f", "#4a463b", "#6d6757", "#918b73", "#b1aa91", "#c7bfae", "#ddd7c7", "#eeeadf"]
+      },
+      "player-red": {
+        "role": "primary",
+        "displayName": "Player Red",
+        "canonical": "#b83f2c",
+        "tonalRamp": ["#32120d", "#641e14", "#922f20", "#b83f2c", "#c85f4e", "#d68678", "#e5afa4", "#f1d1ca"]
+      },
+      "player-on-red": {
+        "role": "neutral",
+        "displayName": "Player On Red",
+        "canonical": "#fff8e9",
+        "tonalRamp": ["#302d25", "#555043", "#79745f", "#9d987b", "#c1bca1", "#d8d2be", "#eee8d7", "#fff8e9"]
+      },
+      "echo-mint": {
+        "role": "secondary",
+        "displayName": "Echo Mint",
+        "canonical": "#a5ddc8",
+        "tonalRamp": ["#18231f", "#2d493e", "#416c5d", "#5a907d", "#79b19d", "#98cbb7", "#bce0d2", "#d9eee4"]
+      },
+      "signal-gold": {
+        "role": "secondary",
+        "displayName": "Signal Gold",
+        "canonical": "#e7bd4c",
+        "tonalRamp": ["#302712", "#5b4b21", "#86712f", "#ad9041", "#cab45f", "#dcc879", "#eadb9d", "#f4ecc2"]
+      },
+      "signal-ink": {
+        "role": "neutral",
+        "displayName": "Signal Ink",
+        "canonical": "#76570f",
+        "tonalRamp": ["#1d180a", "#3a2d10", "#574315", "#76570f", "#947b31", "#b39e5c", "#d0c18f", "#e9dfbd"]
+      },
+      "prism-blue": {
+        "role": "secondary",
+        "displayName": "Prism Blue",
+        "canonical": "#2d56a9",
+        "tonalRamp": ["#10172a", "#192a55", "#203e7f", "#2d56a9", "#4d70b7", "#718fc7", "#9eb1d7", "#c9d3e8"]
+      },
+      "danger-red": {
+        "role": "semantic",
+        "displayName": "Danger Red",
+        "canonical": "#c74232",
+        "tonalRamp": ["#30110e", "#641d16", "#982f24", "#c74232", "#d45f50", "#df8276", "#edaea5", "#f4cfc8"]
+      },
+      "phantom-lilac": {
+        "role": "secondary",
+        "displayName": "Phantom Lilac",
+        "canonical": "#d3c1ff",
+        "tonalRamp": ["#272338", "#49405f", "#6a6086", "#8c81ad", "#ada1c9", "#c3b4df", "#d9cfef", "#ece6f8"]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Brand wordmarks, compact HUD labels, and chapter headings."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Sheet titles and primary condensed actions."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Instructions, descriptions, and general interface copy."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Mode, control, and compact interface labels."
+      },
+      "counter": {
+        "displayName": "Counter",
+        "purpose": "Scores, turns, Read results, and other real numeric state."
+      }
+    },
+    "shadows": [
+      {
+        "name": "board",
+        "value": "0 22px 48px #13204a35",
+        "purpose": "Structural lift for the live game board."
+      },
+      {
+        "name": "sheet",
+        "value": "0 24px 60px #101a3c35",
+        "purpose": "Elevation for sheets, modals, and toast overlays."
+      }
+    ],
+    "motion": [
+      {
+        "name": "score-pop",
+        "value": "220ms cubic-bezier(0.22, 1.4, 0.36, 1)",
+        "purpose": "Brief emphasis for score and unlock changes."
+      },
+      {
+        "name": "sheet-entry",
+        "value": "220ms cubic-bezier(0.22, 1.15, 0.36, 1)",
+        "purpose": "Modal and sheet reveal."
+      },
+      {
+        "name": "control",
+        "value": "140ms ease",
+        "purpose": "Borders, hover fills, and control feedback."
+      },
+      {
+        "name": "theme",
+        "value": "360ms ease",
+        "purpose": "Background and theme transition."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "portrait-compact",
+        "value": "560px"
+      },
+      {
+        "name": "portrait-xsmall",
+        "value": "400px"
+      },
+      {
+        "name": "landscape-short",
+        "value": "560px height"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary CTA",
+      "kind": "button",
+      "refersTo": "primary-cta",
+      "description": "Full-width player action for confirm or continue.",
+      "html": "<button class=\"ds-primary-cta\">PLAY AGAIN</button>",
+      "css": ".ds-primary-cta { width: 100%; min-height: 48px; border: 0; border-radius: 4px; background: #b83f2c; color: #fff8e9; font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif; font-size: 18px; font-weight: 700; padding: 12px 18px; } .ds-primary-cta:hover { filter: brightness(1.06); } .ds-primary-cta:focus-visible { outline: 3px solid #b83f2c; outline-offset: 3px; } .ds-primary-cta:active { transform: scale(.98); }"
+    },
+    {
+      "name": "Secondary CTA",
+      "kind": "button",
+      "refersTo": "secondary-cta",
+      "description": "Low-emphasis bordered action.",
+      "html": "<button class=\"ds-secondary-cta\">RESET RUN</button>",
+      "css": ".ds-secondary-cta { min-height: 44px; border: 1px solid #c7bfae; border-radius: 4px; background: #f8f2e3; color: #18244c; font-family: 'Atkinson Hyperlegible', system-ui, sans-serif; font-size: 13px; font-weight: 600; padding: 10px 14px; } .ds-secondary-cta:hover { border-color: #b83f2c; color: #b83f2c; } .ds-secondary-cta:focus-visible { outline: 3px solid #b83f2c; outline-offset: 3px; } .ds-secondary-cta:active { transform: scale(.98); }"
+    },
+    {
+      "name": "Icon Button",
+      "kind": "button",
+      "refersTo": "icon-button",
+      "description": "Compact icon action with accessible 44px target.",
+      "html": "<button class=\"ds-icon-button\" aria-label=\"Reset\">R</button>",
+      "css": ".ds-icon-button { width: 44px; height: 44px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: #18244c; font-family: 'JetBrains Mono', monospace; font-weight: 700; } .ds-icon-button:hover { border-color: #c7bfae; background: #fffaf0; } .ds-icon-button:focus-visible { outline: 3px solid #b83f2c; outline-offset: 3px; } .ds-icon-button:active { transform: scale(.95); }"
+    },
+    {
+      "name": "Mode Pill",
+      "kind": "nav",
+      "refersTo": "mode-pill",
+      "description": "Flat underlined navigation for game modes.",
+      "html": "<nav class=\"ds-mode-nav\"><button class=\"ds-mode-pill ds-active\">Flow</button><button class=\"ds-mode-pill\">Daily</button></nav>",
+      "css": ".ds-mode-nav { display: inline-flex; gap: 6px; border-bottom: 1px solid #c7bfae; } .ds-mode-pill { min-height: 42px; border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: transparent; color: #4f5c80; padding: 8px 11px 6px; font-size: 12px; font-weight: 600; } .ds-mode-pill.ds-active { color: #b83f2c; border-bottom-color: #b83f2c; } .ds-mode-pill:focus-visible { outline: 3px solid #b83f2c; outline-offset: 3px; }"
+    },
+    {
+      "name": "Sheet Card",
+      "kind": "card",
+      "refersTo": "sheet-card",
+      "description": "Scrollable modal surface for profiles, Studio, and run summaries.",
+      "html": "<section class=\"ds-sheet-card\"><h2 class=\"ds-sheet-title\">Run Summary</h2><p class=\"ds-sheet-copy\">Your next move is waiting.</p></section>",
+      "css": ".ds-sheet-card { max-width: 540px; border: 1px solid #c7bfae; border-radius: 8px; background: #fffaf0; color: #18244c; box-shadow: 0 24px 60px #101a3c35; padding: clamp(20px, 3vw, 30px); } .ds-sheet-title { margin: 0; font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif; font-size: 28px; font-weight: 700; letter-spacing: -.01em; } .ds-sheet-copy { margin: 2px 0 0; color: #4f5c80; font-size: 13px; }"
+    },
+    {
+      "name": "Score HUD",
+      "kind": "card",
+      "refersTo": "score-hud",
+      "description": "Compact play-critical counters and charge states.",
+      "html": "<section class=\"ds-score-hud\"><span class=\"ds-hud-label\">Score</span><strong class=\"ds-hud-score\">128</strong><span class=\"ds-hud-pot\">POT 12</span></section>",
+      "css": ".ds-score-hud { display: grid; gap: 6px; border: 1px solid #fff9e833; border-radius: 7px; background: #fffaf0; color: #18244c; padding: 16px; } .ds-hud-label { color: #4f5c80; font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; } .ds-hud-score { font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif; font-size: 48px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; } .ds-hud-pot { width: fit-content; border: 1px solid #c7bfae; border-radius: 3px; background: #f8f2e3; color: #4f5c80; font-family: 'JetBrains Mono', monospace; font-size: 11.5px; font-weight: 700; padding: 3px 7px; }"
+    },
+    {
+      "name": "Board",
+      "kind": "custom",
+      "refersTo": "board",
+      "description": "Square cobalt play field with a paper structural surround.",
+      "html": "<section class=\"ds-board\"><div class=\"ds-board-grid\"><span></span><span></span><span></span><span></span><span></span><span></span></div></section>",
+      "css": ".ds-board { width: 240px; aspect-ratio: 1; border: 1px solid #fff9e855; border-radius: 8px; background: #fffaf0; box-shadow: 0 22px 48px #13204a35; padding: 12px; } .ds-board-grid { height: 100%; display: grid; grid-template-columns: repeat(6, 1fr); grid-template-rows: repeat(6, 1fr); gap: 3px; border-radius: 4px; } .ds-board-grid span { border: 1px solid #4960b4; border-radius: 1px; background: #263d9a; }"
+    },
+    {
+      "name": "D-pad Button",
+      "kind": "custom",
+      "refersTo": "dpad-button",
+      "description": "Ergonomic directional control for touch play.",
+      "html": "<button class=\"ds-dpad-button\">PULSE</button>",
+      "css": ".ds-dpad-button { width: 44px; height: 44px; border: 1px solid #c7bfae; border-radius: 4px; background: #f8f2e3; color: #18244c; font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 700; } .ds-dpad-button:active { transform: scale(.92); border-color: #b83f2c; } .ds-dpad-button:focus-visible { outline: 3px solid #b83f2c; outline-offset: 3px; }"
+    },
+    {
+      "name": "Read Strip",
+      "kind": "custom",
+      "refersTo": "score-hud",
+      "description": "Plain-language hunter Read result tied beside the board.",
+      "html": "<section class=\"ds-read-strip\"><span>Read you <strong>2</strong> of <strong>5</strong></span><span class=\"ds-read-state\">READ ACTIVE</span></section>",
+      "css": ".ds-read-strip { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; border: 1px solid #fff9e833; border-radius: 4px; background: #f8f2e3; color: #18244c; padding: 10px 12px; font-size: 12px; } .ds-read-state { border: 1px solid #4960b4; border-radius: 3px; color: #2d56a9; font-family: 'JetBrains Mono', monospace; font-size: 10px; font-weight: 700; padding: 3px 6px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Printed Performance",
+    "overview": "Playable Score turns a live run into a legible musical sheet: the cobalt arena is the stage, warm paper panels carry score-critical information, and small marks show commitments before the next move resolves. The visual language is quiet enough for repeated turns but animated enough to make banking, grazing, and danger feel immediate.\n\nThe build favors a direct spot-color system over atmospheric illustration. Arena, score, intent, and counters keep separate jobs, with condensed headings for quick scanning and highly readable prose for instructions. The page is a responsive score sheet, not a poster or a dense analytics dashboard.",
+    "keyCharacteristics": [
+      "Cobalt arena with warm score-paper information surfaces",
+      "Plain-language hunter intent aligned beside the board",
+      "Condensed display headings and real tabular counters",
+      "Fine staff-like rules, measured gaps, and restrained tonal elevation",
+      "Reusable motion cues for committed moves, charges, and score changes"
+    ],
+    "rules": [
+      {
+        "name": "The Role-First Rule",
+        "body": "A spot color belongs to a game meaning (player, Echo, Signal, Prism, danger), never to decoration.",
+        "section": "colors"
+      },
+      {
+        "name": "The Counter Exception Rule",
+        "body": "Tabular numerals are reserved for real counters and state; they are not used as decorative type.",
+        "section": "typography"
+      },
+      {
+        "name": "The Board-First Rule",
+        "body": "Hunter intent is plainly labeled next to the board on desktop and immediately after the board on mobile; mode, profile, and settings never become the first reading target during play.",
+        "section": "layout"
+      },
+      {
+        "name": "No Floating Chrome Rule",
+        "body": "Shifts in surface role come from measured tonal differences and borders; hard offset shadows and glossy card stacks are not part of this world.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Mark Rule",
+        "body": "A rounded rectangle or ring is a state mark; it must correspond to an entity or action, not act as generic decoration.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Keep the arena largest and central, with HUD and hunter intent tied directly to the board.",
+      "Use warm paper surfaces over the cobalt arena for play-critical information.",
+      "Use Barlow Condensed for labels and sheet titles, Atkinson Hyperlegible for prose, and JetBrains Mono for counters.",
+      "Use fine borders, small radii, and the two structural shadows already in the theme system.",
+      "Preserve a 44px minimum for primary touch targets and safe-area-aware edge padding.",
+      "Reduce all animation and transition duration to nearly instant under prefers-reduced-motion."
+    ],
+    "donts": [
+      "Turn score colors into decoration or use a role color for a conflicting game state.",
+      "Replace telegraph patterns with unlabeled glyph-only state.",
+      "Add hard offset shadows, glossy gradients, or poster-scale display type to the board.",
+      "Place a dashboard, ad, or modal between the player and the active turn.",
+      "Use compact labels or counters as decorative typography."
+    ]
+  }
+}

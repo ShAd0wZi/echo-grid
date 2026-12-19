@@ -43,10 +43,10 @@ export type ThemeDefinition = {
 export const THEMES: readonly ThemeDefinition[] = [
   {
     id: "obsidian",
-    name: "Obsidian Neon",
-    tagline: "Crisp midnight ink with luminous accents",
+    name: "Playable Score",
+    tagline: "Cobalt ink, warm score paper, and signal red",
     unlockHint: "Unlocked from the start",
-    swatches: ["#0b0f17", "#5ef2e6", "#f062b0", "#a8f556"],
+    swatches: ["#f1ead8", "#1d347f", "#b83f2c", "#e7bd4c"],
   },
   {
     id: "paper",

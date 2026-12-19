@@ -36,3 +36,10 @@ android
 *.njsproj
 *.sln
 *.sw?
+
+# Local Impeccable authoring state and machine-specific hook
+.agents/skills/impecable/
+.github/hooks/impeccable.json
+.impeccable/hook.cache.json
+.impeccable/questions/
+.impeccable/surfaces/

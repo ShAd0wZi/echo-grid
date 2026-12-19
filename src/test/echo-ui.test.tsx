@@ -213,6 +213,29 @@ describe("EchoGrid v3 — Phase 3 First Minute, Game Feel, Adaptive Hunter UI & 
     expect(screen.getByText(/6×6 HABIT HEATMAP/i)).toBeInTheDocument();
   }, 15_000);
 
+  it("labels the hunter's active intent beside the board and keeps the signal hint theme-neutral", () => {
+    const progress = loadProgress();
+    progress.stats.tutorialCompleted = true;
+    saveProgress(progress);
+
+    const firstView = renderApp();
+    const upcomingIntent = screen.getByRole("group", { name: "Hunter intent" });
+    expect(upcomingIntent).toHaveTextContent(/First hunter arrives in \d+ turns/i);
+    expect(screen.getByText(/collect the signal/i)).toBeInTheDocument();
+    firstView.unmount();
+
+    let activeGame = createGame("golden-flow-medium-r3", "flow", DEFAULT_MUTATORS, "medium");
+    for (const action of "UUURDDRRDPULDLUU".split("") as Action[]) {
+      activeGame = step(activeGame, action);
+    }
+    saveActiveRun(activeGame);
+
+    renderApp();
+    expect(screen.getByRole("group", { name: "Hunter intent" })).toHaveTextContent(
+      /Following your trail|Cutting off your route|Predicting your next move|Guarding a signal|Flanking your escape|Surging toward you/i,
+    );
+  }, 15_000);
+
   it("opens on Medium with no separate Adaptive mode or meter, switches Easy/Medium/Hard, and rewinds cleanly", async () => {
     renderApp();
     await skipTutorialIfActive();
@@ -805,6 +828,7 @@ describe("EchoGrid v3 — Phase 3 First Minute, Game Feel, Adaptive Hunter UI & 
     expect(screen.getByTestId("hud-charge-label")).toHaveTextContent("Charge");
     expect(screen.getByTestId("hud-ghost-label")).toHaveTextContent(/Ghosts \d+\/\d+/i);
     expect(screen.getByTestId("hud-ghost-countdown")).toHaveTextContent(/Next in \d+t/i);
+    expect(screen.getByRole("img", { name: /\d+ turns until next ghost/i })).toBeInTheDocument();
 
     // Finish Run 1 -> RunSummarySheet opens with Run 1 stats, learned habit, Watch Replay, Play Again, and optional name prompt
     fireEvent.keyDown(window, { key: "ArrowUp" });

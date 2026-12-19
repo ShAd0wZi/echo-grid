@@ -130,6 +130,7 @@ import {
   stepTutorial,
   type TutorialSession,
 } from "../engine/tutorial";
+import type { HunterIntent } from "../engine/ghostAI";
 import {
   isSupabaseConfigured,
   normalizeLookupHandle,
@@ -183,6 +184,39 @@ const KEY_ACTION: Record<string, Action> = {
   " ": "P",
 };
 
+const HUNTER_INTENT_COPY: Record<HunterIntent, string> = {
+  trail: "Following your trail",
+  cut: "Cutting off your route",
+  predict: "Predicting your next move",
+  guard: "Guarding a signal",
+  flank: "Flanking your escape",
+  surge: "Surging toward you",
+};
+
+function getHunterIntentSummary(echoes: GameState["echoes"], turnsUntil: number): string {
+  if (echoes.length === 0) {
+    if (turnsUntil === 0) return "First hunter arrives now";
+    return `First hunter arrives in ${turnsUntil} turn${turnsUntil === 1 ? "" : "s"}`;
+  }
+
+  const counts = new Map<HunterIntent, number>();
+  for (const echo of echoes) {
+    if (echo.intent) counts.set(echo.intent, (counts.get(echo.intent) ?? 0) + 1);
+  }
+
+  const intents = [...counts.entries()];
+  if (intents.length === 0) return "Hunters closing in";
+
+  const visibleIntents = intents.slice(0, 2).map(([intent, count]) => {
+    const label = HUNTER_INTENT_COPY[intent];
+    return count > 1 ? `${label} ×${count}` : label;
+  });
+  const hiddenHunters = intents.slice(2).reduce((total, [, count]) => total + count, 0);
+  if (hiddenHunters > 0) visibleIntents.push(`+${hiddenHunters} more`);
+
+  return visibleIntents.join(" · ");
+}
+
 const CORE_MODES: readonly { id: Exclude<Mode, "rival">; label: string }[] = [
   { id: "flow", label: "Flow" },
   { id: "daily", label: "Daily" },
@@ -225,62 +259,41 @@ type ReplaySession = {
 function BrandSvg() {
   return (
     <svg viewBox="0 0 100 100" aria-hidden="true">
-      <rect width="100" height="100" rx="24" fill="var(--surface-elevated)" />
-      <rect
-        x="18"
-        y="20"
-        width="27"
-        height="27"
-        rx="7"
-        fill="var(--echo-fill)"
-        stroke="var(--echo)"
-        strokeOpacity="0.5"
-        strokeWidth="3"
+      <rect width="100" height="100" rx="14" fill="var(--surface-elevated)" />
+      <path d="M17 28h66M17 43h66M17 58h66M17 73h66" stroke="var(--line)" strokeWidth="3" />
+      <path
+        d="M27 72V43l24-15v29"
+        fill="none"
+        stroke="var(--player)"
+        strokeWidth="6"
+        strokeLinecap="square"
+        strokeLinejoin="miter"
       />
-      <rect
-        x="32"
-        y="34"
-        width="29"
-        height="29"
-        rx="8"
-        fill="var(--echo-fill)"
-        stroke="var(--echo)"
-        strokeWidth="3.5"
-      />
-      <rect x="46" y="48" width="32" height="32" rx="9" fill="var(--player)" />
-      <rect
-        x="67"
-        y="18"
-        width="14"
-        height="14"
-        rx="3"
-        transform="rotate(45 74 25)"
-        fill="var(--signal)"
-      />
+      <circle cx="27" cy="72" r="6" fill="var(--player)" />
+      <circle cx="51" cy="57" r="6" fill="var(--player)" />
+      <circle cx="74" cy="28" r="5" fill="var(--signal)" />
     </svg>
   );
 }
 
-function EchoCadenceRing({ turnsUntil, interval }: { turnsUntil: number; interval: number }) {
-  const circumference = 100.53;
-  const fraction = Math.max(0, Math.min(1, turnsUntil / Math.max(1, interval)));
+function EchoCadenceMeasure({ turnsUntil, interval }: { turnsUntil: number; interval: number }) {
+  const litMarks = Math.max(
+    0,
+    Math.min(4, Math.ceil(((interval - turnsUntil) / Math.max(1, interval)) * 4)),
+  );
   return (
     <div
-      className={`echo-ring ${turnsUntil <= 2 ? "imminent" : ""}`}
+      className={`echo-measure ${turnsUntil <= 2 ? "imminent" : ""}`}
+      role="img"
       aria-label={`${turnsUntil} turns until next ghost`}
     >
-      <svg viewBox="0 0 40 40" aria-hidden="true">
-        <circle className="ring-track" cx="20" cy="20" r="16" />
-        <circle
-          className="ring-progress"
-          cx="20"
-          cy="20"
-          r="16"
-          strokeDasharray={circumference}
-          strokeDashoffset={circumference * (1 - fraction)}
+      {Array.from({ length: 4 }, (_, index) => (
+        <span
+          key={index}
+          className={`measure-mark ${index < litMarks ? "lit" : ""}`}
+          aria-hidden="true"
         />
-      </svg>
-      <span>{turnsUntil}t</span>
+      ))}
     </div>
   );
 }
@@ -2185,7 +2198,7 @@ export function EchoGrid({
     }
     if (progress?.stats.onboardingCompleted) return null;
     if (displayedGame.turn === 0) {
-      return "Swipe anywhere or tap an adjacent tile to collect the green signal.";
+      return "Swipe anywhere or tap an adjacent tile to collect the signal.";
     }
     if (displayedGame.turn < 5) {
       return "Faint diamond = next signal. Tap your piece (or Space) to Pulse in place.";
@@ -2233,7 +2246,7 @@ export function EchoGrid({
           onClick={handleBrandTap}
         >
           <BrandSvg />
-          <span className="brand-word">ECHO</span>
+          <span className="brand-word">ECHO GRID</span>
         </button>
 
         <nav
@@ -2561,417 +2574,437 @@ export function EchoGrid({
           </div>
         )}
 
-        {/* Compact HUD Strip */}
-        <div className="hud-strip">
-          <div className="hud-score-block">
-            <span className="hud-label">
-              {mode === "rival" && displayedGame.rival
-                ? `Target ${displayedGame.rival.targetScore}`
-                : mode === "daily"
-                  ? `Daily #${dailyNumber(today)}${dailyAttemptToday ? " · Practice" : ""}`
-                  : mode === "chapter" && activeChapterDef
-                    ? `Chapter ${activeChapterDef.number}/5`
-                    : mode === "echo"
-                      ? "Echo Race"
-                      : mode === "zen"
-                        ? "Zen Flow"
-                        : mode === "lab"
-                          ? `Lab ${displayedGame.mutators.gridSize}×${displayedGame.mutators.gridSize}`
-                          : "Score"}
-            </span>
-            <div className="hud-score-row">
-              <strong
-                data-testid="game-score"
-                className={`hud-score ${scorePop ? "pop" : ""} ${potBankAnim ? "banked" : ""}`}
-              >
-                {displayedGame.score}
-              </strong>
-              <span
-                data-testid="game-pot"
-                className={[
-                  "hud-pot",
-                  displayedGame.nearMissPot > 0 ? "charged" : "",
-                  potGainPop ? "gain" : "",
-                  potBankAnim ? "banking" : "",
-                  potLostAnim ? "wiped" : "",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-                aria-label={`Unbanked near-miss pot: ${displayedGame.nearMissPot}`}
-                title="Near-Miss Pot: graze ghosts to charge, grab a gem to bank into Score"
-              >
-                <span className="hud-pot-label">POT</span>
-                <strong>{displayedGame.nearMissPot}</strong>
-              </span>
-              <span
-                className={[
-                  "flow-pill",
-                  displayedGame.flow >= OVERDRIVE_FLOW
-                    ? "blazing"
-                    : displayedGame.flow >= 2
-                      ? "hot"
-                      : "",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-              >
-                {displayedGame.flow >= OVERDRIVE_FLOW
-                  ? `⚡×${displayedGame.flow}`
-                  : `×${displayedGame.flow}`}
-              </span>
-            </div>
-            {potBankAnim && (
-              <span
-                key={`bank-${potBankAnim.key}`}
-                className="hud-pot-feedback banked"
-                data-testid="pot-bank-feedback"
-              >
-                +{potBankAnim.amount} BANKED
-              </span>
-            )}
-            {potLostAnim && (
-              <span
-                key={`lost-${potLostAnim.key}`}
-                className="hud-pot-feedback wiped"
-                data-testid="pot-lost-feedback"
-              >
-                -{potLostAnim.amount} WIPED
-              </span>
-            )}
-          </div>
+        <div className="gameplay-layout">
+          {/* The Museum-Grade Board Stage */}
+          <BoardStage
+            game={displayedGame}
+            {...(tutorialDangerMap ? { dangerMap: tutorialDangerMap } : {})}
+            hitStop={hitStop}
+            bumpDir={bumpDir}
+            bumpSeq={bumpSeq}
+            shaking={shaking}
+            bursts={bursts}
+            phantomPos={phantomPos}
+            interactive={!replay && displayedGame.status === "playing"}
+            onTileAction={performAction}
+          />
 
-          <div className="hud-center" aria-label="Shields and charge bar">
-            <div className="hud-center-row">
-              <span className="hud-micro-label" data-testid="hud-shields-label">
-                Shields
-              </span>
-              <div className="shield-row">
-                {displayedGame.mode === "zen" ? (
-                  <span className="status-chip" style={{ padding: "2px 7px" }}>
-                    ∞ Calm
+          <div className="gameplay-sidebar">
+            {/* Compact HUD Strip */}
+            <div className="hud-strip">
+              <div className="hud-score-block">
+                <span className="hud-label">
+                  {mode === "rival" && displayedGame.rival
+                    ? `Target ${displayedGame.rival.targetScore}`
+                    : mode === "daily"
+                      ? `Daily #${dailyNumber(today)}${dailyAttemptToday ? " · Practice" : ""}`
+                      : mode === "chapter" && activeChapterDef
+                        ? `Chapter ${activeChapterDef.number}/5`
+                        : mode === "echo"
+                          ? "Echo Race"
+                          : mode === "zen"
+                            ? "Zen Flow"
+                            : mode === "lab"
+                              ? `Lab ${displayedGame.mutators.gridSize}×${displayedGame.mutators.gridSize}`
+                              : "Score"}
+                </span>
+                <div className="hud-score-row">
+                  <strong
+                    data-testid="game-score"
+                    className={`hud-score ${scorePop ? "pop" : ""} ${potBankAnim ? "banked" : ""}`}
+                  >
+                    {displayedGame.score}
+                  </strong>
+                  <span
+                    data-testid="game-pot"
+                    className={[
+                      "hud-pot",
+                      displayedGame.nearMissPot > 0 ? "charged" : "",
+                      potGainPop ? "gain" : "",
+                      potBankAnim ? "banking" : "",
+                      potLostAnim ? "wiped" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                    aria-label={`Unbanked near-miss pot: ${displayedGame.nearMissPot}`}
+                    title="Near-Miss Pot: graze ghosts to charge, grab a gem to bank into Score"
+                  >
+                    <span className="hud-pot-label">POT</span>
+                    <strong>{displayedGame.nearMissPot}</strong>
                   </span>
-                ) : displayedGame.maxShields === 0 ? (
-                  <span className="status-chip" style={{ padding: "2px 7px" }}>
-                    Purist
+                  <span
+                    className={[
+                      "flow-pill",
+                      displayedGame.flow >= OVERDRIVE_FLOW
+                        ? "blazing"
+                        : displayedGame.flow >= 2
+                          ? "hot"
+                          : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                  >
+                    {displayedGame.flow >= OVERDRIVE_FLOW && <Zap size={13} aria-hidden="true" />}×
+                    {displayedGame.flow}
                   </span>
+                </div>
+                {potBankAnim && (
+                  <span
+                    key={`bank-${potBankAnim.key}`}
+                    className="hud-pot-feedback banked"
+                    data-testid="pot-bank-feedback"
+                  >
+                    +{potBankAnim.amount} BANKED
+                  </span>
+                )}
+                {potLostAnim && (
+                  <span
+                    key={`lost-${potLostAnim.key}`}
+                    className="hud-pot-feedback wiped"
+                    data-testid="pot-lost-feedback"
+                  >
+                    -{potLostAnim.amount} WIPED
+                  </span>
+                )}
+              </div>
+
+              <div className="hud-center" aria-label="Shields and charge bar">
+                <div className="hud-center-row">
+                  <span className="hud-micro-label" data-testid="hud-shields-label">
+                    Shields
+                  </span>
+                  <div className="shield-row">
+                    {displayedGame.mode === "zen" ? (
+                      <span className="status-chip" style={{ padding: "2px 7px" }}>
+                        ∞ Calm
+                      </span>
+                    ) : displayedGame.maxShields === 0 ? (
+                      <span className="status-chip" style={{ padding: "2px 7px" }}>
+                        Purist
+                      </span>
+                    ) : (
+                      Array.from({ length: displayedGame.maxShields }, (_, idx) => (
+                        <span
+                          key={idx}
+                          className={`shield-pip ${idx < displayedGame.shields ? "filled" : ""}`}
+                        />
+                      ))
+                    )}
+                  </div>
+                </div>
+                <div
+                  className="hud-center-row"
+                  title={`Shield charge (${displayedGame.resonance}/${displayedGame.resonanceGoal} grazes)`}
+                >
+                  <span className="hud-micro-label" data-testid="hud-charge-label">
+                    Charge
+                  </span>
+                  <div
+                    className="resonance-row"
+                    role="progressbar"
+                    aria-label="Shield charge bar"
+                    aria-valuemin={0}
+                    aria-valuemax={displayedGame.resonanceGoal}
+                    aria-valuenow={displayedGame.resonance}
+                  >
+                    {Array.from({ length: visibleResDots }, (_, idx) => (
+                      <span
+                        key={idx}
+                        className={`res-dot ${idx < filledResDots ? "lit" : ""}`}
+                        style={visibleResDots > 5 ? { width: 8 } : undefined}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="hud-right">
+                {displayedGame.mode !== "zen" &&
+                  !displayedGame.mutators.purist &&
+                  (displayedGame.rewindsLeft > 0 ||
+                    displayedGame.rewindsUsed > 0 ||
+                    (displayedGame.mode === "chapter" && displayedGame.chapterId
+                      ? getChapterById(displayedGame.chapterId).initialRewinds > 0
+                      : DIFFICULTY_CONFIGS[displayedGame.difficulty].initialRewinds > 0)) && (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label={`Rewind one turn (${displayedGame.rewindsLeft} left)`}
+                      title="Rewind 1 turn (Z)"
+                      disabled={
+                        Boolean(replay) ||
+                        Boolean(tutorial) ||
+                        displayedGame.rewindsLeft <= 0 ||
+                        undoStack.length === 0 ||
+                        displayedGame.status !== "playing"
+                      }
+                      onClick={handleRewind}
+                    >
+                      <Undo2 size={17} />
+                      <span className="btn-badge">{displayedGame.rewindsLeft}</span>
+                    </button>
+                  )}
+                {displayedGame.mode === "zen" && (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label="Rewind one turn"
+                    title="Rewind 1 turn (Z)"
+                    disabled={
+                      Boolean(replay) ||
+                      Boolean(tutorial) ||
+                      undoStack.length === 0 ||
+                      displayedGame.status !== "playing"
+                    }
+                    onClick={handleRewind}
+                  >
+                    <Undo2 size={17} />
+                  </button>
+                )}
+                <div className="cadence-wrap">
+                  <div className="cadence-meta">
+                    <span className="hud-label" data-testid="hud-ghost-label">
+                      Ghosts {displayedGame.echoes.length}/{maxEchoes}
+                    </span>
+                    <span className="cadence-count" data-testid="hud-ghost-countdown">
+                      Next in {upcoming.turnsUntil}t
+                    </span>
+                  </div>
+                  <EchoCadenceMeasure
+                    turnsUntil={upcoming.turnsUntil}
+                    interval={upcoming.interval}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Interactive 3-Step Micro-Tutorial Banner */}
+            {!replay && tutorial && (
+              <div
+                className="tutorial-banner"
+                data-testid="tutorial-banner"
+                role="region"
+                aria-label="Interactive tutorial"
+              >
+                <div className="tutorial-copy">
+                  <span className="tutorial-pill">
+                    Step {tutorial.definition.stepNumber}/3 · {tutorial.definition.title}
+                  </span>
+                  <p className={`tutorial-prompt ${tutorial.feedback ? "feedback" : ""}`}>
+                    {tutorial.feedback ?? tutorial.definition.prompt}
+                  </p>
+                </div>
+                <div className="tutorial-actions">
+                  <button
+                    type="button"
+                    className="mini-pill-btn accent"
+                    data-testid="tutorial-wait-btn"
+                    aria-label="Wait / Pulse in place"
+                    onClick={() => performAction("P")}
+                  >
+                    Wait
+                  </button>
+                  <button
+                    type="button"
+                    className="mini-pill-btn"
+                    data-testid="tutorial-skip-btn"
+                    onClick={skipTutorial}
+                  >
+                    Skip
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {displayedGame.hunterActive && (
+              <div
+                className="hunter-intent-strip"
+                data-testid="hunter-intent-strip"
+                role="group"
+                aria-label="Hunter intent"
+              >
+                <span className="hunter-intent-label">Hunter intent</span>
+                <span className="hunter-intent-copy">
+                  {getHunterIntentSummary(displayedGame.echoes, upcoming.turnsUntil)}
+                </span>
+              </div>
+            )}
+
+            {/* Predictor "The Read" Live Tally & Status Strip */}
+            {displayedGame.hunterActive && (
+              <div className="read-strip" aria-live="polite">
+                <span className="read-tally-pill" data-testid="read-tally">
+                  Read you <strong>{displayedGame.readHits}</strong> of{" "}
+                  <strong>{displayedGame.readAttempts}</strong>
+                </span>
+                <span
+                  data-testid="read-status"
+                  className={[
+                    "read-status-badge",
+                    displayedGame.readState === "warning"
+                      ? "warning"
+                      : displayedGame.readState === "active"
+                        ? "active"
+                        : displayedGame.readState === "resolved" && displayedGame.lastReadReveal
+                          ? displayedGame.lastReadReveal.hit
+                            ? "hit"
+                            : "outsmart"
+                          : "idle",
+                  ].join(" ")}
+                >
+                  {displayedGame.readState === "warning"
+                    ? "READ NEXT TURN"
+                    : displayedGame.readState === "active"
+                      ? "READ ACTIVE · LOCKED"
+                      : displayedGame.readState === "resolved" && displayedGame.lastReadReveal
+                        ? displayedGame.lastReadReveal.hit
+                          ? displayedGame.lastReadReveal.shieldLost > 0
+                            ? `Guessed ${displayedGame.lastReadReveal.predictedAction} · READ! -1 Shield`
+                            : displayedGame.lastReadReveal.potLost > 0
+                              ? `Guessed ${displayedGame.lastReadReveal.predictedAction} · READ! -${displayedGame.lastReadReveal.potLost} Pot`
+                              : `Guessed ${displayedGame.lastReadReveal.predictedAction} · READ!${displayedGame.lastReadReveal.penaltyPoints > 0 ? ` -${displayedGame.lastReadReveal.penaltyPoints}` : ""}`
+                          : `Guessed ${displayedGame.lastReadReveal.predictedAction} · OUTSMARTED!${displayedGame.lastReadReveal.bonusPoints > 0 ? ` +${displayedGame.lastReadReveal.bonusPoints}${displayedGame.lastReadReveal.bonusToPot ? " POT" : ""}` : ""}`
+                        : displayedGame.echoes.some((e) => e.kind === "predictor")
+                          ? "Predictor watching…"
+                          : "Scanning patterns…"}
+                </span>
+              </div>
+            )}
+
+            {/* Quiet Bottom Strip */}
+            <div className="bottom-strip">
+              {whisper ? (
+                <span className="whisper-text">{whisper}</span>
+              ) : (
+                <div className="status-pills">
+                  <span className="status-chip">
+                    {mode === "echo" ? "Best Trail" : mode === "rival" ? "Target" : "Best"}{" "}
+                    <strong>{mode === "echo" ? `${bestForMode}t` : bestForMode}</strong>
+                  </span>
+                  <span className="status-chip" data-testid="game-turn">
+                    Turn <strong>{displayedGame.turn}</strong>
+                  </span>
+                  {mode === "daily" && (progress?.dailyStreak.current ?? 0) > 0 && (
+                    <span className="status-chip">
+                      <Flame size={12} color="var(--prism)" />
+                      <strong>{progress?.dailyStreak.current}d</strong>
+                    </span>
+                  )}
+                  {ghostRace && !replay && (
+                    <span className="status-chip">
+                      <Ghost size={12} color="var(--phantom)" />
+                      {ghostRace.handle} ({ghostRace.targetScore})
+                    </span>
+                  )}
+                </div>
+              )}
+
+              <div style={{ display: "inline-flex", gap: 6, flexShrink: 0 }}>
+                {(displayedGame.status === "dead" || displayedGame.status === "won") && !replay ? (
+                  <>
+                    <button
+                      type="button"
+                      className="quick-action-btn"
+                      onClick={() => setShowSummary(true)}
+                    >
+                      Summary
+                    </button>
+                    <button
+                      type="button"
+                      className="quick-action-btn"
+                      onClick={() => {
+                        trackReplayClick();
+                        startFreshRun(mode, {
+                          difficulty,
+                          rival: game.rival,
+                          ...(mode === "chapter" ? { chapterId: activeChapterId } : {}),
+                        });
+                      }}
+                    >
+                      <RotateCcw size={14} />
+                      Again
+                    </button>
+                  </>
                 ) : (
-                  Array.from({ length: displayedGame.maxShields }, (_, idx) => (
-                    <span
-                      key={idx}
-                      className={`shield-pip ${idx < displayedGame.shields ? "filled" : ""}`}
-                    />
-                  ))
+                  !replay && (
+                    <button
+                      type="button"
+                      className="quick-action-btn"
+                      title="Restart run (R)"
+                      onClick={() => {
+                        if (tutorialRef.current) {
+                          const resetTut = createTutorialSession(tutorialRef.current.stepIndex);
+                          tutorialRef.current = resetTut;
+                          setTutorial(resetTut);
+                          return;
+                        }
+                        trackReplayClick();
+                        startFreshRun(mode, {
+                          difficulty,
+                          rival: game.rival,
+                          ...(mode === "chapter" ? { chapterId: activeChapterId } : {}),
+                        });
+                      }}
+                    >
+                      <RotateCcw size={14} />
+                      Reset
+                    </button>
+                  )
                 )}
               </div>
             </div>
-            <div
-              className="hud-center-row"
-              title={`Shield charge (${displayedGame.resonance}/${displayedGame.resonanceGoal} grazes)`}
-            >
-              <span className="hud-micro-label" data-testid="hud-charge-label">
-                Charge
-              </span>
-              <div
-                className="resonance-row"
-                role="progressbar"
-                aria-label="Shield charge bar"
-                aria-valuemin={0}
-                aria-valuemax={displayedGame.resonanceGoal}
-                aria-valuenow={displayedGame.resonance}
-              >
-                {Array.from({ length: visibleResDots }, (_, idx) => (
-                  <span
-                    key={idx}
-                    className={`res-dot ${idx < filledResDots ? "lit" : ""}`}
-                    style={visibleResDots > 5 ? { width: 8 } : undefined}
-                  />
-                ))}
+
+            {/* Optional Ergonomic Diamond D-Pad */}
+            {prefs.showDpad && !replay && displayedGame.status === "playing" && (
+              <div className="dpad-grid" role="group" aria-label="Directional controls">
+                <span />
+                <button
+                  type="button"
+                  className="dpad-btn"
+                  aria-label="Move up"
+                  onClick={() => performAction("U")}
+                >
+                  <ArrowUp size={18} />
+                </button>
+                <span />
+                <button
+                  type="button"
+                  className="dpad-btn"
+                  aria-label="Move left"
+                  onClick={() => performAction("L")}
+                >
+                  <ArrowLeft size={18} />
+                </button>
+                <button
+                  type="button"
+                  className="dpad-btn center"
+                  aria-label="Pulse in place"
+                  onClick={() => performAction("P")}
+                >
+                  PULSE
+                </button>
+                <button
+                  type="button"
+                  className="dpad-btn"
+                  aria-label="Move right"
+                  onClick={() => performAction("R")}
+                >
+                  <ArrowRight size={18} />
+                </button>
+                <span />
+                <button
+                  type="button"
+                  className="dpad-btn"
+                  aria-label="Move down"
+                  onClick={() => performAction("D")}
+                >
+                  <ArrowDown size={18} />
+                </button>
+                <span />
               </div>
-            </div>
-          </div>
-
-          <div className="hud-right">
-            {displayedGame.mode !== "zen" &&
-              !displayedGame.mutators.purist &&
-              (displayedGame.rewindsLeft > 0 ||
-                displayedGame.rewindsUsed > 0 ||
-                (displayedGame.mode === "chapter" && displayedGame.chapterId
-                  ? getChapterById(displayedGame.chapterId).initialRewinds > 0
-                  : DIFFICULTY_CONFIGS[displayedGame.difficulty].initialRewinds > 0)) && (
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label={`Rewind one turn (${displayedGame.rewindsLeft} left)`}
-                  title="Rewind 1 turn (Z)"
-                  disabled={
-                    Boolean(replay) ||
-                    Boolean(tutorial) ||
-                    displayedGame.rewindsLeft <= 0 ||
-                    undoStack.length === 0 ||
-                    displayedGame.status !== "playing"
-                  }
-                  onClick={handleRewind}
-                >
-                  <Undo2 size={17} />
-                  <span className="btn-badge">{displayedGame.rewindsLeft}</span>
-                </button>
-              )}
-            {displayedGame.mode === "zen" && (
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="Rewind one turn"
-                title="Rewind 1 turn (Z)"
-                disabled={
-                  Boolean(replay) ||
-                  Boolean(tutorial) ||
-                  undoStack.length === 0 ||
-                  displayedGame.status !== "playing"
-                }
-                onClick={handleRewind}
-              >
-                <Undo2 size={17} />
-              </button>
-            )}
-            <div className="cadence-wrap">
-              <div className="cadence-meta">
-                <span className="hud-label" data-testid="hud-ghost-label">
-                  Ghosts {displayedGame.echoes.length}/{maxEchoes}
-                </span>
-                <span className="cadence-count" data-testid="hud-ghost-countdown">
-                  Next in {upcoming.turnsUntil}t
-                </span>
-              </div>
-              <EchoCadenceRing turnsUntil={upcoming.turnsUntil} interval={upcoming.interval} />
-            </div>
-          </div>
-        </div>
-
-        {/* Interactive 3-Step Micro-Tutorial Banner */}
-        {!replay && tutorial && (
-          <div
-            className="tutorial-banner"
-            data-testid="tutorial-banner"
-            role="region"
-            aria-label="Interactive tutorial"
-          >
-            <div className="tutorial-copy">
-              <span className="tutorial-pill">
-                Step {tutorial.definition.stepNumber}/3 · {tutorial.definition.title}
-              </span>
-              <p className={`tutorial-prompt ${tutorial.feedback ? "feedback" : ""}`}>
-                {tutorial.feedback ?? tutorial.definition.prompt}
-              </p>
-            </div>
-            <div className="tutorial-actions">
-              <button
-                type="button"
-                className="mini-pill-btn accent"
-                data-testid="tutorial-wait-btn"
-                aria-label="Wait / Pulse in place"
-                onClick={() => performAction("P")}
-              >
-                Wait
-              </button>
-              <button
-                type="button"
-                className="mini-pill-btn"
-                data-testid="tutorial-skip-btn"
-                onClick={skipTutorial}
-              >
-                Skip
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Predictor "The Read" Live Tally & Status Strip */}
-        {displayedGame.hunterActive && (
-          <div className="read-strip" aria-live="polite">
-            <span className="read-tally-pill" data-testid="read-tally">
-              Read you <strong>{displayedGame.readHits}</strong> of{" "}
-              <strong>{displayedGame.readAttempts}</strong>
-            </span>
-            <span
-              data-testid="read-status"
-              className={[
-                "read-status-badge",
-                displayedGame.readState === "warning"
-                  ? "warning"
-                  : displayedGame.readState === "active"
-                    ? "active"
-                    : displayedGame.readState === "resolved" && displayedGame.lastReadReveal
-                      ? displayedGame.lastReadReveal.hit
-                        ? "hit"
-                        : "outsmart"
-                      : "idle",
-              ].join(" ")}
-            >
-              {displayedGame.readState === "warning"
-                ? "READ NEXT TURN"
-                : displayedGame.readState === "active"
-                  ? "READ ACTIVE · LOCKED"
-                  : displayedGame.readState === "resolved" && displayedGame.lastReadReveal
-                    ? displayedGame.lastReadReveal.hit
-                      ? displayedGame.lastReadReveal.shieldLost > 0
-                        ? `Guessed ${displayedGame.lastReadReveal.predictedAction} · READ! -1 Shield`
-                        : displayedGame.lastReadReveal.potLost > 0
-                          ? `Guessed ${displayedGame.lastReadReveal.predictedAction} · READ! -${displayedGame.lastReadReveal.potLost} Pot`
-                          : `Guessed ${displayedGame.lastReadReveal.predictedAction} · READ!${displayedGame.lastReadReveal.penaltyPoints > 0 ? ` -${displayedGame.lastReadReveal.penaltyPoints}` : ""}`
-                      : `Guessed ${displayedGame.lastReadReveal.predictedAction} · OUTSMARTED!${displayedGame.lastReadReveal.bonusPoints > 0 ? ` +${displayedGame.lastReadReveal.bonusPoints}${displayedGame.lastReadReveal.bonusToPot ? " POT" : ""}` : ""}`
-                    : displayedGame.echoes.some((e) => e.kind === "predictor")
-                      ? "Predictor watching…"
-                      : "Scanning patterns…"}
-            </span>
-          </div>
-        )}
-
-        {/* The Museum-Grade Board Stage */}
-        <BoardStage
-          game={displayedGame}
-          {...(tutorialDangerMap ? { dangerMap: tutorialDangerMap } : {})}
-          hitStop={hitStop}
-          bumpDir={bumpDir}
-          bumpSeq={bumpSeq}
-          shaking={shaking}
-          bursts={bursts}
-          phantomPos={phantomPos}
-          interactive={!replay && displayedGame.status === "playing"}
-          onTileAction={performAction}
-        />
-
-        {/* Quiet Bottom Strip */}
-        <div className="bottom-strip">
-          {whisper ? (
-            <span className="whisper-text">{whisper}</span>
-          ) : (
-            <div className="status-pills">
-              <span className="status-chip">
-                {mode === "echo" ? "Best Trail" : mode === "rival" ? "Target" : "Best"}{" "}
-                <strong>{mode === "echo" ? `${bestForMode}t` : bestForMode}</strong>
-              </span>
-              <span className="status-chip" data-testid="game-turn">
-                Turn <strong>{displayedGame.turn}</strong>
-              </span>
-              {mode === "daily" && (progress?.dailyStreak.current ?? 0) > 0 && (
-                <span className="status-chip">
-                  <Flame size={12} color="var(--prism)" />
-                  <strong>{progress?.dailyStreak.current}d</strong>
-                </span>
-              )}
-              {ghostRace && !replay && (
-                <span className="status-chip">
-                  <Ghost size={12} color="var(--phantom)" />
-                  {ghostRace.handle} ({ghostRace.targetScore})
-                </span>
-              )}
-            </div>
-          )}
-
-          <div style={{ display: "inline-flex", gap: 6, flexShrink: 0 }}>
-            {(displayedGame.status === "dead" || displayedGame.status === "won") && !replay ? (
-              <>
-                <button
-                  type="button"
-                  className="quick-action-btn"
-                  onClick={() => setShowSummary(true)}
-                >
-                  Summary
-                </button>
-                <button
-                  type="button"
-                  className="quick-action-btn"
-                  onClick={() => {
-                    trackReplayClick();
-                    startFreshRun(mode, {
-                      difficulty,
-                      rival: game.rival,
-                      ...(mode === "chapter" ? { chapterId: activeChapterId } : {}),
-                    });
-                  }}
-                >
-                  <RotateCcw size={14} />
-                  Again
-                </button>
-              </>
-            ) : (
-              !replay && (
-                <button
-                  type="button"
-                  className="quick-action-btn"
-                  title="Restart run (R)"
-                  onClick={() => {
-                    if (tutorialRef.current) {
-                      const resetTut = createTutorialSession(tutorialRef.current.stepIndex);
-                      tutorialRef.current = resetTut;
-                      setTutorial(resetTut);
-                      return;
-                    }
-                    trackReplayClick();
-                    startFreshRun(mode, {
-                      difficulty,
-                      rival: game.rival,
-                      ...(mode === "chapter" ? { chapterId: activeChapterId } : {}),
-                    });
-                  }}
-                >
-                  <RotateCcw size={14} />
-                  Reset
-                </button>
-              )
             )}
           </div>
         </div>
-
-        {/* Optional Ergonomic Diamond D-Pad */}
-        {prefs.showDpad && !replay && displayedGame.status === "playing" && (
-          <div className="dpad-grid" role="group" aria-label="Directional controls">
-            <span />
-            <button
-              type="button"
-              className="dpad-btn"
-              aria-label="Move up"
-              onClick={() => performAction("U")}
-            >
-              <ArrowUp size={18} />
-            </button>
-            <span />
-            <button
-              type="button"
-              className="dpad-btn"
-              aria-label="Move left"
-              onClick={() => performAction("L")}
-            >
-              <ArrowLeft size={18} />
-            </button>
-            <button
-              type="button"
-              className="dpad-btn center"
-              aria-label="Pulse in place"
-              onClick={() => performAction("P")}
-            >
-              PULSE
-            </button>
-            <button
-              type="button"
-              className="dpad-btn"
-              aria-label="Move right"
-              onClick={() => performAction("R")}
-            >
-              <ArrowRight size={18} />
-            </button>
-            <span />
-            <button
-              type="button"
-              className="dpad-btn"
-              aria-label="Move down"
-              onClick={() => performAction("D")}
-            >
-              <ArrowDown size={18} />
-            </button>
-            <span />
-          </div>
-        )}
       </main>
 
       {/* First-Launch Profile Creation & Edit Modal */}
