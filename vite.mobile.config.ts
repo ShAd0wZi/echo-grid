@@ -9,6 +9,7 @@ const mobileOnlineAdapter = path.resolve(__dirname, "src/functions/online.mobile
 
 export default defineConfig({
   root: path.resolve(__dirname, "mobile"),
+  envDir: path.resolve(__dirname),
   base: "./",
   publicDir: path.resolve(__dirname, "public"),
   plugins: [

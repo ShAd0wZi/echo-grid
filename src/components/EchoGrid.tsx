@@ -2000,8 +2000,7 @@ export function EchoGrid({
   const getPublicAppBaseUrl = useCallback((): string => {
     const configured = (() => {
       try {
-        const meta = import.meta as ImportMeta & { env?: Record<string, string | undefined> };
-        const val = meta.env?.["VITE_PUBLIC_APP_URL"];
+        const val = import.meta.env.VITE_PUBLIC_APP_URL;
         return typeof val === "string" && val.trim().length > 0 ? val.trim() : null;
       } catch {
         return null;

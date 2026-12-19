@@ -54,11 +54,14 @@ jobs:
           retention-days: 30
 
       - name: Push HTML5 bundle to itch.io via Butler (optional)
-        if: ${{ secrets.ITCHIO_API_KEY != '' && secrets.ITCHIO_TARGET != '' }}
         env:
           BUTLER_API_KEY: ${{ secrets.ITCHIO_API_KEY }}
           ITCHIO_TARGET: ${{ secrets.ITCHIO_TARGET }}
         run: |
+          if [ -z "$BUTLER_API_KEY" ] || [ -z "$ITCHIO_TARGET" ]; then
+            echo "ITCHIO_API_KEY or ITCHIO_TARGET not set; skipping optional itch.io Butler upload."
+            exit 0
+          fi
           curl -fsSL -o "$RUNNER_TEMP/butler.zip" "https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default"
           unzip -q "$RUNNER_TEMP/butler.zip" -d "$RUNNER_TEMP/butler"
           chmod +x "$RUNNER_TEMP/butler/butler"

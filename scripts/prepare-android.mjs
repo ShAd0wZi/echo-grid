@@ -143,4 +143,26 @@ if (!gradle.includes("signingConfig signingConfigs.release")) {
 }
 
 fs.writeFileSync(buildGradlePath, gradle);
+
+// 3. Prepend Google's Maven Central GCS mirror before mavenCentral() to prevent CI 429 rate-limits
+const mirrorLine = 'maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }';
+for (const relGradle of [
+  "build.gradle",
+  "settings.gradle",
+  "app/build.gradle",
+  "capacitor-cordova-android-plugins/build.gradle",
+]) {
+  const targetPath = path.join(androidDir, relGradle);
+  if (!fs.existsSync(targetPath)) continue;
+  const raw = fs.readFileSync(targetPath, "utf8");
+  if (
+    !raw.includes("mavenCentral()") ||
+    raw.includes("maven-central.storage-download.googleapis.com")
+  ) {
+    continue;
+  }
+  const patched = raw.replace(/([ \t]*)mavenCentral\(\)/g, `$1${mirrorLine}\n$1mavenCentral()`);
+  fs.writeFileSync(targetPath, patched);
+}
+
 console.log(`Prepared Android project: Echo Grid v${versionName} (code ${versionCode})`);

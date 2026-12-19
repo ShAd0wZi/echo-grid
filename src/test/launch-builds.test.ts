@@ -44,5 +44,31 @@ describe("Phase 5 Launch Artifacts & CI Workflows (itch.io + Google Play .aab)",
     expect(prepareAndroid).toContain("signingConfigs.release");
     expect(prepareAndroid).toContain("bundle {");
     expect(prepareAndroid).toContain("versionCode");
+    expect(prepareAndroid).toContain("maven-central.storage-download.googleapis.com");
+  });
+
+  it("uses static import.meta.env accesses for mobile/PWA builds and avoids secrets in workflow if conditions", () => {
+    const supaClient = fs.readFileSync(
+      path.resolve(process.cwd(), "src/engine/supabaseClient.ts"),
+      "utf8",
+    );
+    expect(supaClient).toContain("import.meta.env.VITE_SUPABASE_URL");
+    expect(supaClient).toContain("import.meta.env.VITE_SUPABASE_ANON_KEY");
+    expect(supaClient).not.toContain("meta.env?.[");
+
+    const echoGrid = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/EchoGrid.tsx"),
+      "utf8",
+    );
+    expect(echoGrid).toContain("import.meta.env.VITE_PUBLIC_APP_URL");
+
+    const mobileCfg = fs.readFileSync(path.resolve(process.cwd(), "vite.mobile.config.ts"), "utf8");
+    expect(mobileCfg).toContain("envDir: path.resolve(__dirname)");
+
+    const itchWf = fs.readFileSync(
+      path.resolve(process.cwd(), ".github/workflows/deploy-itch.yml"),
+      "utf8",
+    );
+    expect(itchWf).not.toMatch(/^\s*if:.*secrets\./m);
   });
 });

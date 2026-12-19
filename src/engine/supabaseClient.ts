@@ -102,10 +102,13 @@ export type SupabaseConfig = {
   mode: "service" | "anon";
 };
 
-function readViteEnv(name: string): string | undefined {
+function readViteEnv(name: "VITE_SUPABASE_URL" | "VITE_SUPABASE_ANON_KEY"): string | undefined {
   try {
-    const meta = import.meta as ImportMeta & { env?: Record<string, string | undefined> };
-    const val = meta.env?.[name];
+    // Use direct static property access so Vite/Rolldown replaces env vars in production bundles.
+    const val =
+      name === "VITE_SUPABASE_URL"
+        ? import.meta.env.VITE_SUPABASE_URL
+        : import.meta.env.VITE_SUPABASE_ANON_KEY;
     return typeof val === "string" && val.trim().length > 0 ? val.trim() : undefined;
   } catch {
     return undefined;
